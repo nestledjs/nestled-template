@@ -460,7 +460,7 @@ pnpm nx build <affected-project>
 
 ## Agent-Specific Instructions
 
-Qalatra agents are registered with `agents/**/agent.config`; do not replace those files with `AGENTS.md`. Use nested `AGENTS.md` files only for contributor and coding guidance that applies to files under that directory.
+Pipeline agent configuration is kept outside this repository. Use nested `AGENTS.md` files only for contributor and coding guidance that applies to files under that directory.
 
 <!-- nx configuration start-->
 <!-- Leave the start & end comments to automatically receive updates. -->
