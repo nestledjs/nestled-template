@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-11-28
+generatedAt: 2026-11-29
 channels:
-  canary: 2026.11.16
+  canary: 2026.11.17
   stable: 2026.11.16
 releases:
   - id: 2026.08.0
@@ -3317,3 +3317,39 @@ releases:
           - 2026-11-24-invitation-two-factor-sign-in
           - 2026-11-28-session-guard-leaving-follow-ups
         patch: patches/2026-11-28-invitation-sign-in-new-document.diff
+  - id: 2026.11.17
+    date: 2026-11-29
+    title: Dev service version pins, doctor 0.8.0
+    templateCommit: be1a00a
+    notes:
+      - id: 2026-11-28-dev-service-version-pins
+        title: Local and CI Postgres and Redis are pinned to the versions production runs, and nestled-doctor checks the pins and that every dev port stays on 127.0.0.1
+        delivery: hybrid
+        intent: "1. Pins. The template's local Redis was `redis:alpine` (whatever the newest image is) while CI ran `redis:7-alpine`, and production on the Railway template runs Redis 8.2. The template now pins `redis:8.2-alpine` in `.dev/docker-compose.yml`, in both CI `services:` blocks and in the CI pre-pull step, next to the existing `postgres:18` pins. The template's versions are only the default for a new project: an existing project pins the Postgres major and the Redis major.minor its own production runs, read from production, never inferred. 2. Doctor. `@nestledjs/doctor` gains three checks. `dev-service-ports` fails any port published by a dev compose file (every service, every profile) that is not bound to a loopback address. `service-image-pins` fails a Postgres or Redis image with no version in dev compose, CI services, CI containers or CI image steps. `service-image-versions` fails when local and CI run different versions and, once the project records its production versions under `production` in `.nestled-updates/doctor.config.json` (`{ \"postgres\": 16, \"redis\": \"7.2\" }`), when a pin differs from them. Without a recorded `production` block it warns."
+        area: infra
+        affectedPaths:
+          - .dev/docker-compose.yml
+          - .github/workflows/ci.yml
+          - .nestled-updates/doctor.config.json
+          - package.json
+          - pnpm-lock.yaml
+        verification:
+          - pnpm nestled-doctor
+          - docker compose -f .dev/docker-compose.yml --profile '*' config --quiet
+        skipIf:
+          - The project has no dev compose file and no CI database services (doctor's new checks then find nothing); still take the doctor version bump.
+        agentHints:
+          - "Read production's versions before pinning, read-only: Postgres with `SHOW server_version` against the production database (or the hosting provider's service configuration), Redis with `INFO server` (`redis_version`) or the provider's service page. Pin Postgres to that major (`postgres:16`, or the project's existing image family, e.g. `pgvector/pgvector:pg16`) and Redis to that major.minor (`redis:7.2-alpine`). A project with no Redis has nothing to pin for it."
+          - Record the same versions in `.nestled-updates/doctor.config.json` under `production`. Write the Redis version as a string (`"7.2"`); a JSON number such as 8.0 loses its minor. Keep the file's existing keys.
+          - "Change every place together: both Postgres services in the dev compose file (`postgres` and `postgres-test`), the CI `services:` images, and the image list in the CI pre-pull step. Doctor fails a local/CI mismatch."
+          - "Moving the local Postgres to another major needs a dump and restore, or a fresh data folder: a Postgres image refuses to start on a data folder another major wrote. Say in your report that existing checkouts need this, and do not touch anyone's local data."
+          - "The local Redis keeps only throwaway cache data in its data folder. A checkout that ran the floating `redis:alpine` tag may have a snapshot written by a newer Redis than the new pin, which the pinned image can refuse to load (the container keeps restarting). Then tell the developer to clear that Redis data folder; do not delete it yourself."
+          - If doctor reports a dev port not on 127.0.0.1, bind it to 127.0.0.1 as 2026-11-28-dev-services-bind-loopback describes; do not record an exception.
+        applyAfter:
+          - 2026-11-28-dev-services-bind-loopback
+          - 2026-11-28-dev-redis-restart-policy
+        patch: patches/2026-11-28-dev-service-version-pins.diff
+        packageReleases:
+          - name: "@nestledjs/doctor"
+            targetVersion: 0.8.0
+            versionRange: ^0.8.0
