@@ -57,7 +57,7 @@ services:
       - testing # Only start when testing profile is used
 
   redis:
-    image: redis:alpine
+    image: redis:8.2-alpine
     ports:
       - '127.0.0.1:${REDIS_PORT:-6379}:6379'
     volumes:

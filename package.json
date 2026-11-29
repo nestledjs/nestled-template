@@ -210,7 +210,7 @@
     "@modelcontextprotocol/client": "^2.4.0",
     "@nestjs/schematics": "^11.1.0",
     "@nestjs/testing": "^11.2.8",
-    "@nestledjs/doctor": "0.7.0",
+    "@nestledjs/doctor": "0.8.0",
     "@nx/eslint": "24.0.5",
     "@nx/eslint-plugin": "24.0.5",
     "@nx/jest": "24.0.5",
