@@ -313,7 +313,7 @@ jobs:
     # (`toomanyrequests`) and public.ecr.aws (`Data limit exceeded`) fail intermittently.
     services:
       redis:
-        image: mirror.gcr.io/library/redis:7-alpine
+        image: mirror.gcr.io/library/redis:8.2-alpine
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
@@ -397,7 +397,7 @@ jobs:
         ports:
           - 5432:5432
       redis:
-        image: mirror.gcr.io/library/redis:7-alpine
+        image: mirror.gcr.io/library/redis:8.2-alpine
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
@@ -442,7 +442,7 @@ jobs:
       # mirror (see the service containers above) and are tagged with the names compose expects.
       - name: Cache official schema-refresh images
         run: |
-          for image in postgres:18 redis:alpine; do
+          for image in postgres:18 redis:8.2-alpine; do
             for attempt in 1 2 3; do
               if docker pull "mirror.gcr.io/library/$image"; then
                 docker tag "mirror.gcr.io/library/$image" "$image"
