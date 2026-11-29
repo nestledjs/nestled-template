@@ -1,0 +1,186 @@
+diff --git a/.dev/docker-compose.yml b/.dev/docker-compose.yml
+index d8cb722..1e090a5 100644
+--- a/.dev/docker-compose.yml
++++ b/.dev/docker-compose.yml
+@@ -57,7 +57,7 @@ services:
+       - testing # Only start when testing profile is used
+ 
+   redis:
+-    image: redis:alpine
++    image: redis:8.2-alpine
+     ports:
+       - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+     volumes:
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 4ba6658..be5c9d1 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -313,7 +313,7 @@ jobs:
+     # (`toomanyrequests`) and public.ecr.aws (`Data limit exceeded`) fail intermittently.
+     services:
+       redis:
+-        image: mirror.gcr.io/library/redis:7-alpine
++        image: mirror.gcr.io/library/redis:8.2-alpine
+         options: >-
+           --health-cmd "redis-cli ping"
+           --health-interval 10s
+@@ -397,7 +397,7 @@ jobs:
+         ports:
+           - 5432:5432
+       redis:
+-        image: mirror.gcr.io/library/redis:7-alpine
++        image: mirror.gcr.io/library/redis:8.2-alpine
+         options: >-
+           --health-cmd "redis-cli ping"
+           --health-interval 10s
+@@ -442,7 +442,7 @@ jobs:
+       # mirror (see the service containers above) and are tagged with the names compose expects.
+       - name: Cache official schema-refresh images
+         run: |
+-          for image in postgres:18 redis:alpine; do
++          for image in postgres:18 redis:8.2-alpine; do
+             for attempt in 1 2 3; do
+               if docker pull "mirror.gcr.io/library/$image"; then
+                 docker tag "mirror.gcr.io/library/$image" "$image"
+diff --git a/.nestled-updates/upgrade-notes/2026-11-28-dev-service-version-pins.yaml b/.nestled-updates/upgrade-notes/2026-11-28-dev-service-version-pins.yaml
+new file mode 100644
+index 0000000..290d042
+--- /dev/null
++++ b/.nestled-updates/upgrade-notes/2026-11-28-dev-service-version-pins.yaml
+@@ -0,0 +1,82 @@
++id: 2026-11-28-dev-service-version-pins
++title: >-
++  Local and CI Postgres and Redis are pinned to the versions production runs, and nestled-doctor
++  checks the pins and that every dev port stays on 127.0.0.1
++priority: normal
++area: infra
++type: correctness
++delivery: hybrid
++applyAfter:
++  - 2026-11-28-dev-services-bind-loopback
++  - 2026-11-28-dev-redis-restart-policy
++
++intent: >
++  1. Pins. The template's local Redis was `redis:alpine` (whatever the newest image is) while CI ran
++  `redis:7-alpine`, and production on the Railway template runs Redis 8.2. The template now pins
++  `redis:8.2-alpine` in `.dev/docker-compose.yml`, in both CI `services:` blocks and in the CI
++  pre-pull step, next to the existing `postgres:18` pins. The template's versions are only the
++  default for a new project: an existing project pins the Postgres major and the Redis major.minor
++  its own production runs, read from production, never inferred.
++
++
++  2. Doctor. `@nestledjs/doctor` gains three checks. `dev-service-ports` fails any port published
++  by a dev compose file (every service, every profile) that is not bound to a loopback address.
++  `service-image-pins` fails a Postgres or Redis image with no version in dev compose, CI services,
++  CI containers or CI image steps. `service-image-versions` fails when local and CI run different
++  versions and, once the project records its production versions under `production` in
++  `.nestled-updates/doctor.config.json` (`{ "postgres": 16, "redis": "7.2" }`), when a pin differs
++  from them. Without a recorded `production` block it warns.
++
++why: >
++  A local or CI database on another version than production lets a migration, a query plan or a
++  Redis command pass locally and fail in production. The dev services were once published on every
++  interface; a check keeps that from coming back unnoticed.
++
++affectedPaths:
++  - .dev/docker-compose.yml
++  - .github/workflows/ci.yml
++  - .nestled-updates/doctor.config.json
++  - package.json
++  - pnpm-lock.yaml
++
++packageReleases:
++  - name: '@nestledjs/doctor'
++    targetVersion: 0.8.0
++    versionRange: ^0.8.0
++
++skipIf:
++  - >-
++    The project has no dev compose file and no CI database services (doctor's new checks then find
++    nothing); still take the doctor version bump.
++
++verification:
++  - pnpm nestled-doctor
++  - docker compose -f .dev/docker-compose.yml --profile '*' config --quiet
++
++agentHints:
++  - >-
++    Read production's versions before pinning, read-only: Postgres with `SHOW server_version`
++    against the production database (or the hosting provider's service configuration), Redis with
++    `INFO server` (`redis_version`) or the provider's service page. Pin Postgres to that major
++    (`postgres:16`, or the project's existing image family, e.g. `pgvector/pgvector:pg16`) and Redis
++    to that major.minor (`redis:7.2-alpine`). A project with no Redis has nothing to pin for it.
++  - >-
++    Record the same versions in `.nestled-updates/doctor.config.json` under `production`. Write the
++    Redis version as a string (`"7.2"`); a JSON number such as 8.0 loses its minor. Keep the file's
++    existing keys.
++  - >-
++    Change every place together: both Postgres services in the dev compose file (`postgres` and
++    `postgres-test`), the CI `services:` images, and the image list in the CI pre-pull step. Doctor
++    fails a local/CI mismatch.
++  - >-
++    Moving the local Postgres to another major needs a dump and restore, or a fresh data folder: a
++    Postgres image refuses to start on a data folder another major wrote. Say in your report that
++    existing checkouts need this, and do not touch anyone's local data.
++  - >-
++    The local Redis keeps only throwaway cache data in its data folder. A checkout that ran the
++    floating `redis:alpine` tag may have a snapshot written by a newer Redis than the new pin, which
++    the pinned image can refuse to load (the container keeps restarting). Then tell the developer to
++    clear that Redis data folder; do not delete it yourself.
++  - >-
++    If doctor reports a dev port not on 127.0.0.1, bind it to 127.0.0.1 as
++    2026-11-28-dev-services-bind-loopback describes; do not record an exception.
+diff --git a/package.json b/package.json
+index 45d64bc..9ae1f38 100644
+--- a/package.json
++++ b/package.json
+@@ -210,7 +210,7 @@
+     "@modelcontextprotocol/client": "^2.4.0",
+     "@nestjs/schematics": "^11.1.0",
+     "@nestjs/testing": "^11.2.8",
+-    "@nestledjs/doctor": "0.7.0",
++    "@nestledjs/doctor": "0.8.0",
+     "@nx/eslint": "24.0.5",
+     "@nx/eslint-plugin": "24.0.5",
+     "@nx/jest": "24.0.5",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index f31a0a5..1b6cac3 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -434,8 +434,8 @@ importers:
+         specifier: ^11.2.8
+         version: 11.2.8(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/platform-express@11.2.8)
+       '@nestledjs/doctor':
+-        specifier: 0.7.0
+-        version: 0.7.0(@prisma/internals@7.10.1(magicast@0.5.5)(typescript@6.0.3))
++        specifier: 0.8.0
++        version: 0.8.0(@prisma/internals@7.10.1(magicast@0.5.5)(typescript@6.0.3))
+       '@nx/eslint':
+         specifier: 24.0.5
+         version: 24.0.5(@babel/traverse@7.29.10)(@nx/jest@24.0.5(c0bbefaa5c9fcc317fc9abdb5f45940e))(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(typescript@6.0.3))(@swc/cli@0.8.1(@swc/core@1.15.8(@swc/helpers@0.5.18)))(@swc/core@1.15.8(@swc/helpers@0.5.18))(@zkochan/js-yaml@0.0.7)(eslint@10.14.0(jiti@2.4.2))(nx@24.0.5(@swc-node/register@1.11.1(@swc/core@1.15.8(@swc/helpers@0.5.18))(@swc/types@0.1.28)(typescript@6.0.3))(@swc/core@1.15.8(@swc/helpers@0.5.18)))(verdaccio@6.5.2(encoding@0.1.13)(typanion@3.14.0))
+@@ -3553,8 +3553,8 @@ packages:
+       react: 19.1.0
+       react-router: ^7.0.0
+ 
+-  '@nestledjs/doctor@0.7.0':
+-    resolution: {integrity: sha512-/t3RTvcVugOPVvngcLqP2N94bQCU/xIq3HSBKsbLM2jr8qOj0zSTjBj3lBdWc83IU5yyTSTAJmblwA4va/B14g==}
++  '@nestledjs/doctor@0.8.0':
++    resolution: {integrity: sha512-q2qiKCcjuEpwPXsx0UR3BVAZRE0xsA0wPAFdoeE3EQ6TGC5w7JqD1WTWQ1TmU6Pr5YPuGlsOVitqZ6Z2BQzDDA==}
+     hasBin: true
+     peerDependencies:
+       '@prisma/internals': '>=6'
+@@ -18509,12 +18509,13 @@ snapshots:
+       react: 19.1.0
+       react-router: 7.18.2(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+ 
+-  '@nestledjs/doctor@0.7.0(@prisma/internals@7.10.1(magicast@0.5.5)(typescript@6.0.3))':
++  '@nestledjs/doctor@0.8.0(@prisma/internals@7.10.1(magicast@0.5.5)(typescript@6.0.3))':
+     dependencies:
+       graphql: 16.14.2
+       tslib: 2.8.1
+       tsx: 4.23.15
+       typescript: 6.0.3
++      yaml: 2.9.1
+     optionalDependencies:
+       '@prisma/internals': 7.10.1(magicast@0.5.5)(typescript@6.0.3)
+ 
