@@ -53,7 +53,12 @@ import {
 } from './twofa.helper'
 import { PlatformAccessControlService } from '../access-control'
 import { recordAuditLog } from '../../shared/audit-log'
-import { AuthTokenClaims, claimedAuthGeneration, isAuthTokenCurrent } from './auth-token-claims'
+import {
+  AuthTokenClaims,
+  claimedAuthGeneration,
+  isAuthTokenCurrent,
+  TEMP_2FA_AUDIENCE,
+} from './auth-token-claims'
 
 const authUserRelations = {
   emails: true,
@@ -1503,7 +1508,7 @@ export class AuthService {
         remember: rememberMe,
         authGeneration: user.authGeneration,
       },
-      { expiresIn: '5m' },
+      { expiresIn: '5m', audience: TEMP_2FA_AUDIENCE },
     )
   }
 
@@ -2001,7 +2006,9 @@ export class AuthService {
       authGeneration?: number
     } | null
     try {
-      decoded = this.jwtService.verify(tempToken)
+      // The audience keeps a session token, or any other token signed with this secret, from
+      // standing in for the hand-off.
+      decoded = this.jwtService.verify(tempToken, { audience: TEMP_2FA_AUDIENCE })
     } catch {
       throw new BadRequestException('Invalid or expired 2FA token')
     }

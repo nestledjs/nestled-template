@@ -1,19 +1,18 @@
 import { INestApplication } from '@nestjs/common'
-import { ConfigService } from '@nestjs/config'
-import { JwtService } from '@nestjs/jwt'
+import { APP_GUARD } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
 import { ThrottlerModule } from '@nestjs/throttler'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+import {
+  MCP_AUTHORIZE_LIMIT,
+  MCP_REGISTER_LIMIT,
+  McpModule,
+  mcpRootWellKnownRewrite,
+} from '@nestledjs/mcp'
+import { GlobalAuthGuard, Public } from '@nestled-template/api/utils'
 import * as express from 'express'
 import { ApiTokenAuthMiddleware } from '../../middleware/api-token-auth.middleware'
-import { ApiTokensService } from '../api-tokens/api-tokens.service'
-import { McpController } from './mcp.controller'
-import { McpOAuthController } from './mcp-oauth.controller'
-import { McpOAuthService } from './mcp-oauth.service'
-import { McpServerFactory } from './mcp-server.factory'
-import { mcpRootWellKnownRewrite } from './mcp-well-known'
-import { MCP_REGISTER_LIMIT } from './mcp-oauth.controller'
+import { createMcpModuleOptions } from './mcp.module'
 
 const VALID_TOKEN = 'ab'.repeat(32)
 const REVOKED_TOKEN = 'cd'.repeat(32)
@@ -23,7 +22,8 @@ const BOUND_ELSEWHERE_TOKEN = '12'.repeat(32)
 /**
  * The MCP endpoint over real HTTP: Express, the API's `api` prefix, its JSON body parser, the
  * root-level discovery rewrite and the API-token middleware, wired in the order apps/api/src/main.ts
- * and app.module.ts use. Only the database and token store are stand-ins.
+ * and app.module.ts use, with the template's own @nestledjs/mcp options (its tools and host adapter)
+ * and its fail-closed GlobalAuthGuard. Only the database and token store are stand-ins.
  */
 describe('MCP over HTTP', () => {
   let app: INestApplication
@@ -63,16 +63,19 @@ describe('MCP over HTTP', () => {
       // As AuthModule configures it in the API: the `signup` throttler /register's guard uses.
       imports: [
         ThrottlerModule.forRoot({ throttlers: [{ name: 'signup', ttl: 3_600_000, limit: 3 }] }),
+        McpModule.forRoot({
+          ...createMcpModuleOptions(
+            data as any,
+            apiTokens as any,
+            { verify: jest.fn() } as any,
+            { get: jest.fn() } as any,
+          ),
+          // As McpModule (./mcp.module.ts) passes it: GlobalAuthGuard must let every MCP route in.
+          classDecorators: [Public()],
+        }),
       ],
-      controllers: [McpController, McpOAuthController],
-      providers: [
-        McpServerFactory,
-        McpOAuthService,
-        { provide: ApiCoreDataAccessService, useValue: data },
-        { provide: ApiTokensService, useValue: apiTokens },
-        { provide: ConfigService, useValue: { get: jest.fn() } },
-        { provide: JwtService, useValue: { verify: jest.fn() } },
-      ],
+      // The API's fail-closed default (apps/api/src/app.module.ts).
+      providers: [{ provide: APP_GUARD, useClass: GlobalAuthGuard }],
     }).compile()
 
     app = moduleRef.createNestApplication({ bodyParser: false, logger: false })
@@ -158,6 +161,15 @@ describe('MCP over HTTP', () => {
 
     expect(refused.status).toBe(429)
     expect(data.mcpOAuthClient.create).toHaveBeenCalledTimes(MCP_REGISTER_LIMIT)
+  })
+
+  it('rate limits GET /authorize per client IP', async () => {
+    const authorize = () => fetch(`${origin}/api/mcp/authorize?client_id=x`, { redirect: 'manual' })
+
+    for (let i = 0; i < MCP_AUTHORIZE_LIMIT; i += 1) {
+      expect((await authorize()).status).not.toBe(429)
+    }
+    expect((await authorize()).status).toBe(429)
   })
 
   it('answers a request whose forwarded host cannot form a URL with 400, not a 500', async () => {

@@ -51,6 +51,7 @@ import {
 } from './dto'
 import { ConfigService } from '@nestjs/config'
 import { normalizeEmail } from './auth.helper'
+import { type AuthTokenClaims, isSessionCredential } from './auth-token-claims'
 
 type EmulatedUser = User & {
   isEmulating?: boolean | null
@@ -599,7 +600,11 @@ export class AuthResolver {
     options: { ignoreExpiration?: boolean } = {},
   ): string | undefined {
     const values = requestCookieValues(context.req, this.service.getCookieName())
-    return selectSessionToken(values, token => this.service.verifyToken(token, options))
+    return selectSessionToken(values, token => {
+      const claims = this.service.verifyToken<AuthTokenClaims>(token, options)
+      // Only a session can be the session cookie (see isSessionCredential).
+      return claims && isSessionCredential(claims) ? claims : null
+    })
   }
 
   private getSessionIdFromToken(token?: string): string | undefined {

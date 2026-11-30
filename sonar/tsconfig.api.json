@@ -27,6 +27,8 @@
     "../libs/api/*/jest*.config.ts",
     "../libs/api/core/*/src/**/*.ts",
     "../libs/api/core/*/jest*.config.ts",
+    "../libs/mcp/src/**/*.ts",
+    "../libs/mcp/jest*.config.ts",
     "../scripts/**/*.ts"
   ],
   "exclude": ["../**/node_modules", "../libs/api/generated-crud"]

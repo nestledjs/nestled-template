@@ -504,7 +504,7 @@ describe('AuthService', () => {
       expect(result).toMatchObject({ requires2FA: true, tempToken: 'temp-token' })
       expect(mockJwtService.sign).toHaveBeenCalledWith(
         expect.objectContaining({ userId: 'user-123', temp2FA: true, authGeneration: 2 }),
-        { expiresIn: '5m' },
+        { expiresIn: '5m', audience: 'nestled:2fa-challenge' },
       )
       expect(mockSessionService.createSession).not.toHaveBeenCalled()
     })
@@ -639,7 +639,7 @@ describe('AuthService', () => {
       })
       expect(mockJwtService.sign).toHaveBeenCalledWith(
         { userId: 'user-123', temp2FA: true, remember: true },
-        { expiresIn: '5m' },
+        { expiresIn: '5m', audience: 'nestled:2fa-challenge' },
       )
     })
     it('should lock account after 5 failed attempts', async () => {
@@ -743,7 +743,7 @@ describe('AuthService', () => {
       expect(token).toBe('temp-2fa-token')
       expect(mockJwtService.sign).toHaveBeenCalledWith(
         { userId: 'user-123', temp2FA: true, remember: true, authGeneration: 3 },
-        { expiresIn: '5m' },
+        { expiresIn: '5m', audience: 'nestled:2fa-challenge' },
       )
     })
 
@@ -755,7 +755,7 @@ describe('AuthService', () => {
 
       expect(mockJwtService.sign).toHaveBeenCalledWith(
         { userId: 'user-123', temp2FA: true, remember: false, authGeneration: 0 },
-        { expiresIn: '5m' },
+        { expiresIn: '5m', audience: 'nestled:2fa-challenge' },
       )
     })
   })
@@ -2202,6 +2202,20 @@ describe('AuthService', () => {
       expect(mockSessionService.createSession).toHaveBeenCalled()
       expect(mockData.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ userId: 'user-123', action: 'LOGIN_2FA_COMPLETED' }),
+      })
+    })
+    it('verifies the temp token against the 2FA hand-off audience', async () => {
+      // Without the audience, a session token (or any other token signed with JWT_SECRET) carrying
+      // `temp2FA` would be read as a hand-off.
+      mockJwtService.verify.mockImplementation(() => {
+        throw new Error('jwt audience invalid')
+      })
+
+      await expect(service.complete2FALogin('session-jwt', '123456', {} as any)).rejects.toThrow(
+        'Invalid or expired 2FA token',
+      )
+      expect(mockJwtService.verify).toHaveBeenCalledWith('session-jwt', {
+        audience: 'nestled:2fa-challenge',
       })
     })
     it('does not record a completed 2FA login when the session cannot be created', async () => {

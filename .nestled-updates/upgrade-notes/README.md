@@ -108,6 +108,7 @@ Published packages managed by the `nestled-dev-template` promotion source:
 - `@nestledjs/data-browser` from `libs/data-browser`
 - `@nestledjs/shared-components` from `libs/shared-components`
 - `@nestledjs/access-control` from `libs/access-control`
+- `@nestledjs/mcp` from `libs/mcp`
 
 Those source paths are relative to `nestled-dev-template`. The public `nestled-template` checkout
 and downstream projects intentionally omit these package sources and consume their published npm
