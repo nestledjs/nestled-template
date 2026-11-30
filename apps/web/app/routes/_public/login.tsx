@@ -12,7 +12,7 @@ import { FormFieldClass } from '@nestledjs/forms-core'
 import { AuthLayout } from '@nestled-template/web'
 import { getJsonCookie } from '@nestled-template/shared/utils'
 import { getSession } from '../../session'
-import { DEFAULT_POST_LOGIN, safeReturnUrl } from '../../session/return-url'
+import { DEFAULT_POST_LOGIN, MCP_AUTHORIZE_PATH, safeReturnUrl } from '../../session/return-url'
 import { LoginInput, Login, Complete2FaLogin } from '@nestled-template/shared/sdk'
 import { formTheme } from '@nestled-template/shared/styles'
 import { signInNotice } from '../../session/sign-in-notice'
@@ -30,9 +30,18 @@ import { useMutation } from '@apollo/client/react'
 // whatever the verdict. Clearing the session cookie can fail (a parent-domain cookie the web
 // host cannot expire); if that cookie still authenticates, redirecting would skip the form and
 // the stored-organization cleanup the page does for `expired=1`.
+//
+// And except on the way back to the API's MCP authorization endpoint: it sends a visitor here only
+// when it could not use their session (one from before sessions were bound to tokens, say), so a
+// session this page judges signed in must sign in again, or the authorization would end on the
+// dashboard every time it is retried.
 export function loader({ request, context }: LoaderFunctionArgs) {
-  const afterSignOut = new URL(request.url).searchParams.has('expired')
-  if (!afterSignOut && getSession(context).kind === 'signed-in') {
+  const params = new URL(request.url).searchParams
+  const afterSignOut = params.has('expired')
+  const returnTo = safeReturnUrl(params.get('return_url') ?? params.get('redirect'))
+  const toMcpAuthorization =
+    new URL(returnTo, 'https://login.invalid').pathname === MCP_AUTHORIZE_PATH
+  if (!afterSignOut && !toMcpAuthorization && getSession(context).kind === 'signed-in') {
     throw redirect(DEFAULT_POST_LOGIN)
   }
   const isRemembered = getJsonCookie<{ email: string }>(request.headers, '_nestled_remember')

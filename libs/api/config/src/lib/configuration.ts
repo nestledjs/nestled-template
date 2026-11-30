@@ -114,6 +114,14 @@ export const configuration = () => ({
   // Defaults to 0 (no proxy, correct for local dev). Railway/Heroku/Fly put exactly one hop in
   // front, so those deployments want 1. main.ts warns at boot if this is 0 in production.
   trustProxyHops: envInt(process.env['TRUST_PROXY_HOPS'], 0),
+  mcp: {
+    // Days a token issued by the MCP OAuth token endpoint lives (MCP_TOKEN_TTL_DAYS, validated in
+    // validation.ts). Tokens issued earlier keep the expiry they were issued with.
+    tokenTtlDays: envInt(process.env['MCP_TOKEN_TTL_DAYS'], 90),
+    // Requests one user may make to /api/mcp per minute, counted per API instance
+    // (MCP_RATE_LIMIT_PER_MINUTE). Unset (or 0): no limit.
+    rateLimitPerMinute: envInt(process.env['MCP_RATE_LIMIT_PER_MINUTE'], 0) || undefined,
+  },
   api: {
     cookie: {
       name: sessionCookieName(),

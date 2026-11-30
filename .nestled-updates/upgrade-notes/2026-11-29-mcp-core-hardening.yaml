@@ -1,0 +1,110 @@
+id: 2026-11-29-mcp-core-hardening
+title: >-
+  MCP hardening: OAuth codes and consent requests move to the database, OAuth tokens expire, and
+  tools refuse undeclared arguments
+priority: high
+area: api
+type: security
+delivery: hybrid
+
+intent: >
+  The @nestledjs/mcp package hardens its endpoint and OAuth authorization server, and the
+  template's host adapter supplies what the hardening needs. Apply after
+  2026-11-29-mcp-core-package (this note's changes sit on top of the package adoption).
+
+
+  1. Shared code and consent stores. Authorization codes and pending consent requests were held in
+  each API instance's memory, so a consent page, decision or token exchange that reached another
+  instance failed, and every abandoned authorization stayed in memory. Add two `/// @skipCrud`
+  models to libs/api/prisma/src/lib/schemas/schema.prisma, `McpOAuthCode` (keyed by `codeHash`) and
+  `McpOAuthPendingAuthorization` (keyed by `idHash`), with the template's migration
+  `20261129120000_mcp_oauth_codes_and_pending_authorizations` (two new tables, nothing else). In
+  mcp-host.ts, `TemplateMcpHost` gains `codes` and `pending`: a `PrismaMcpOAuthRecordStore` over
+  each table (`create`, `find`, `take` as a single `delete` that treats Prisma's `P2025` as "already
+  taken", and `prune`, which deletes expired rows and then the oldest past the cap). Only the
+  SHA-256 of a code or request id is stored. Both models also index `[userId, createdAt]`:
+  after every write the package sweeps expired rows, then the writing user's oldest past 20 (the
+  store's `prune` receives `user: { userId, keepNewest }` and `keepNewest` filters by `userId`),
+  then the oldest of all past 10,000. GET /api/mcp/authorize and POST /api/mcp/authorize/decision
+  are now rate limited per client IP on the existing `signup` throttler (30 a minute each).
+
+
+  2. Token lifetime. Tokens from /api/mcp/token now expire, 90 days after issue by default, and
+  the token response carries `expires_in`. `createAccessToken` receives `expiresAt` and passes it
+  to `ApiTokensService.generateApiToken` as `expiresAt`. mcp.module.ts sets `accessTokenTtlDays: ()
+  => config.get<number>('mcp.tokenTtlDays') ?? 90`; libs/api/config adds `mcp.tokenTtlDays` (from
+  `MCP_TOKEN_TTL_DAYS`, default 90) to configuration.ts and a `MCP_TOKEN_TTL_DAYS` rule (whole
+  number, 1-3650) to validation.ts; .env.example documents it. Tokens issued before this keep no
+  expiry: nothing is backfilled.
+
+
+  3. Strict tool input. The template's tools (tools/organization.ts, tools/profile.ts) register
+  with `registerStrictTool(server, name, config, handler)` from `@nestledjs/mcp` instead of
+  `server.registerTool(name, config, handler)`, so an argument a tool does not declare is refused
+  by name rather than silently dropped. Do the same for the project's own tools.
+
+
+  4. Request limits. The endpoint refuses a body over 1 MB with 413 (the API's JSON body parser,
+  at Express's 100 kB default, still stops larger ones first) and, when `MCP_RATE_LIMIT_PER_MINUTE`
+  is set, answers a user over that many requests a minute with 429 and `Retry-After`. mcp.module.ts
+  passes `rateLimitPerMinute: config.get<number>('mcp.rateLimitPerMinute')`; libs/api/config adds
+  `mcp.rateLimitPerMinute` (unset or 0 means no limit) and a validation rule (whole number, at least
+  0); .env.example documents it. The count is per API instance.
+
+
+  5. Package behaviour, no project change needed. The package now also: authorizes a client only
+  from a session token that names a session (`sessionId`); requires an RFC 7636 code_verifier and a
+  43-character S256 challenge; checks organization membership again at /token; strips control and
+  bidi-override characters from client names; answers a client metadata document outage with 503
+  `temporarily_unavailable` and `Retry-After`; answers a 2025-era request that times out with 504
+  and JSON-RPC errors, and a non-JSON body with 400; and builds every redirect with `URL`. A
+  project's own `resolveCaller` may return `{ denied: 'forbidden', reason }` to answer 403
+  `insufficient_scope` for a valid token whose owner may not use MCP.
+
+
+  6. Sign-in on the way back to MCP authorization. /api/mcp/authorize now sends a session token
+  without a `sessionId` to the web /login page, and that page sent any signed-in visitor to the
+  dashboard, so the authorization never completed. The loader in
+  apps/web/app/routes/_public/login.tsx now renders the form when the return target
+  (`return_url` or `redirect`, through `safeReturnUrl`) is `MCP_AUTHORIZE_PATH`; signing in again
+  issues a session-bound token and returns to the authorization.
+
+why: >
+  An API that runs more than one instance could not complete an MCP OAuth authorization reliably,
+  and a single instance kept every abandoned code and consent request until it restarted. OAuth
+  tokens never expired, an argument a tool did not declare was silently dropped, and several
+  checks were missing at the OAuth and transport boundaries. These fixes were each made in a
+  project's own copy first; they now live in the package.
+
+affectedPaths:
+  - libs/api/prisma/src/lib/schemas/schema.prisma
+  - libs/api/prisma/src/lib/migrations/20261129120000_mcp_oauth_codes_and_pending_authorizations/**
+  - libs/api/custom/src/lib/plugins/mcp/**
+  - libs/api/config/src/lib/configuration.ts
+  - libs/api/config/src/lib/validation.ts
+  - .env.example
+  - apps/web/app/routes/_public/login.tsx
+
+packageReleases:
+  - name: '@nestledjs/mcp'
+    sourcePath: libs/mcp
+
+skipIf:
+  - The project has no libs/api/custom/src/lib/plugins/mcp (it never adopted the MCP endpoint).
+
+verification:
+  - pnpm install
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx typecheck api-custom
+  - pnpm build:api
+  - pnpm nestled-doctor
+
+agentHints:
+  - >-
+    The token lifetime applies to tokens issued from now on. To give existing MCP OAuth tokens an
+    expiry too, a project may set `ApiToken.expiresAt` on rows whose `resource` is the MCP
+    endpoint, but that is a product decision: the template does not.
+  - >-
+    A project that already stores MCP OAuth codes or consent requests in its own tables keeps them:
+    implement `codes` and `pending` over those tables instead of adding the template's, as long as
+    the stored key is a hash of the secret and `take` is atomic. Record the item as adapted.

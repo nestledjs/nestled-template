@@ -82,4 +82,18 @@ describe('registerProfileTools', () => {
       isError: true,
     })
   })
+
+  it('refuses arguments get_profile does not take, by name', async () => {
+    const { server } = createServerMock()
+
+    registerProfileTools(server as any, {} as any, {
+      userId: 'user-1',
+      organizationId: null,
+      isSuperAdmin: false,
+    })
+
+    const config = server.registerTool.mock.calls[0][1] as any
+    const result = await config.inputSchema['~standard'].validate({ userId: 'someone-else' })
+    expect(result.issues).toEqual([{ message: 'Unknown argument "userId"; it takes none' }])
+  })
 })

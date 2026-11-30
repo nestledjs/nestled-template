@@ -28,20 +28,6 @@
     "availableOAuthProviders": "Renders the login screen's provider buttons. Returns static configuration, no user data.",
     "user": "Field resolver on UserToken, which only a successful login issues. Resolved as part of the public login response; reaching it requires already holding that token."
   },
-  "libs/api/custom/src/lib/plugins/mcp/mcp-oauth.controller.ts": {
-    "getOidcConfig": "Public OAuth discovery metadata required before a client can authenticate.",
-    "getOAuthServerMetadata": "Public OAuth authorization-server metadata required before a client can authenticate.",
-    "getProtectedResourceMetadata": "Public OAuth protected-resource metadata required before a client can authenticate.",
-    "getJwks": "Public OAuth key-discovery endpoint; returns public verification material only.",
-    "register": "Public RFC 7591 dynamic client registration endpoint. Rate limited per IP by ThrottlerGuard; stored registrations are bounded in size and pruned when unused.",
-    "authorize": "Pre-authentication OAuth authorization endpoint. Validates the client, the redirect URI scheme, the S256 PKCE challenge and the session cookie internally, and never issues a code: it stores a pending authorization bound to the session and sends the user to the consent page.",
-    "getPendingAuthorization": "Consent page details for a pending OAuth authorization. Authenticates the session cookie internally and answers only the session the request is bound to; read server-side by the web app.",
-    "decideAuthorization": "Consent decision for a pending OAuth authorization. Authenticates the session cookie internally, requires the bound session and the record's single-use CSRF token, and uses the record up on every attempt.",
-    "token": "Pre-authentication OAuth token exchange. Authorized by a single-use authorization code and PKCE verifier."
-  },
-  "libs/api/custom/src/lib/plugins/mcp/mcp.controller.ts": {
-    "handle": "MCP protocol endpoint. Authentication is performed by bearer-token middleware rather than the session guard."
-  },
   "libs/api/custom/src/lib/default/organization/organization.resolver.ts": {
     "getInvitationDetails": "Renders the invitation acceptance screen before the invitee has an account. Authorized by the invitation token argument."
   },

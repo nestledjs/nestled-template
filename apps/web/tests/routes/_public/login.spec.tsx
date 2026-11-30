@@ -65,6 +65,28 @@ describe('Login Component', () => {
       await expect(runLoader('http://localhost/login?expired=1', verdict)).resolves.toEqual({})
     })
 
+    it.each([
+      [
+        'on the API host',
+        `${new URL(import.meta.env.VITE_API_URL || 'http://localhost:3000').origin}/api/mcp/authorize?client_id=c`,
+      ],
+      ['on this origin', '/api/mcp/authorize?client_id=c'],
+    ])(
+      'shows the form to a signed-in visitor sent back to MCP authorization (%s), so it cannot dead-end',
+      async (_label, target) => {
+        vi.mocked(getJsonCookie).mockReturnValue(null)
+        const url = `http://localhost/login?redirect=${encodeURIComponent(target)}`
+        await expect(runLoader(url, SIGNED_IN)).resolves.toEqual({})
+      },
+    )
+
+    it('still sends a signed-in visitor with any other return target to the dashboard', async () => {
+      const url = `http://localhost/login?redirect=${encodeURIComponent('/members/settings')}`
+      await expect(runLoader(url, SIGNED_IN)).rejects.toMatchObject({ status: 302 })
+      const nearMiss = `http://localhost/login?redirect=${encodeURIComponent('/api/mcp/authorize/pending')}`
+      await expect(runLoader(nearMiss, SIGNED_IN)).rejects.toMatchObject({ status: 302 })
+    })
+
     it('should return remembered email data', async () => {
       vi.mocked(getJsonCookie).mockReturnValue({ email: 'remembered@example.com' })
       await expect(runLoader('http://localhost/login', NO_SESSION)).resolves.toEqual({

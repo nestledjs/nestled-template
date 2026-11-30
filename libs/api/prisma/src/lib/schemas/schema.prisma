@@ -73,6 +73,59 @@ model McpOAuthClient {
   @@index([lastUsedAt])
 }
 
+/// @skipCrud
+/// Security-sensitive internal MCP OAuth authorization codes, each redeemable once at
+/// /api/mcp/token for an API token; shared by every API instance. Keyed by the SHA-256 of the code
+/// (never stored). Single use (the exchange deletes the row), five minutes, swept when expired.
+model McpOAuthCode {
+  codeHash            String   @id
+  createdAt           DateTime @default(now())
+  expiresAt           DateTime
+  userId              String
+  /// The user's auth generation from the session that approved the code.
+  authGeneration      Int
+  organizationId      String?
+  clientId            String
+  redirectUri         String
+  codeChallenge       String
+  codeChallengeMethod String
+  scope               String
+  /// The RFC 8707 resource the issued token is bound to (the MCP endpoint).
+  resource            String
+
+  @@index([expiresAt])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}
+
+/// @skipCrud
+/// Security-sensitive internal MCP OAuth /authorize requests waiting for the signed-in user on
+/// the consent page; shared by every API instance. Keyed by the SHA-256 of the request id (never
+/// stored). Single use (a decision deletes the row), ten minutes, swept when expired.
+model McpOAuthPendingAuthorization {
+  idHash                  String   @id
+  createdAt               DateTime @default(now())
+  expiresAt               DateTime
+  /// Handed only to the session the request is bound to; required to decide.
+  csrfToken               String
+  userId                  String
+  sessionId               String?
+  authGeneration          Int
+  clientId                String
+  clientName              String
+  redirectUri             String
+  state                   String?
+  codeChallenge           String
+  scope                   String
+  requestedOrganizationId String?
+  issuer                  String
+  resource                String
+
+  @@index([expiresAt])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}
+
 model AuditLog {
   id             String        @id @default(uuid())
   createdAt      DateTime      @default(now())
@@ -510,16 +563,16 @@ model UserPreference {
 /// Security-sensitive credential sessions are created by authentication and maintained through
 /// the explicit session APIs, which preserve ownership, revocation, and audit behavior.
 model UserSession {
-  id                String   @id @default(uuid())
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-  lastActiveAt      DateTime @default(now())
+  id                String    @id @default(uuid())
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  lastActiveAt      DateTime  @default(now())
   userId            String
-  user              User     @relation(fields: [userId], references: [id])
+  user              User      @relation(fields: [userId], references: [id])
   deviceInfo        String?
   ipAddress         String?
-  isValid           Boolean  @default(true)
-  twoFactorVerified Boolean  @default(false)
+  isValid           Boolean   @default(true)
+  twoFactorVerified Boolean   @default(false)
   // When the token issued with this session expires. Null on sessions created before it existed.
   expiresAt         DateTime?
 }

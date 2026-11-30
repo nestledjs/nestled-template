@@ -4,6 +4,41 @@ The API serves a remote MCP endpoint at `/api/mcp`, with its own OAuth authoriza
 remote connectors (for example a custom connector added in claude.ai) can connect with the user's
 consent. Personal and organization API tokens created in settings also work as bearer tokens.
 
+## Where the code is
+
+The endpoint, the OAuth authorization server and the discovery rewrite are the `@nestledjs/mcp`
+package (libs/mcp in nestled-dev-template; an npm dependency everywhere else). Its README
+(`node_modules/@nestledjs/mcp/README.md`) documents the options. This folder holds what is the
+API's own:
+
+| File            | Purpose                                                                                       |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `mcp.module.ts` | `McpModule`: `McpModule.forRootAsync(...)` from the package, with this API's options.         |
+| `mcp-host.ts`   | `TemplateMcpHost`: sessions (cookie + JWT), accounts, organizations, API tokens, DCR storage. |
+| `tools/*.ts`    | The tools. Add an app's own tools as registrars in `templateMcpTools` (mcp.module.ts).        |
+
+nestled-doctor scans this API's own source, so the guard baseline and public-operations list no
+longer cover the MCP routes. `mcp.module.spec.ts` covers them instead: it pins every MCP route, its
+guards and throttle, and the `Public()` marker. Update it on purpose whenever a route changes.
+
+`McpController` (bound to `ApiTokenAuthMiddleware` in apps/api/src/app.module.ts) and
+`mcpRootWellKnownRewrite` (mounted in apps/api/src/main.ts) are re-exported from here.
+
+## Configuration and storage
+
+| Setting                     | Default               | Effect                                                                                    |
+| --------------------------- | --------------------- | ----------------------------------------------------------------------------------------- |
+| `MCP_TOKEN_TTL_DAYS`        | 90                    | Days a token issued to an OAuth client lives (`expires_in`). Existing tokens keep theirs. |
+| `MCP_RATE_LIMIT_PER_MINUTE` | no limit (unset or 0) | Requests per user per minute, counted by each API instance; over it, `429`.               |
+
+Authorization codes and consent requests are rows of `McpOAuthCode` and
+`McpOAuthPendingAuthorization` (keyed by the SHA-256 of the secret, swept when expired), so every
+API instance can finish an authorization another one started. Registrations are `McpOAuthClient`
+rows. All three are `@skipCrud`.
+
+Register tools with `registerStrictTool` from `@nestledjs/mcp` (as `tools/*.ts` do), so an
+argument a tool does not declare is refused by name instead of being dropped.
+
 ## Routes a remote connector reaches
 
 All on the API origin (`VITE_API_URL`), not the web app:
@@ -17,11 +52,11 @@ All on the API origin (`VITE_API_URL`), not the web app:
 | `/api/mcp/.well-known/*`                          | The same documents under the API prefix.                              |
 | `/api/mcp/register`                               | Dynamic client registration (`POST`).                                 |
 | `/api/mcp/authorize`, `/api/mcp/authorize/*`      | Authorization; the user signs in and approves in the browser.         |
-| `/api/mcp/token`                                  | Token exchange and refresh (`POST`).                                  |
+| `/api/mcp/token`                                  | Token exchange (`POST`).                                              |
 | `/api/mcp/jwks`                                   | Signing keys.                                                         |
 
 The root `/.well-known/...` paths are rewritten to the `/api/mcp/.well-known/...` routes by
-`mcpRootWellKnownRewrite` (mcp-well-known.ts), mounted in apps/api/src/main.ts.
+`mcpRootWellKnownRewrite` (from `@nestledjs/mcp`), mounted in apps/api/src/main.ts.
 
 ## Behind Cloudflare: let MCP clients through bot protection
 

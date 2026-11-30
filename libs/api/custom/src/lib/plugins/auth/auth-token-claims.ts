@@ -15,6 +15,29 @@ export type AuthTokenClaims = {
   isEmulating?: boolean
   originalAdminId?: string
   adminAuthGeneration?: number
+  /**
+   * Set only on the 5-minute hand-off between the password step and the code step
+   * (`AuthService.createTemp2FAToken`). Never a session credential: see `isSessionCredential`.
+   */
+  temp2FA?: boolean
+  /**
+   * The JWT audience. Session tokens carry none; tokens the API signs with JWT_SECRET for another
+   * purpose (the 2FA hand-off, an OAuth `state`) carry one, so they cannot stand in for a session.
+   */
+  aud?: string | string[]
+}
+
+/** The audience on the 2FA hand-off token. `complete2FALogin` requires it. */
+export const TEMP_2FA_AUDIENCE = 'nestled:2fa-challenge'
+
+/**
+ * Whether verified claims can be a session credential at all. Everything the API signs with
+ * JWT_SECRET verifies, so a signature is not enough: the 2FA hand-off token (password checked,
+ * second factor not yet) and any token signed for a purpose of its own (it names an audience) must
+ * never authenticate a request, open a WebSocket or authorize an MCP client.
+ */
+export function isSessionCredential(claims: { temp2FA?: unknown; aud?: unknown }): boolean {
+  return claims.temp2FA === undefined && claims.aud === undefined
 }
 
 /** The generation a token was issued under. Missing or malformed reads as 0. */
@@ -36,6 +59,10 @@ export async function isAuthTokenCurrent(
   claims: AuthTokenClaims,
   user: { id: string; authGeneration: number },
 ): Promise<boolean> {
+  if (!isSessionCredential(claims)) {
+    return false
+  }
+
   if (claimedAuthGeneration(claims.authGeneration) !== user.authGeneration) {
     return false
   }
