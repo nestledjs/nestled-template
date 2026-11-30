@@ -135,20 +135,6 @@
     "adminBillingPlans": ["AccessPolicyGuard", "GqlAuthAdminGuard"],
     "adminBillingSubscriptions": ["AccessPolicyGuard", "GqlAuthAdminGuard"]
   },
-  "libs/api/custom/src/lib/plugins/mcp/mcp-oauth.controller.ts": {
-    "getOidcConfig": [],
-    "getOAuthServerMetadata": [],
-    "getProtectedResourceMetadata": [],
-    "getJwks": [],
-    "register": ["ThrottlerGuard"],
-    "authorize": [],
-    "getPendingAuthorization": [],
-    "decideAuthorization": [],
-    "token": []
-  },
-  "libs/api/custom/src/lib/plugins/mcp/mcp.controller.ts": {
-    "handle": []
-  },
   "libs/api/custom/src/lib/plugins/security/security-events.resolver.ts": {
     "userSecurityEvents": ["GqlAuthGuard"],
     "mySecurityEvents": ["GqlAuthGuard"],

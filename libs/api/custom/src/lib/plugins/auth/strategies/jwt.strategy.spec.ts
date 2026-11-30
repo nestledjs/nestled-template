@@ -331,6 +331,25 @@ describe('JwtStrategy session token validation', () => {
     })
   })
 
+  // `createTemp2FAToken` signs the hand-off between the password step and the code step with the
+  // same secret. It proves the password only, so it must never pass as a session.
+  it('refuses the 2FA hand-off token before any user lookup', async () => {
+    await expect(strategy.validate(req, { userId: 'user-1', temp2FA: true })).rejects.toThrow(
+      'Invalid JWT payload.',
+    )
+    await expect(
+      strategy.validate(req, { userId: 'user-1', sessionId: 'session-1', temp2FA: true }),
+    ).rejects.toThrow('Invalid JWT payload.')
+    expect(auth.validateUser).not.toHaveBeenCalled()
+  })
+
+  it('refuses a token signed for an audience, such as the 2FA hand-off or an OAuth state', async () => {
+    await expect(
+      strategy.validate(req, { userId: 'user-1', aud: 'nestled:2fa-challenge' }),
+    ).rejects.toThrow('Invalid JWT payload.')
+    expect(auth.validateUser).not.toHaveBeenCalled()
+  })
+
   it('refuses a token issued under an earlier auth generation', async () => {
     auth.isTokenCurrent.mockResolvedValue(false)
 
