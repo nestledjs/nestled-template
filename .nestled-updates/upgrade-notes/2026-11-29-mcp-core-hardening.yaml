@@ -88,6 +88,7 @@ affectedPaths:
 packageReleases:
   - name: '@nestledjs/mcp'
     sourcePath: libs/mcp
+    targetVersion: 0.1.0
 
 skipIf:
   - The project has no libs/api/custom/src/lib/plugins/mcp (it never adopted the MCP endpoint).
