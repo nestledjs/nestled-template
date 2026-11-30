@@ -15,8 +15,8 @@ intent: >
   and error bodies, and the same specs pass against the package.
 
 
-  1. Package. Add `@nestledjs/mcp` to the API's dependencies once it is published (this note
-  carries no version yet, so it stays pending until one is set). Its peers are already in a
+  1. Package. Add `@nestledjs/mcp` to the API's dependencies (0.1.0, the version this note
+  targets). Its peers are already in a
   template-derived project: `@nestjs/common`, `@nestjs/core`, `@nestjs/throttler`,
   `@modelcontextprotocol/server` and `express`.
 
@@ -81,6 +81,7 @@ affectedPaths:
 packageReleases:
   - name: '@nestledjs/mcp'
     sourcePath: libs/mcp
+    targetVersion: 0.1.0
 
 skipIf:
   - The project has no libs/api/custom/src/lib/plugins/mcp (it never adopted the MCP endpoint).
