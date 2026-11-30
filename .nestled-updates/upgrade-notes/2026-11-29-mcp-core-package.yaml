@@ -1,0 +1,110 @@
+id: 2026-11-29-mcp-core-package
+title: >-
+  The MCP endpoint and its OAuth authorization server move into the @nestledjs/mcp package; the
+  API keeps only its tools and a host adapter
+priority: normal
+area: api
+type: cleanup
+delivery: hybrid
+
+intent: >
+  The MCP core that every project carries a copy of in libs/api/custom/src/lib/plugins/mcp (the
+  endpoint controller, the 2025-era JSON transport, the OAuth controller and service, the client
+  metadata resolver, the resource and well-known helpers, the server factory) is now the published
+  `@nestledjs/mcp` package. Behaviour is unchanged: the same routes, documents, challenges, limits
+  and error bodies, and the same specs pass against the package.
+
+
+  1. Package. Add `@nestledjs/mcp` to the API's dependencies once it is published (this note
+  carries no version yet, so it stays pending until one is set). Its peers are already in a
+  template-derived project: `@nestjs/common`, `@nestjs/core`, `@nestjs/throttler`,
+  `@modelcontextprotocol/server` and `express`.
+
+
+  2. Host adapter. Add `mcp-host.ts` with a `TemplateMcpHost` class implementing the package's
+  `McpOAuthHost`: `sessionTokens(req)` (every session cookie, newest first:
+  `orderSessionTokensNewestFirst(requestCookieValues(req, sessionCookieName()))`),
+  `verifySessionToken(token)` (`jwtService.verify`), `isSessionCurrent(claims)` (the user lookup
+  and `isAuthTokenCurrent` that were `McpOAuthService.isSessionTokenCurrent`), `isUserActive`,
+  `listUserOrganizations`, `getAccountSummary`, `validateOrgMembership`, `createAccessToken`
+  (`ApiTokensService.generateApiToken`, unchanged), a `clients` store over the `McpOAuthClient`
+  table (`create`, `find`, `touch`, `prune`, with the same Prisma calls the service made), and
+  `apiUrl()` / `siteUrl()` from `ConfigService`. Every body is the code that was in
+  mcp-oauth.service.ts and mcp-oauth.controller.ts, moved.
+
+
+  3. Module. `mcp.module.ts` keeps the name `McpModule` and imports
+  `McpModule.forRootAsync(...)` from the package (aliased) with `imports` (the data-access module,
+  `ApiTokensModule`, `JwtModule.register({ secret: process.env['JWT_SECRET'] })`), `inject` (the
+  data-access service, `ApiTokensService`, `JwtService`, `ConfigService`), a `useFactory` returning
+  `{ serverInfo: { name: 'nestled', version: '1.0.0' }, tools, oauth: new TemplateMcpHost(...) }`,
+  and `classDecorators: [Public()]` (the package cannot import the app's `Public`, and
+  GlobalAuthGuard must still let every MCP route in). The tools stay in `tools/` and are passed as
+  registrars, `{ register: (server, auth) => registerOrganizationTools(server, prisma, auth) }`,
+  in the order they were registered. `McpAuthContext` is imported from the package.
+
+
+  4. Wiring. `index.ts` re-exports `McpController`, `mcpRootWellKnownRewrite`,
+  `MCP_ROOT_WELL_KNOWN_ROUTES` and `McpAuthContext` from the package, so apps/api/src/app.module.ts
+  (`forRoutes(McpController)`) and apps/api/src/main.ts (`app.use(mcpRootWellKnownRewrite)`) do not
+  change. `api-token-auth.middleware.ts` imports `isSameResource` and `requestMcpResource` from
+  `@nestledjs/mcp`. Delete the moved files and their specs from the plugin folder; keep
+  `mcp.http.spec.ts`, rewired to `McpModule.forRoot({ ...createMcpModuleOptions(...),
+  classDecorators: [Public()] })` with `GlobalAuthGuard` as `APP_GUARD`, and add a spec for the
+  host adapter.
+
+
+  5. Security baselines. Doctor scans the project's own API source, so once the controllers live in
+  the package their entries in `.nestled-updates/security/guard-baseline.json` and
+  `public-operations.json` (keyed `libs/api/custom/src/lib/plugins/mcp/mcp-oauth.controller.ts` and
+  `.../mcp.controller.ts`) are stale and doctor warns about them. Delete those two keys from each
+  file by hand and leave every other entry as it is (`--update-guard-baseline` would also rewrite
+  unrelated entries). Doctor can no longer see those routes, so add the template's
+  `mcp.module.spec.ts` in their place. It pins every MCP route with its guards and throttle, checks
+  the `Public()` marker on both controllers and no others, and compiles the real module to check
+  the `401` challenge.
+
+why: >
+  Each project's copy of the MCP core had drifted, and every MCP fix had to be adapted into each
+  one by hand. As a package it is fixed and released once; the project keeps only what is its own:
+  its tools, how it signs people in, and how it mints tokens.
+
+affectedPaths:
+  - libs/api/custom/src/lib/plugins/mcp/**
+  - libs/api/custom/src/lib/middleware/api-token-auth.middleware.ts
+  - apps/api/webpack.config.js
+  - .nestled-updates/security/guard-baseline.json
+  - .nestled-updates/security/public-operations.json
+  - package.json
+  - pnpm-lock.yaml
+
+packageReleases:
+  - name: '@nestledjs/mcp'
+    sourcePath: libs/mcp
+
+skipIf:
+  - The project has no libs/api/custom/src/lib/plugins/mcp (it never adopted the MCP endpoint).
+
+verification:
+  - pnpm install
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx typecheck api-custom
+  - pnpm build:api
+  - pnpm nestled-doctor
+
+agentHints:
+  - >-
+    Compare the project's copy with the template's before deleting it. A change the project made to
+    a moved file (a different consent route, an extra discovery field, another token name) has no
+    seam in 0.1.0: keep that file's copy, record the item as adapted, and say which behaviour kept
+    it, rather than losing it. Tool changes are never a reason to keep a copy: tools stay local.
+  - >-
+    A project that added its own tools passes them as more registrars after the template's two.
+    One whose caller is not `req.user` plus `req.apiTokenOrganizationId` passes `resolveCaller`.
+  - >-
+    The package uses the `signup` throttler AuthModule configures for `/register`. A project that
+    renamed or removed that throttler keeps one named `signup`.
+  - >-
+    `package.json` and the lockfile are not mirrored by promotion: add `"@nestledjs/mcp": "<the
+    published version>"` to the root `dependencies` by hand. apps/api/webpack.config.js may keep
+    `@nestledjs/mcp` external (the default for a node_modules package) or bundle it; both work.

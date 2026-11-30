@@ -111,6 +111,16 @@ describe('authorizeWsConnection', () => {
     await expect(closeCodeFor(`__session=${forged}`)).resolves.toBe(WS_CLOSE_UNAUTHORIZED)
   })
 
+  // Signed with the same secret, so it verifies, but it proves the password only.
+  it('closes with 4401 Unauthorized for the 2FA hand-off token', async () => {
+    const jwt = new JwtService({ secret: 'test-secret' })
+    const temp = jwt.sign({ userId: 'u1', temp2FA: true })
+    const otherPurpose = jwt.sign({ userId: 'u1' }, { audience: 'nestled:2fa-challenge' })
+
+    await expect(closeCodeFor(`__session=${temp}`)).resolves.toBe(WS_CLOSE_UNAUTHORIZED)
+    await expect(closeCodeFor(`__session=${otherPurpose}`)).resolves.toBe(WS_CLOSE_UNAUTHORIZED)
+  })
+
   // Not the client's session: the server cannot check any. 1013 is retried by graphql-ws clients;
   // 4500 (what a thrown error became) and 4401 are not.
   it('closes with 1013 Try Again Later when the server cannot check the session', async () => {

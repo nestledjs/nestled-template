@@ -1,0 +1,201 @@
+import { INestApplication, RequestMethod } from '@nestjs/common'
+import {
+  GUARDS_METADATA,
+  HTTP_CODE_METADATA,
+  METHOD_METADATA,
+  PATH_METADATA,
+} from '@nestjs/common/constants'
+import { ConfigModule } from '@nestjs/config'
+import { APP_GUARD, ModulesContainer } from '@nestjs/core'
+import { Test } from '@nestjs/testing'
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
+import { MCP_MODULE_OPTIONS, McpController, McpOAuthController } from '@nestledjs/mcp'
+import type { McpModuleOptions } from '@nestledjs/mcp'
+import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+import { AUTH_LEVEL_KEY, GlobalAuthGuard } from '@nestled-template/api/utils'
+import { TemplateMcpHost } from './mcp-host'
+import { McpModule, MCP_SERVER_INFO } from './mcp.module'
+
+/**
+ * The MCP routes as this API wires them, pinned.
+ *
+ * The controllers live in @nestledjs/mcp, outside the source nestled-doctor scans, so they are no
+ * longer in .nestled-updates/security/guard-baseline.json or public-operations.json. This spec is
+ * that inventory instead: it fails when a route is added or removed, when a guard, throttle or
+ * status code on one changes, or when the app stops marking the controllers public through
+ * `classDecorators: [Public()]` (GlobalAuthGuard would then refuse every MCP route).
+ */
+
+type RouteInventory = Record<string, { route: string; metadata: Record<string, unknown> }>
+
+/** Every route handler on a controller: `METHOD path` and the decorator metadata it carries. */
+function inventory(controller: { prototype: object }): RouteInventory {
+  const routes: RouteInventory = {}
+  for (const name of Object.getOwnPropertyNames(controller.prototype)) {
+    if (name === 'constructor') continue
+    const handler = (controller.prototype as Record<string, unknown>)[name]
+    if (typeof handler !== 'function') continue
+    const method = Reflect.getMetadata(METHOD_METADATA, handler)
+    if (method === undefined) continue
+    const metadata: Record<string, unknown> = {}
+    for (const key of Reflect.getMetadataKeys(handler).map(String).sort()) {
+      if (key === PATH_METADATA || key === METHOD_METADATA) continue
+      metadata[key] = Reflect.getMetadata(key, handler)
+    }
+    routes[name] = {
+      route: `${RequestMethod[method]} ${Reflect.getMetadata(PATH_METADATA, handler)}`,
+      metadata,
+    }
+  }
+  return routes
+}
+
+describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
+  describe('route inventory', () => {
+    it('McpController serves exactly the endpoint, with no guard of its own', () => {
+      expect(Reflect.getMetadata(PATH_METADATA, McpController)).toBe('mcp')
+      expect(inventory(McpController)).toEqual({
+        handle: { route: 'ALL /', metadata: {} },
+      })
+    })
+
+    it('McpOAuthController serves exactly the OAuth routes, with their guards and throttle', () => {
+      expect(Reflect.getMetadata(PATH_METADATA, McpOAuthController)).toBe('mcp')
+      expect(inventory(McpOAuthController)).toEqual({
+        getOidcConfig: { route: 'GET .well-known/openid-configuration', metadata: {} },
+        getOAuthServerMetadata: {
+          route: 'GET .well-known/oauth-authorization-server',
+          metadata: {},
+        },
+        getProtectedResourceMetadata: {
+          route: 'GET .well-known/oauth-protected-resource',
+          metadata: {},
+        },
+        getJwks: { route: 'GET jwks', metadata: {} },
+        register: {
+          route: 'POST register',
+          metadata: {
+            [GUARDS_METADATA]: [ThrottlerGuard],
+            [HTTP_CODE_METADATA]: 201,
+            'THROTTLER:LIMITsignup': 10,
+            'THROTTLER:TTLsignup': 60 * 60 * 1000,
+          },
+        },
+        authorize: {
+          route: 'GET authorize',
+          metadata: {
+            [GUARDS_METADATA]: [ThrottlerGuard],
+            'THROTTLER:LIMITsignup': 30,
+            'THROTTLER:TTLsignup': 60 * 1000,
+          },
+        },
+        getPendingAuthorization: { route: 'GET authorize/pending', metadata: {} },
+        decideAuthorization: {
+          route: 'POST authorize/decision',
+          metadata: {
+            [GUARDS_METADATA]: [ThrottlerGuard],
+            [HTTP_CODE_METADATA]: 200,
+            'THROTTLER:LIMITsignup': 30,
+            'THROTTLER:TTLsignup': 60 * 1000,
+          },
+        },
+        token: { route: 'POST token', metadata: { [HTTP_CODE_METADATA]: 200 } },
+      })
+    })
+
+    it('marks both controllers public at the class level, and nothing else', () => {
+      expect(Reflect.getMetadata(AUTH_LEVEL_KEY, McpController)).toBe('public')
+      expect(Reflect.getMetadata(AUTH_LEVEL_KEY, McpOAuthController)).toBe('public')
+      // Per handler nothing overrides the class (GlobalAuthGuard reads handler first).
+      for (const controller of [McpController, McpOAuthController]) {
+        for (const { metadata } of Object.values(inventory(controller))) {
+          expect(metadata[AUTH_LEVEL_KEY]).toBeUndefined()
+        }
+      }
+    })
+  })
+
+  describe('compiled with its real imports', () => {
+    let app: INestApplication
+    let origin: string
+    const data = {
+      user: { findUnique: jest.fn() },
+      userSession: { findUnique: jest.fn() },
+      organization: { findFirst: jest.fn() },
+      organizationMember: { findMany: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
+      mcpOAuthClient: {
+        create: jest.fn(),
+        findUnique: jest.fn(),
+        updateMany: jest.fn(),
+        deleteMany: jest.fn(),
+      },
+    }
+
+    beforeAll(async () => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          // As apps/api/src/app.module.ts and AuthModule provide them.
+          ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true, load: [() => ({})] }),
+          ThrottlerModule.forRoot({ throttlers: [{ name: 'signup', ttl: 3_600_000, limit: 3 }] }),
+          McpModule,
+        ],
+        providers: [{ provide: APP_GUARD, useClass: GlobalAuthGuard }],
+      })
+        // Only the database is a stand-in, as in the other api-custom specs.
+        .overrideProvider(ApiCoreDataAccessService)
+        .useValue(data)
+        .compile()
+
+      app = moduleRef.createNestApplication({ logger: false })
+      app.setGlobalPrefix('api')
+      await app.listen(0, '127.0.0.1')
+      origin = (await app.getUrl()).replace('[::1]', '127.0.0.1')
+    })
+
+    afterAll(async () => {
+      await app?.close()
+    })
+
+    it('resolves the options factory: the template identity, its tools and its host', () => {
+      const options = app.get<McpModuleOptions>(MCP_MODULE_OPTIONS)
+      expect(options.serverInfo).toBe(MCP_SERVER_INFO)
+      expect(options.oauth).toBeInstanceOf(TemplateMcpHost)
+      expect(options.tools).toHaveLength(2)
+      expect(options.resolveCaller).toBeUndefined()
+    })
+
+    it('registers no public controller other than the two MCP controllers', () => {
+      const publicControllers: unknown[] = []
+      for (const module of app.get(ModulesContainer).values()) {
+        for (const wrapper of module.controllers.values()) {
+          if (Reflect.getMetadata(AUTH_LEVEL_KEY, wrapper.metatype as object) === 'public') {
+            publicControllers.push(wrapper.metatype)
+          }
+        }
+      }
+      expect(publicControllers).toEqual(expect.arrayContaining([McpController, McpOAuthController]))
+      expect(publicControllers).toHaveLength(2)
+    })
+
+    it('answers an unauthenticated POST /api/mcp with the 401 challenge, past GlobalAuthGuard', async () => {
+      const response = await fetch(`${origin}/api/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      })
+
+      expect(response.status).toBe(401)
+      expect(response.headers.get('www-authenticate')).toBe(
+        `Bearer realm="MCP", resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp"`,
+      )
+    })
+
+    it('serves the OAuth discovery document past GlobalAuthGuard', async () => {
+      const response = await fetch(`${origin}/api/mcp/.well-known/oauth-protected-resource`)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual(
+        expect.objectContaining({ resource: `${origin}/api/mcp` }),
+      )
+    })
+  })
+})

@@ -208,4 +208,28 @@ describe('registerOrganizationTools', () => {
     })
     expect(server.registerTool).toHaveBeenCalledTimes(2)
   })
+
+  it('refuses arguments a tool does not take, by name, instead of dropping them', async () => {
+    const { server } = createServerMock()
+
+    registerOrganizationTools(server as any, {} as any, {
+      userId: 'user-1',
+      organizationId: null,
+      isSuperAdmin: false,
+    })
+
+    const schemaOf = (name: string) =>
+      server.registerTool.mock.calls.find(([registered]) => registered === name)?.[1] as any
+    const listed = await schemaOf('list_organizations').inputSchema['~standard'].validate({
+      search: 'ac',
+      organizationId: 'org-2',
+    })
+    expect(listed.issues).toEqual([
+      { message: 'Unknown argument "organizationId"; it takes: search, limit, offset' },
+    ])
+    const current = await schemaOf('get_organization').inputSchema['~standard'].validate({
+      id: 'org-2',
+    })
+    expect(current.issues).toEqual([{ message: 'Unknown argument "id"; it takes none' }])
+  })
 })

@@ -12,18 +12,31 @@ type WsContextExtra = {
 /**
  * The JWT_SECRET signature check, or null when the token (or the configuration) does not verify.
  * Only a credential failure (`JsonWebTokenError`, which covers a bad signature, a malformed token,
- * `TokenExpiredError` and `NotBeforeError`) is null; anything else is a server failure and is
- * rethrown, so authorizeWsConnection answers it with 1013, not 4401.
+ * `TokenExpiredError` and `NotBeforeError`), or a verified token that is not a session, is null;
+ * anything else is a server failure and is rethrown, so authorizeWsConnection answers it with 1013,
+ * not 4401.
  */
 function verifyWithJwtSecret(token: string): object | null {
   const secret = process.env['JWT_SECRET']
   if (!secret) return null
+  let claims: object
   try {
-    return new JwtService({ secret }).verify<object>(token)
+    claims = new JwtService({ secret }).verify<object>(token)
   } catch (error) {
     if (error instanceof JsonWebTokenError) return null
     throw error
   }
+  return isSessionCredential(claims) ? claims : null
+}
+
+/**
+ * Everything the API signs with JWT_SECRET verifies, so a signature is not enough: the 2FA hand-off
+ * token (`temp2FA`) and any token signed for a purpose of its own (it names an audience) are not
+ * sessions. The same rule as `isSessionCredential` in the auth plugin, which this library cannot
+ * import.
+ */
+function isSessionCredential(claims: { temp2FA?: unknown; aud?: unknown }): boolean {
+  return claims.temp2FA === undefined && claims.aud === undefined
 }
 
 /**

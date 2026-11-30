@@ -1,14 +1,15 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod-v4'
 import type { PrismaClient } from '@nestled-template/api/prisma'
-import { McpAuthContext } from '../mcp-auth'
+import { registerStrictTool, type McpAuthContext } from '@nestledjs/mcp'
 
 export function registerProfileTools(
   server: McpServer,
   prisma: PrismaClient,
   auth: McpAuthContext,
 ) {
-  server.registerTool(
+  registerStrictTool(
+    server,
     'get_profile',
     {
       description: 'Get the current authenticated user profile',

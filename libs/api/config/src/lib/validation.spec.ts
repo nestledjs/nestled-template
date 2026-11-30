@@ -53,6 +53,30 @@ describe('validationSchema', () => {
     })
   })
 
+  describe('MCP_TOKEN_TTL_DAYS', () => {
+    const validate = (MCP_TOKEN_TTL_DAYS: string) =>
+      validationSchema.validate({ MCP_TOKEN_TTL_DAYS }, { allowUnknown: true })
+
+    it('accepts a whole number of days and refuses anything that is not a usable lifetime', () => {
+      expect(validate('30').error).toBeUndefined()
+      expect(validate('3650').error).toBeUndefined()
+      for (const bad of ['0', '-1', '1.5', 'ninety', '3651']) {
+        expect(validate(bad).error).toBeDefined()
+      }
+      expect(validationSchema.validate({}, { allowUnknown: true }).error).toBeUndefined()
+    })
+  })
+
+  describe('MCP_RATE_LIMIT_PER_MINUTE', () => {
+    it('is optional, and a whole number of at least 0 (0 turns it off) when set', () => {
+      const validate = (MCP_RATE_LIMIT_PER_MINUTE: string) =>
+        validationSchema.validate({ MCP_RATE_LIMIT_PER_MINUTE }, { allowUnknown: true })
+      expect(validate('120').error).toBeUndefined()
+      expect(validate('0').error).toBeUndefined()
+      for (const bad of ['-5', '2.5', 'lots']) expect(validate(bad).error).toBeDefined()
+    })
+  })
+
   describe('defaults', () => {
     it('never renders a :undefined port', () => {
       // Regression: WEB_URL interpolated process.env['WEB_PORT'] directly and could not

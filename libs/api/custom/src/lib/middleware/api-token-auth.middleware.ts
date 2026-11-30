@@ -2,7 +2,7 @@ import { Injectable, NestMiddleware, Logger, ServiceUnavailableException } from 
 import { Request, Response, NextFunction } from 'express'
 import { ApiTokensService } from '../plugins/api-tokens/api-tokens.service'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
-import { isSameResource, requestMcpResource } from '../plugins/mcp/mcp-resource'
+import { isSameResource, requestMcpResource } from '@nestledjs/mcp'
 
 type ApiTokenRequest = Request & {
   user?: unknown

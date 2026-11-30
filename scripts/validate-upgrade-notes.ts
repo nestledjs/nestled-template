@@ -54,6 +54,7 @@ const upstreamPublishedPackages = new Map<string, string | null>([
   ['@nestledjs/data-browser', 'libs/data-browser'],
   ['@nestledjs/shared-components', 'libs/shared-components'],
   ['@nestledjs/access-control', 'libs/access-control'],
+  ['@nestledjs/mcp', 'libs/mcp'],
   ['@nestledjs/doctor', null],
   ['@nestledjs/generators', null],
   ['@nestledjs/forms', null],
