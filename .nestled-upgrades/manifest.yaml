@@ -3411,6 +3411,8 @@ releases:
         agentHints:
           - "The token lifetime applies to tokens issued from now on. To give existing MCP OAuth tokens an expiry too, a project may set `ApiToken.expiresAt` on rows whose `resource` is the MCP endpoint, but that is a product decision: the template does not."
           - "A project that already stores MCP OAuth codes or consent requests in its own tables keeps them: implement `codes` and `pending` over those tables instead of adding the template's, as long as the stored key is a hash of the secret and `take` is atomic. Record the item as adapted."
+        applyAfter:
+          - 2026-11-29-mcp-core-package
         patch: patches/2026-11-29-mcp-core-hardening.diff
         packageReleases:
           - name: "@nestledjs/mcp"
@@ -3442,8 +3444,6 @@ releases:
           - A project that added its own tools passes them as more registrars after the template's two. One whose caller is not `req.user` plus `req.apiTokenOrganizationId` passes `resolveCaller`.
           - The package uses the `signup` throttler AuthModule configures for `/register`. A project that renamed or removed that throttler keeps one named `signup`.
           - "`package.json` and the lockfile are not mirrored by promotion: add `\"@nestledjs/mcp\": \"<the published version>\"` to the root `dependencies` by hand. apps/api/webpack.config.js may keep `@nestledjs/mcp` external (the default for a node_modules package) or bundle it; both work."
-        applyAfter:
-          - 2026-11-29-mcp-core-hardening
         patch: patches/2026-11-29-mcp-core-package.diff
         packageReleases:
           - name: "@nestledjs/mcp"
