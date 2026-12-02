@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common'
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common'
 import Redis from 'ioredis'
 import { OrganizationContext } from '../types/nest-context-type'
 
@@ -38,9 +38,11 @@ const CACHE_MISS = { status: 'miss' } as const
  * 3. DataLoader (auth-loader.service.ts) - batches DB queries
  */
 @Injectable()
-export class AuthCacheService {
+export class AuthCacheService implements OnModuleDestroy {
   private readonly logger = new Logger(AuthCacheService.name)
   private readonly redis: Redis | null
+  /** Whether this service created the client (and so must close it), rather than being handed one. */
+  private readonly ownsClient: boolean
 
   // Cache key prefixes
   private readonly PREFIX = {
@@ -60,6 +62,7 @@ export class AuthCacheService {
 
   constructor(@Optional() redis?: Redis) {
     // Create Redis client if not injected and env vars are available
+    this.ownsClient = !redis
     if (redis) {
       this.redis = redis
     } else {
@@ -107,6 +110,21 @@ export class AuthCacheService {
           `Auth cache Redis connection failed: ${error instanceof Error ? error.message : 'unknown error'}`,
         ),
     )
+  }
+
+  /**
+   * Closes the client this service opened when the application shuts down (`app.close()`), so a
+   * test that compiles a module with a Redis URL set, or a graceful shutdown, is not held open by
+   * its socket and reconnect timer. A client that was injected belongs to whoever created it.
+   */
+  async onModuleDestroy(): Promise<void> {
+    if (!this.redis || !this.ownsClient) return
+    try {
+      await this.redis.quit()
+    } catch {
+      // Already closed, or never connected: quit has nothing to flush. Drop the socket regardless.
+      this.redis.disconnect()
+    }
   }
 
   /**

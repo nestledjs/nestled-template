@@ -2,6 +2,7 @@ import { Injectable, NestMiddleware, Logger, ServiceUnavailableException } from 
 import { Request, Response, NextFunction } from 'express'
 import { ApiTokensService } from '../plugins/api-tokens/api-tokens.service'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+import { PublicUrlService } from '@nestled-template/api/config'
 import { isSameResource, requestMcpResource } from '@nestledjs/mcp'
 
 type ApiTokenRequest = Request & {
@@ -19,6 +20,7 @@ export class ApiTokenAuthMiddleware implements NestMiddleware {
   constructor(
     private readonly apiTokensService: ApiTokensService,
     private readonly data: ApiCoreDataAccessService,
+    private readonly publicUrl: PublicUrlService,
   ) {}
 
   async use(req: Request, res: Response, next: NextFunction) {
@@ -36,9 +38,12 @@ export class ApiTokenAuthMiddleware implements NestMiddleware {
         // Validate the token
         const result = await this.apiTokensService.validateApiToken(token)
 
-        // A token bound to a resource (RFC 8707) must name the MCP endpoint this request reached.
-        // Unbound tokens (created in settings, or issued by MCP OAuth before binding) still work.
-        if (result?.resource && !isSameResource(result.resource, requestMcpResource(req))) {
+        // A token bound to a resource (RFC 8707) must name this API's MCP endpoint, on the same
+        // public origin the MCP module's `resolveBaseUrl` uses (a configured public API_URL wins
+        // over Host and X-Forwarded-*, so a forged header cannot move it). Unbound tokens (created
+        // in settings, or issued by MCP OAuth before binding) still work.
+        const mcpResource = requestMcpResource(req, r => this.publicUrl.origin(r))
+        if (result?.resource && !isSameResource(result.resource, mcpResource)) {
           this.logger.warn(
             `API token ${result.tokenId} is bound to ${result.resource}; refused here`,
           )

@@ -11,7 +11,12 @@ const fixturePassword = ['fixture', 'pw', String(process.pid)].join('-')
 const remoteUrl = `redis://default:${fixturePassword}@cache.internal.example:6379`
 
 function mockClient(connect: () => Promise<void>) {
-  const client = { on: jest.fn(), connect: jest.fn(connect) }
+  const client = {
+    on: jest.fn(),
+    connect: jest.fn(connect),
+    quit: jest.fn().mockResolvedValue('OK'),
+    disconnect: jest.fn(),
+  }
   RedisMock.mockImplementationOnce(() => client)
   return client
 }
@@ -101,5 +106,52 @@ describe('AuthCacheService Redis client options', () => {
 
     expect(RedisMock).not.toHaveBeenCalled()
     expect(service.isEnabled()).toBe(false)
+  })
+
+  describe('shutdown', () => {
+    it('quits the client it opened when the module is destroyed', async () => {
+      const client = mockClient(() => Promise.resolve())
+      const service = new AuthCacheService()
+
+      await service.onModuleDestroy()
+
+      expect(client.quit).toHaveBeenCalledTimes(1)
+      expect(client.disconnect).not.toHaveBeenCalled()
+    })
+
+    it('drops the socket when quit fails (never connected, or already closed)', async () => {
+      const client = mockClient(() => Promise.reject(new Error('connect ECONNREFUSED')))
+      client.quit.mockRejectedValue(new Error('Connection is closed.'))
+      const service = new AuthCacheService()
+      await flush()
+
+      await expect(service.onModuleDestroy()).resolves.toBeUndefined()
+
+      expect(client.disconnect).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves an injected client alone: it belongs to whoever created it', async () => {
+      const injected = { quit: jest.fn(), disconnect: jest.fn() }
+      const service = new AuthCacheService(injected as unknown as Redis)
+
+      await service.onModuleDestroy()
+
+      expect(injected.quit).not.toHaveBeenCalled()
+      expect(injected.disconnect).not.toHaveBeenCalled()
+    })
+
+    it('does nothing when caching is disabled', async () => {
+      const privateUrl = process.env['REDIS_PRIVATE_URL']
+      delete process.env['REDIS_URL']
+      delete process.env['REDIS_PRIVATE_URL']
+      try {
+        const service = new AuthCacheService()
+
+        await expect(service.onModuleDestroy()).resolves.toBeUndefined()
+        expect(RedisMock).not.toHaveBeenCalled()
+      } finally {
+        if (privateUrl !== undefined) process.env['REDIS_PRIVATE_URL'] = privateUrl
+      }
+    })
   })
 })

@@ -10,6 +10,7 @@ import {
   ApiCoreDataAccessModule,
   ApiCoreDataAccessService,
 } from '@nestled-template/api/core/data-access'
+import { PublicUrlService } from '@nestled-template/api/config'
 import type { PrismaClient } from '@nestled-template/api/prisma'
 import { Public } from '@nestled-template/api/utils'
 import { ApiTokensModule } from '../api-tokens/api-tokens.module'
@@ -36,8 +37,13 @@ export function createMcpModuleOptions(
   jwtService: JwtService,
   config: ConfigService,
 ): McpModuleOptions {
+  // The same public origin every other absolute API URL uses: a public API_URL wins, so a forged
+  // Host or X-Forwarded-Host cannot move the issuer, the discovery documents, the 401 challenge or
+  // the resource a token is bound to. ApiTokenAuthMiddleware checks bindings against it too.
+  const publicUrl = new PublicUrlService(config)
   return {
     serverInfo: MCP_SERVER_INFO,
+    resolveBaseUrl: req => publicUrl.origin(req),
     tools: templateMcpTools(data as PrismaClient),
     oauth: new TemplateMcpHost(data, apiTokens, jwtService, config),
     // MCP_TOKEN_TTL_DAYS (default 90), read for each token issued.
