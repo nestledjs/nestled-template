@@ -1,0 +1,168 @@
+id: 2026-12-02-mcp-0-3-0
+title: >-
+  @nestledjs/mcp 0.3.0: an external authorization-server mode, per-user consent throttling, rate
+  limits on every OAuth route, the client handed to createAccessToken, and reference stores for
+  more than one API instance
+priority: high
+area: api
+type: feature
+delivery: hybrid
+applyAfter: [2026-12-01-mcp-0-2-0]
+
+intent: >
+  @nestledjs/mcp 0.3.0 adds the seams projects were working around with local code after 0.2.0.
+  Every addition is optional and backward compatible for a 0.2.0 host; the behaviour changes are
+  the new OAuth rate limits and the consent decision's throttle key. Apply after
+  2026-12-01-mcp-0-2-0.
+
+
+  1. Package. Bump `@nestledjs/mcp` to 0.3.0 in the API's dependencies (root `package.json` and the
+  lockfile; promotion does not mirror either).
+
+
+  2. External authorization-server mode (only for a project that runs its own OAuth/OIDC
+  authorization server for MCP, with an admin-registered client its staff sign in through, and so
+  never adopted the package's built-in server). Pass `McpExternalModuleOptions` with
+  `externalAuthorizationServer: { issuer, verifyAccessToken(token, req) }` and define the module
+  with `authorizationServer: 'external'` in `forRootAsync`. The package then registers no OAuth
+  routes (no /register, /authorize, /authorize/pending, /authorize/decision, /token, /jwks or
+  authorization-server metadata) and keeps the protected-resource side: the RFC 9728 document at
+  `/api/mcp/.well-known/oauth-protected-resource` (and the root URL through
+  `mcpRootWellKnownRewrite`) with `authorization_servers: [issuer]`, the `401` challenge, the
+  endpoint, the tools and `rateLimitPerMinute`. `verifyAccessToken` replaces `resolveCaller` and
+  must check the token is genuine, live and unexpired, issued for this resource (audience, resource
+  binding or client), and that the account and grant are still active; it returns the caller, null
+  (`401` `invalid_token`) or a denial (`403` `insufficient_scope`, now with an optional `code` in
+  the body). `protectedResourceMetadata` adds `scopes_supported` (and the challenge's `scope`),
+  `resource_name`, `resource_documentation`, `location: 'endpoint'` for a challenge that names
+  `/api/mcp/.well-known/oauth-protected-resource`, and response headers. Such a project replaces its
+  own endpoint, transport and resource-metadata code with the package and keeps its authorization
+  server, its client registration and its issued tokens unchanged. The template uses the built-in
+  server and does not change.
+
+
+  3. Consent-decision throttle. `POST /api/mcp/authorize/decision` no longer carries
+  `@UseGuards(ThrottlerGuard)` and `@Throttle({ signup })` (30 a minute per IP). The web app's
+  consent page posts every user's decision from its own server, so that bucket was shared by every
+  user behind it. It is now limited by the package per signed-in user (per IP without a session),
+  30 a minute (`oauthRateLimits.consentDecision`), and `oauthRateLimits.consentDecisionKey(req,
+  session)` changes the key. The handler reads the session before it takes the pending request;
+  answers and their order are unchanged. In the template, mcp.module.spec.ts's route inventory now
+  pins `decideAuthorization` with only its `HttpCode(200)`.
+
+
+  4. Rate limits on the OAuth routes (on by default, per API instance, in memory): `/token` 30 a
+  minute per IP (`req.ip`) and 20 per `client_id` from one IP, `/register` 20 an hour per IP,
+  `GET /authorize` 60 a minute per IP and 30 per `client_id` from one IP, the consent decision as
+  in 3 (a `consentDecisionKey` that returns no key gets the default key). Over a limit the route
+  answers `429` with `Retry-After` and `{ "error": "temporarily_unavailable" }`; a limited `/token`
+  request does not use the code up. The `signup` throttler on /register and GET /authorize stays.
+  Each limit takes `{ limit, windowSeconds }` or `false`; `oauthRateLimits: false` restores 0.2.0's
+  behaviour. A normal authorize, consent and token flow by one user stays far below every default.
+
+
+  5. `createAccessToken` receives `client: { clientId, clientName, kind }` (`kind` is `registered`
+  or `metadata-document`) and `scope`. `clientName` is the registration's stored name or the
+  metadata document's (cached, else fetched; the `client_id` when neither can be read). The
+  template's `TemplateMcpHost` names the API token `MCP: <client name> (<ISO date>)` (was
+  `MCP (<ISO date>)`), through the exported `mcpTokenName`, so a user can tell connections apart.
+
+
+  6. Stores for more than one API instance. The `codes` and `pending` store interface is unchanged
+  (0.1.0 already had it). The package README now documents the two tables (`McpOAuthCode`,
+  `McpOAuthPendingAuthorization` in the template's shape) and the rule that `take` is a single
+  delete of the row's own columns with no relation `include`; dev-template's
+  `libs/mcp/src/testing/prisma-record-store.ts` (a dev-template-only file, needing no downstream
+  action) is a reference implementation with a concurrency spec. The template already has both
+  tables and needs no migration.
+
+
+  7. Small fixes: `/token` responses now carry `Cache-Control: no-store` and `Pragma: no-cache`
+  (RFC 6749 5.1), and a bearer token separated from `Bearer` by more than one space or a tab is read.
+
+why: >
+  Projects adopting 0.2.0 had to patch the package for three things it had no seams for: the
+  consent decision's per-IP throttle (a project patched `McpOAuthController.prototype` to skip it,
+  because every user's decision arrives from the web server's address), the token's client (a
+  project carried the client's name from the consent decision to /token through AsyncLocalStorage),
+  and a project with its own authorization server could not adopt the package at all. /token had no
+  rate limit, and multi-instance projects had no documented store shape to copy.
+
+affectedPaths:
+  - libs/api/custom/src/lib/plugins/mcp/mcp-host.ts
+  - libs/api/custom/src/lib/plugins/mcp/mcp-host.spec.ts
+  - libs/api/custom/src/lib/plugins/mcp/mcp.module.spec.ts
+  - libs/api/custom/src/lib/plugins/mcp/README.md
+  - package.json
+  - pnpm-lock.yaml
+
+packageReleases:
+  - name: '@nestledjs/mcp'
+    sourcePath: libs/mcp
+    targetVersion: 0.3.0
+
+skipIf:
+  - The project has no MCP endpoint (it never adopted @nestledjs/mcp and has no plan to).
+
+verification:
+  - pnpm install
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - REDIS_URL=redis://127.0.0.1:6399 pnpm exec jest -c libs/api/custom/jest.config.ts --runInBand libs/api/custom/src/lib/plugins/mcp/mcp.module.spec.ts
+  - pnpm typecheck
+  - pnpm build:api
+  - pnpm nestled-doctor
+  - >-
+    A local authorize, consent and token run (or the project's MCP browser test) still issues a
+    token, and its API token is named after the client.
+
+agentHints:
+  - >-
+    Most projects (built-in authorization server): bump the package, update the route inventory in
+    your copy of mcp.module.spec.ts (`decideAuthorization` loses `ThrottlerGuard` and the
+    `THROTTLER:*signup` metadata), and decide whether your `createAccessToken` should use the new
+    `client`. Nothing else is required.
+  - >-
+    If your project patches `McpOAuthController.prototype.decideAuthorization` (for example with
+    `SkipThrottle({ signup: true })`) so the consent decision is not IP-throttled, delete that
+    patch: the route no longer uses the `signup` throttler, and the package limits it per user.
+    Keep a class-level `SkipThrottle` for other named throttlers if you have one.
+  - >-
+    If your project carries the client's name from the consent decision to /token itself (an
+    AsyncLocalStorage context, a middleware bound to McpOAuthController, a code store that stores
+    the name), replace it with `params.client.clientName` (or key by `params.client.clientId`, the
+    stable identifier) in `createAccessToken`, and delete the carrier. The name is re-read at /token:
+    a registration's stored name, or a metadata document's, the same sanitised string the consent
+    page showed. If your tokens are keyed by the name and a metadata document's host is down at
+    /token, the name is the client_id; say in your report whether that matters for your keying.
+  - >-
+    If your project keeps authorization codes or consent requests in memory (no `codes`/`pending`
+    store on its host) and runs, or will run, more than one API replica, add the two tables from
+    the package README with an additive migration and back the stores with them (copy the reference
+    implementation). Codes must stay single use: `take` is one `delete` with a `select` of the
+    record's own columns, never an `include`. A single-replica project may stay in memory; say which
+    in the ledger.
+  - >-
+    If your project runs its own OAuth/OIDC authorization server for MCP (and so never adopted the
+    built-in one), adopt the package in external mode: move its endpoint, transport and
+    protected-resource document onto `McpModule.forRootAsync({ authorizationServer: 'external', ...
+    })`, put its bearer verification (all of it: token lookup, audience/client and scope checks,
+    account and grant checks, the API-token path if the endpoint accepts those too) into
+    `verifyAccessToken`, return `{ denied: 'forbidden', reason, code }` where it answered 403 before,
+    and set `protectedResourceMetadata` so the document and challenge match what clients already
+    see (`scopesSupported`, `resourceName`, `resourceDocumentation`, `location: 'endpoint'` if the
+    challenge pointed under /api/mcp, `headers` for its Cache-Control and CORS headers). Keep the
+    authorization server, its client registration and issued tokens untouched; existing tokens
+    must keep working. Compare the 401/403 headers and the metadata document before and after.
+  - >-
+    The new rate limits read `req.ip`. Behind a proxy, Express's `trust proxy` (the template's
+    TRUST_PROXY_HOPS) must be right, or every client shares the proxy's address and the per-IP
+    `/token` limit becomes one limit for everyone. Turn a limit off (`false`) or raise it only for a
+    reason you can name in the report.
+  - >-
+    An api-e2e suite that runs many /register calls or consent decisions from loopback (one
+    address for every test) will hit the limits: set `oauthRateLimits: false` in the MCP module's
+    options under test (for example when the e2e environment flag is set), never in production.
+  - >-
+    External mode refuses to start without `resolveBaseUrl` (the audience check needs the API's
+    trusted origin). A caller from `verifyAccessToken` or `resolveCaller` without a non-empty
+    string `userId` is now a 401 in either mode.
