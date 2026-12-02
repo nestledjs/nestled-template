@@ -1,4 +1,5 @@
 import { ServiceUnavailableException } from '@nestjs/common'
+import { PublicUrlService } from '@nestled-template/api/config'
 import { ApiTokenAuthMiddleware } from './api-token-auth.middleware'
 
 // The middleware runs in front of McpController (apps/api/src/app.module.ts) and is what turns an
@@ -10,12 +11,18 @@ describe('ApiTokenAuthMiddleware', () => {
   let apiTokensService: { validateApiToken: jest.Mock; recordTokenUse: jest.Mock }
   let data: { user: { findUnique: jest.Mock } }
   let middleware: ApiTokenAuthMiddleware
+  /** API_URL as configured; unset (the default here) falls back to the request's origin. */
+  let apiUrl: string | undefined
 
-  const run = async (authorization?: string, host = 'api.example.com') => {
+  const run = async (
+    authorization?: string,
+    host = 'api.example.com',
+    forwarded: Record<string, string> = {},
+  ) => {
     const req: any = {
       headers: authorization ? { authorization } : {},
       protocol: 'https',
-      get: (name: string) => (name === 'host' ? host : undefined),
+      get: (name: string) => forwarded[name] ?? (name === 'host' ? host : undefined),
     }
     const next = jest.fn()
     await middleware.use(req, {} as any, next)
@@ -32,7 +39,11 @@ describe('ApiTokenAuthMiddleware', () => {
       recordTokenUse: jest.fn(),
     }
     data = { user: { findUnique: jest.fn().mockResolvedValue(user) } }
-    middleware = new ApiTokenAuthMiddleware(apiTokensService as any, data as any)
+    apiUrl = undefined
+    const publicUrl = new PublicUrlService({
+      get: (key: string) => (key === 'apiUrl' ? apiUrl : undefined),
+    } as never)
+    middleware = new ApiTokenAuthMiddleware(apiTokensService as any, data as any, publicUrl)
   })
 
   it('attaches the token user and its organization scope for a valid token', async () => {
@@ -160,6 +171,35 @@ describe('ApiTokenAuthMiddleware', () => {
       expect(next).toHaveBeenCalledTimes(1)
       // Refused here, so not counted as use of the token.
       expect(apiTokensService.recordTokenUse).not.toHaveBeenCalled()
+    })
+
+    describe('with a public API_URL configured', () => {
+      const forged = { 'x-forwarded-host': 'evil.example.net', 'x-forwarded-proto': 'https' }
+
+      beforeEach(() => {
+        apiUrl = 'https://api.example.com'
+      })
+
+      it('accepts a token bound to the configured endpoint, whatever Host says', async () => {
+        apiTokensService.validateApiToken.mockResolvedValue(
+          bound('https://api.example.com/api/mcp'),
+        )
+
+        const { req } = await run(`Bearer ${token}`, 'evil.example.net', forged)
+
+        expect(req.user).toBe(user)
+      })
+
+      it('refuses a token bound to a forged host, even when the request names that host', async () => {
+        apiTokensService.validateApiToken.mockResolvedValue(
+          bound('https://evil.example.net/api/mcp'),
+        )
+
+        const { req } = await run(`Bearer ${token}`, 'evil.example.net', forged)
+
+        expect(req.user).toBeUndefined()
+        expect(apiTokensService.recordTokenUse).not.toHaveBeenCalled()
+      })
     })
 
     it('still accepts a token issued before binding existed (resource null)', async () => {

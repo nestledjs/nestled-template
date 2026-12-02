@@ -11,10 +11,10 @@ import { Test } from '@nestjs/testing'
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
 import { MCP_MODULE_OPTIONS, McpController, McpOAuthController } from '@nestledjs/mcp'
 import type { McpModuleOptions } from '@nestledjs/mcp'
-import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+import { ApiCoreDataAccessService, apiCorePubSub } from '@nestled-template/api/core/data-access'
 import { AUTH_LEVEL_KEY, GlobalAuthGuard } from '@nestled-template/api/utils'
 import { TemplateMcpHost } from './mcp-host'
-import { McpModule, MCP_SERVER_INFO } from './mcp.module'
+import { createMcpModuleOptions, McpModule, MCP_SERVER_INFO } from './mcp.module'
 
 /**
  * The MCP routes as this API wires them, pinned.
@@ -115,9 +115,38 @@ describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
     })
   })
 
+  describe('resolveBaseUrl', () => {
+    const forged = {
+      protocol: 'http',
+      get: (name: string) =>
+        ({ host: 'evil.example.net', 'x-forwarded-host': 'evil.example.net' })[name],
+    }
+    const optionsWith = (config: Record<string, unknown>) =>
+      createMcpModuleOptions(
+        {} as never,
+        {} as never,
+        {} as never,
+        {
+          get: (key: string) => config[key],
+        } as never,
+      )
+
+    it('is the configured public API_URL, whatever Host and X-Forwarded-Host say', () => {
+      const options = optionsWith({ apiUrl: 'https://api.example.com' })
+      expect(options.resolveBaseUrl?.(forged as never)).toBe('https://api.example.com')
+    })
+
+    it("falls back to the request's origin when API_URL is not public (local development)", () => {
+      const options = optionsWith({ apiUrl: 'http://localhost:3000' })
+      expect(options.resolveBaseUrl?.(forged as never)).toBe('http://evil.example.net')
+    })
+  })
+
   describe('compiled with its real imports', () => {
     let app: INestApplication
     let origin: string
+    const redisEnv = ['REDIS_URL', 'REDIS_PRIVATE_URL'] as const
+    const savedRedisEnv: Partial<Record<(typeof redisEnv)[number], string>> = {}
     const data = {
       user: { findUnique: jest.fn() },
       userSession: { findUnique: jest.fn() },
@@ -132,6 +161,12 @@ describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
     }
 
     beforeAll(async () => {
+      // A developer shell or CI job with REDIS_URL set would otherwise have AuthCacheService open a
+      // Redis client while the module compiles, and an in-band Jest run would wait on it.
+      for (const name of redisEnv) {
+        savedRedisEnv[name] = process.env[name]
+        delete process.env[name]
+      }
       const moduleRef = await Test.createTestingModule({
         imports: [
           // As apps/api/src/app.module.ts and AuthModule provide them.
@@ -154,6 +189,19 @@ describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
 
     afterAll(async () => {
       await app?.close()
+      // The GraphQL pub/sub is created when its module is imported, from the environment at that
+      // moment, and has no shutdown hook: drop its Redis sockets (if it has any) without a network
+      // round trip, so nothing keeps Jest alive.
+      const redisPubSub = apiCorePubSub as Partial<{
+        getPublisher(): { disconnect(): void }
+        getSubscriber(): { disconnect(): void }
+      }>
+      redisPubSub.getPublisher?.().disconnect()
+      redisPubSub.getSubscriber?.().disconnect()
+      for (const name of redisEnv) {
+        if (savedRedisEnv[name] === undefined) delete process.env[name]
+        else process.env[name] = savedRedisEnv[name]
+      }
     })
 
     it('resolves the options factory: the template identity, its tools and its host', () => {
@@ -162,6 +210,8 @@ describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
       expect(options.oauth).toBeInstanceOf(TemplateMcpHost)
       expect(options.tools).toHaveLength(2)
       expect(options.resolveCaller).toBeUndefined()
+      // The public origin comes from PublicUrlService, never only from the request's headers.
+      expect(options.resolveBaseUrl).toEqual(expect.any(Function))
     })
 
     it('registers no public controller other than the two MCP controllers', () => {

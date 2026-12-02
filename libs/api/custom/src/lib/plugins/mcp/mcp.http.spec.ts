@@ -9,6 +9,7 @@ import {
   McpModule,
   mcpRootWellKnownRewrite,
 } from '@nestledjs/mcp'
+import { PublicUrlService } from '@nestled-template/api/config'
 import { GlobalAuthGuard, Public } from '@nestled-template/api/utils'
 import * as express from 'express'
 import { ApiTokenAuthMiddleware } from '../../middleware/api-token-auth.middleware'
@@ -79,7 +80,12 @@ describe('MCP over HTTP', () => {
     }).compile()
 
     app = moduleRef.createNestApplication({ bodyParser: false, logger: false })
-    const tokenMiddleware = new ApiTokenAuthMiddleware(apiTokens as any, data as any)
+    // No public API_URL here, so the request's own origin is the MCP origin (local development).
+    const tokenMiddleware = new ApiTokenAuthMiddleware(
+      apiTokens as any,
+      data as any,
+      new PublicUrlService({ get: jest.fn() } as never),
+    )
     app.use(mcpRootWellKnownRewrite)
     app.use(express.json())
     app.use('/api/mcp', (req: express.Request, res: express.Response, next: express.NextFunction) =>
@@ -172,7 +178,10 @@ describe('MCP over HTTP', () => {
     expect((await authorize()).status).toBe(429)
   })
 
-  it('answers a request whose forwarded host cannot form a URL with 400, not a 500', async () => {
+  // resolveBaseUrl (PublicUrlService) only takes a forwarded host that forms a reachable origin;
+  // anything else falls back to the API's own, so a malformed header changes nothing. (Without
+  // resolveBaseUrl the package answers such a host 400; its own spec pins that.)
+  it('serves a request whose forwarded host cannot form a URL from the API origin, not the header', async () => {
     const response = await fetch(`${origin}/api/mcp`, {
       method: 'POST',
       headers: {
@@ -183,8 +192,10 @@ describe('MCP over HTTP', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })
 
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual({ error: 'Bad Request', message: 'Invalid request host' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(
+      expect.objectContaining({ jsonrpc: '2.0', id: 1, result: expect.anything() }),
+    )
   })
 
   it('answers a revoked or unknown token with 401 invalid_token', async () => {
