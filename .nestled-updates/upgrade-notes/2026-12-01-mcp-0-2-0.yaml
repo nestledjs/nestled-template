@@ -1,0 +1,211 @@
+id: 2026-12-01-mcp-0-2-0
+title: >-
+  @nestledjs/mcp 0.2.0: a trusted public origin for every OAuth URL, a stricter registration policy
+  with an app hook, and a redirect re-check at /authorize
+priority: high
+area: api
+type: security
+delivery: hybrid
+applyAfter: [2026-11-29-mcp-core-package, 2026-11-29-mcp-core-hardening]
+
+intent: >
+  @nestledjs/mcp 0.2.0 adds the two seams projects were working around with local code, and
+  tightens the package's defaults. Apply after the two 2026-11-29 MCP notes.
+
+
+  1. Package. Bump `@nestledjs/mcp` to 0.2.0 in the API's dependencies (root `package.json` and the
+  lockfile; promotion does not mirror either).
+
+
+  2. Trusted public origin (`resolveBaseUrl`). 0.1.0 built every URL it emits or compares from the
+  request's `X-Forwarded-Proto`/`X-Forwarded-Host`/`Host`: the issuer and discovery documents, the
+  `resource` a token is bound to, the 401/403 challenge's `resource_metadata` and the login redirect.
+  A forged header changed them. The new option `resolveBaseUrl: (req) => string` returns the API's
+  trusted origin (`https://api.example.com`, no path) and is then the only source of those URLs; a
+  value that is not an origin fails the request (500) instead of falling back. Without it, behaviour
+  is 0.1.0's. In the template, mcp.module.ts sets `resolveBaseUrl: req => publicUrl.origin(req)`
+  with `PublicUrlService` from libs/api/config, and api-token-auth.middleware.ts checks a token's
+  binding with `requestMcpResource(req, r => this.publicUrl.origin(r))`, so tokens are compared with
+  the same resource they were bound to. The middleware gains a `PublicUrlService` constructor
+  argument (global in the API, so no module change); its spec and mcp.http.spec.ts pass one. Only a
+  public `API_URL` is trusted: `PublicUrlService` returns it when it names a public host, and
+  otherwise (API_URL unset, which defaults to localhost, or set to a loopback host) it uses the
+  request's `X-Forwarded-*`/`Host` as before, in production too. The protection therefore depends
+  on API_URL being set to the public origin MCP clients use; see the agent hints.
+
+
+  3. Redirect URIs become an allowlist, a behaviour change on every path. A redirect URI is
+  acceptable only as an absolute `https` URI or `http` on localhost/127.0.0.1/[::1], with no `#` and
+  no credentials (`https://good.example@evil.example/cb` is refused). 0.1.0 accepted any scheme but
+  script and local-file ones, including native apps' private-use schemes (`com.example.app:/cb`, an
+  editor's `scheme://`). The new module option `allowPrivateUseRedirectSchemes` (default false)
+  re-admits native apps' private-use schemes (RFC 8252 7.1), dotted (`com.example.app:`, the
+  recommended form) or not (`someapp://host/cb`, which some desktop clients use), and governs every
+  path the same way: the default Dynamic Client Registration
+  policy (and the `defaults` a `validateRegistration` hook gets, and the floor its result is checked
+  against), the `redirect_uris` of a Client ID Metadata Document (refused entries are dropped; an
+  unsafe entry still refuses the document), and the re-check of the requested `redirect_uri` at
+  /authorize for every client. With it false, a private-use redirect is refused everywhere,
+  including registrations stored under 0.1.0 and metadata-document clients; those clients must
+  authorize again with an https or loopback redirect. With it true, every private-use scheme 0.1.0
+  accepted keeps working except the refused list; still refused (which 0.1.0 allowed) are network,
+  browser, messaging and privileged OS-handler schemes (`ftp:`, `ws:`, `view-source:`, `mailto:`,
+  `tel:`, `itms-services:`, `intent:`, every `ms-` handler such as `ms-msdt:` and similar, exported as
+  `REFUSED_PRIVATE_USE_SCHEMES`) and URIs with credentials. The deprecated
+  `McpOAuthService.validateRedirectUris` applies the same 0.2.0 policy (private-use only with the
+  option, no refused schemes, no credentials). The template leaves the option off.
+
+
+  4. Registration policy (`validateRegistration`). `POST /api/mcp/register` applies, after its
+  throttle: `client_name` trimmed, missing or blank becomes `MCP Client`, over 100 characters is
+  refused (`invalid_client_metadata`; 0.1.0 cut it at 200, and a metadata document's name is now
+  cut at 100); `redirect_uris` 1-10 entries, each at most 2048 characters and acceptable as in 3, at
+  most 4096 bytes together, `http(s)` ones normalised with `new URL(uri).toString()` and private-use
+  ones stored exactly as sent, de-duplicated; anything else is a 400 `invalid_redirect_uri`. The hook
+  `validateRegistration(body, defaults)` may narrow `defaults(body)` or replace it and throws
+  `McpRegistrationError` to refuse; it cannot go below the floor. A registered `http(s)` URI also
+  matches its normalised form at /authorize, so a client that sends the string it registered still
+  matches; /token compares with the exact string /authorize accepted.
+
+
+  5. Authorization codes stay single use on every attempt: a /token request with a wrong
+  code_verifier, client_id or redirect_uri uses the code up, as the in-app code did before the
+  package existed (RFC 6749 4.1.2, OAuth 2.1 4.1.3). Unchanged, now documented and tested.
+
+
+  6. Records stored without a `resource` (written before resource binding, or by a project whose
+  tables allow null) are honoured and never yield an unbound token: a code is bound to this
+  endpoint's resource for the /token request; a consent request uses its `issuer` as the resource
+  and the other way round, and one with neither is answered as expired. Tokens a project issued
+  without a resource are still the project's middleware's decision; the template keeps accepting
+  them.
+
+
+  7. Spec hygiene. libs/api/utils AuthCacheService implements `OnModuleDestroy` and quits the Redis
+  client it opened (an injected client is left alone), with specs. The template's mcp.module.spec.ts
+  deletes `REDIS_URL`/`REDIS_PRIVATE_URL` before compiling the module (restoring them after) and,
+  after `app.close()`, disconnects `apiCorePubSub`'s publisher and subscriber when it is a Redis
+  pub/sub (it is created at import time from the environment and has no shutdown hook), so an
+  in-band Jest run with `REDIS_URL` set exits. It also pins that `resolveBaseUrl` is set and returns
+  the configured public origin for a forged Host.
+
+
+  8. Corrections to the 2026-11-29 MCP notes, which are published and are not edited. The package
+  note's "Behaviour is unchanged" held for that note alone; the hardening note and this one change
+  behaviour. Both notes describe the template's own shapes: `TemplateMcpHost`, the `McpOAuthClient`,
+  `McpOAuthCode` and `McpOAuthPendingAuthorization` tables and mcp.module.spec.ts's list of public
+  controllers are the template's names, not requirements. A project maps the package's stores onto
+  its own host and tables. The comment the template had above `@nestledjs/mcp` in
+  apps/api/webpack.config.js's `nodeExternals` allowlist described the dev workspace (bundled from
+  libs/mcp source); it now reads correctly for a project that installs the package.
+
+why: >
+  Projects adopting 0.1.0 had to keep a middleware rewriting forwarded headers so a forged Host
+  could not move the issuer, discovery documents and token binding, and an interceptor on
+  registration to refuse private-use schemes and fragments, because the package had no seams for
+  either. A security package should be strict by default; `allowPrivateUseRedirectSchemes` lets a
+  project whose users need native private-use redirects say so explicitly, on every path at once.
+
+affectedPaths:
+  - libs/api/custom/src/lib/plugins/mcp/mcp.module.ts
+  - libs/api/custom/src/lib/plugins/mcp/mcp.module.spec.ts
+  - libs/api/custom/src/lib/plugins/mcp/mcp.http.spec.ts
+  - libs/api/custom/src/lib/middleware/api-token-auth.middleware.ts
+  - libs/api/custom/src/lib/middleware/api-token-auth.middleware.spec.ts
+  - libs/api/utils/src/lib/services/auth-cache.service.ts
+  - libs/api/utils/src/lib/services/auth-cache.service.redis-options.spec.ts
+  - apps/api/webpack.config.js
+  - package.json
+  - pnpm-lock.yaml
+
+packageReleases:
+  - name: '@nestledjs/mcp'
+    sourcePath: libs/mcp
+    targetVersion: 0.2.0
+
+skipIf:
+  - The project has no MCP endpoint (it never adopted @nestledjs/mcp).
+
+verification:
+  - pnpm install
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx test api-utils --skip-nx-cache
+  - REDIS_URL=redis://127.0.0.1:6399 pnpm exec jest -c libs/api/custom/jest.config.ts --runInBand libs/api/custom/src/lib/plugins/mcp/mcp.module.spec.ts
+  - pnpm typecheck
+  - pnpm build:api
+  - pnpm nestled-doctor
+  - >-
+    Before upgrading: decide `allowPrivateUseRedirectSchemes` from the app's own pre-upgrade code
+    (did its registration and /authorize checks accept private-use redirect URIs?); set it to true
+    if they did, and the ledger says which. Optionally, the operator confirms against stored
+    registrations (see the agent hint).
+  - >-
+    Before merging: curl <the origin MCP clients are configured with>/.well-known/oauth-protected-resource/api/mcp
+    against the deployed API (or a preview of this change) and confirm `resource` is exactly
+    `<that origin>/api/mcp`.
+
+agentHints:
+  - >-
+    Map the package onto your app's MCP host and table shapes; nothing here requires the template's
+    class or table names. If your stores' `resource` (or `issuer`) column is nullable, leave it:
+    0.2.0 handles rows without one. Do not backfill.
+  - >-
+    If your app has a local middleware that rewrites `x-forwarded-proto`/`x-forwarded-host` (or
+    `Host`) on MCP routes to a trusted origin, move that origin into `resolveBaseUrl` (use the
+    app's existing public-URL helper or configured API URL, the same one other absolute URLs use)
+    and delete the middleware. Pass the same function to `requestMcpResource(req, resolveBaseUrl)`
+    wherever your bearer-token middleware checks a token's resource binding, or tokens issued under
+    the trusted origin will be refused when a proxy rewrites the host.
+  - >-
+    If your app has a local interceptor or guard on `McpOAuthController.register` that validates
+    registrations, move its rules into `validateRegistration` (call `defaults(body)` and narrow it,
+    or throw `McpRegistrationError('invalid_redirect_uri', message)`), and delete the interceptor.
+    The default policy already covers https/loopback-only, no fragment, 1-10 URIs, normalisation,
+    de-duplication and the byte budget.
+  - >-
+    API_URL (or whatever your `resolveBaseUrl` returns) must equal the origin MCP clients are
+    configured with, scheme and host exactly. Before merging, run `curl
+    <client-facing-origin>/.well-known/oauth-protected-resource/api/mcp` and confirm `resource` is
+    `<that origin>/api/mcp`. Tokens are bound to the origin they were issued under: once
+    `resolveBaseUrl` names another one, every token bound to a different host stops validating and
+    all connected clients get 401 at once (they must reconnect). An API served on two hostnames now
+    serves MCP on one: pick the one clients use, or return a per-request origin from your own
+    allowlist. If API_URL is unset or loopback in production, the template's PublicUrlService still
+    trusts the request's headers, so set it.
+  - >-
+    Before upgrading, find out whether your app accepted private-use redirect schemes under 0.1.0
+    (it did by default, unless a local interceptor or guard refused them) and which MCP clients your
+    users connect. Set `allowPrivateUseRedirectSchemes: true` only where the app allowed them before
+    and a client your users connect needs one, so no app loses a client; leave it off otherwise.
+    With it off, clients registered with a private-use redirect (and metadata-document clients
+    using one) are refused at /authorize from the upgrade on. With it on, dotted and undotted
+    private-use schemes are both accepted. Say in your report which you chose and why.
+  - >-
+    Concrete pre-upgrade check: decide from the app's code, not its data. Read the redirect-URI
+    checks the app used before this upgrade (its own registration validation and the /authorize
+    acceptability check, or the 0.1.0 package defaults if it had already adopted them). If they
+    accepted private-use schemes, set `allowPrivateUseRedirectSchemes: true` so no client loses
+    access; if they refused them, leave it off. Record which, and the code you based it on, in the
+    ledger entry. An agent does not query a production database for this. The operator may confirm
+    against stored registrations themselves (with the template's table shape, adapting names:
+    `SELECT id, uri FROM "McpOAuthClient", unnest("redirectUris") AS uri WHERE uri !~* '^https?://';`).
+    If you cannot tell what the app allowed, report it and do not merge on a guess. A stored scheme
+    in `REFUSED_PRIVATE_USE_SCHEMES` (`ftp:`, `ws:`, `mailto:`, ...) or a URI with credentials is
+    not admitted by the option either; report any you know of.
+  - >-
+    Keep your own allowlist of public controllers in your copy of mcp.module.spec.ts: an app with
+    other `Public()` controllers lists them there; do not copy the template's count of two.
+  - >-
+    Fix the Redis hang in your mcp.module.spec.ts (or any spec that compiles the MCP module): delete
+    `REDIS_URL` and `REDIS_PRIVATE_URL` in `beforeAll` and restore them in `afterAll`, and after
+    `app.close()` disconnect your GraphQL pub/sub's Redis clients if it has any. Add
+    `OnModuleDestroy` to your auth cache service (or whatever opens a Redis client in a
+    constructor) if it has the template's shape.
+  - >-
+    A spec in your app that expects a forwarded host that cannot form a URL to get 400 from
+    /api/mcp now gets the request served from the trusted origin once `resolveBaseUrl` is set:
+    update the expectation rather than removing `resolveBaseUrl`.
+  - >-
+    If your apps/api/webpack.config.js has a comment above `@nestledjs/mcp` in the `nodeExternals`
+    allowlist that says it is bundled from libs/mcp source, reword it: in a project the package
+    comes from node_modules. Bundling it or leaving it external both work.

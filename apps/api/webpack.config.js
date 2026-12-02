@@ -59,7 +59,9 @@ module.exports = {
       allowlist: [
         // Allow all @nestled-template/api libs to be bundled
         /^@nestled-template\/api/,
-        // The embedded publishable library, bundled from libs/mcp source through its tsconfig path.
+        // @nestledjs/mcp is bundled: from libs/mcp source where a workspace embeds the library
+        // (a tsconfig path), from node_modules where the API installs the published package. Both
+        // work; leaving it external also works for the installed package.
         /^@nestledjs\/mcp/,
       ],
     }),
