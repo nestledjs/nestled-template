@@ -2,6 +2,7 @@ import type { ConfigService } from '@nestjs/config'
 import type { JwtService } from '@nestjs/jwt'
 import type { Request } from 'express'
 import type {
+  McpAccessTokenParams,
   McpConsentOrganization,
   McpOAuthClientRecord,
   McpOAuthClientStore,
@@ -80,6 +81,20 @@ const PENDING_SELECT = {
   issuer: true,
   resource: true,
 } as const
+
+/** The longest client name a token's label carries; the rest is cut. */
+const MAX_TOKEN_CLIENT_NAME_LENGTH = 100
+
+/**
+ * The name of an API token issued to an MCP client: `MCP: <client name> (<when>)`, or
+ * `MCP (<when>)` when the client is unnamed. The client's name is its own claim, already stripped
+ * of control characters by the package; it labels the token and grants nothing.
+ */
+export function mcpTokenName(clientName: string | undefined, issuedAt = new Date()): string {
+  const name = clientName?.trim().slice(0, MAX_TOKEN_CLIENT_NAME_LENGTH).trim()
+  const when = issuedAt.toISOString()
+  return name ? `MCP: ${name} (${when})` : `MCP (${when})`
+}
 
 /** The queries a record store makes, each against one table keyed by a hashed secret. */
 interface RecordTable<T> {
@@ -283,19 +298,14 @@ export class TemplateMcpHost implements McpOAuthHost<AuthTokenClaims> {
 
   /**
    * An API token for the MCP client, bound to `resource` (the MCP endpoint): it is accepted at
-   * `/api/mcp` and nowhere else, until `expiresAt` (MCP_TOKEN_TTL_DAYS from now).
+   * `/api/mcp` and nowhere else, until `expiresAt` (MCP_TOKEN_TTL_DAYS from now). Named after the
+   * client it was issued to, so the user can tell their connections apart in settings.
    */
-  async createAccessToken(params: {
-    userId: string
-    organizationId: string | null
-    authGeneration: number
-    resource: string
-    expiresAt: Date
-  }): Promise<string> {
+  async createAccessToken(params: McpAccessTokenParams): Promise<string> {
     const result = await this.apiTokensService.generateApiToken(
       params.userId,
       {
-        name: `MCP (${new Date().toISOString()})`,
+        name: mcpTokenName(params.client?.clientName),
         organizationId: params.organizationId ?? undefined,
         // ApiTokensService.validateApiToken refuses the token after this.
         expiresAt: params.expiresAt,

@@ -1,4 +1,4 @@
-import { TemplateMcpHost } from './mcp-host'
+import { mcpTokenName, TemplateMcpHost } from './mcp-host'
 import { createMcpModuleOptions, MCP_SERVER_INFO, templateMcpTools } from './mcp.module'
 
 function createData() {
@@ -271,14 +271,32 @@ describe('TemplateMcpHost', () => {
         authGeneration: 4,
         resource: 'https://api.example.com/api/mcp',
         expiresAt,
+        client: { clientId: 'a'.repeat(32), clientName: 'Example Editor', kind: 'registered' },
+        scope: 'openid',
       }),
     ).resolves.toBe('fake-api-token')
     expect(apiTokens.generateApiToken).toHaveBeenCalledWith(
       'user-1',
-      { name: expect.stringMatching(/^MCP \(.+\)$/), organizationId: undefined, expiresAt },
+      {
+        name: expect.stringMatching(/^MCP: Example Editor \(.+\)$/),
+        organizationId: undefined,
+        expiresAt,
+      },
       4,
       { resource: 'https://api.example.com/api/mcp' },
     )
+  })
+
+  it('names a token after its client, cut to 100 characters, or after nothing', () => {
+    const at = new Date('2030-01-01T00:00:00Z')
+    expect(mcpTokenName('Example Editor', at)).toBe(
+      'MCP: Example Editor (2030-01-01T00:00:00.000Z)',
+    )
+    expect(mcpTokenName('x'.repeat(150), at)).toBe(
+      `MCP: ${'x'.repeat(100)} (2030-01-01T00:00:00.000Z)`,
+    )
+    expect(mcpTokenName('  ', at)).toBe('MCP (2030-01-01T00:00:00.000Z)')
+    expect(mcpTokenName(undefined, at)).toBe('MCP (2030-01-01T00:00:00.000Z)')
   })
 
   describe('client store', () => {

@@ -90,14 +90,12 @@ describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
           },
         },
         getPendingAuthorization: { route: 'GET authorize/pending', metadata: {} },
+        // Since @nestledjs/mcp 0.3.0 the decision is limited per signed-in user by the package
+        // (oauthRateLimits.consentDecision), not per IP by the `signup` throttler: the web app's
+        // consent page posts every user's decision from its own server.
         decideAuthorization: {
           route: 'POST authorize/decision',
-          metadata: {
-            [GUARDS_METADATA]: [ThrottlerGuard],
-            [HTTP_CODE_METADATA]: 200,
-            'THROTTLER:LIMITsignup': 30,
-            'THROTTLER:TTLsignup': 60 * 1000,
-          },
+          metadata: { [HTTP_CODE_METADATA]: 200 },
         },
         token: { route: 'POST token', metadata: { [HTTP_CODE_METADATA]: 200 } },
       })
