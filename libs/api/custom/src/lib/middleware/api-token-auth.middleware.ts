@@ -9,6 +9,8 @@ type ApiTokenRequest = Request & {
   user?: unknown
   apiTokenId?: string
   apiTokenOrganizationId?: string | null
+  /** The token's scopes (`admin:data`...), read by @nestledjs/mcp's resolveMcpCaller. */
+  apiTokenScopes?: string[]
 }
 
 type ValidatedApiToken = NonNullable<Awaited<ReturnType<ApiTokensService['validateApiToken']>>>
@@ -103,6 +105,8 @@ export class ApiTokenAuthMiddleware implements NestMiddleware {
       apiTokenReq.user = user
       apiTokenReq.apiTokenId = result.tokenId
       apiTokenReq.apiTokenOrganizationId = result.organizationId
+      // Missing (an older token service) reads as none: no admin data tools.
+      apiTokenReq.apiTokenScopes = Array.isArray(result.scopes) ? [...result.scopes] : []
       this.apiTokensService.recordTokenUse(result.tokenId)
 
       this.logger.log(`API token authentication successful for user ${user.id}`)

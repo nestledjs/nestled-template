@@ -1,0 +1,202 @@
+id: 2026-12-03-mcp-0-4-0-admin-data
+title: >-
+  @nestledjs/mcp 0.4.0: superadmin data tools over MCP, minted admin data tokens with scopes, and
+  OAuth that never grants an admin: scope
+priority: high
+area: api
+type: feature
+delivery: hybrid
+applyAfter: [2026-12-02-mcp-0-3-0]
+
+intent: >
+  @nestledjs/mcp 0.4.0 adds generic data tools for a platform superadmin (read every model the
+  generated CRUD exposes, across organizations; with write access create, update and delete rows,
+  every write audited), reachable only with a token minted for the purpose from a signed-in
+  superadmin session. They replace public database proxies an operator used to inspect and repair
+  data. Apply after 2026-12-02-mcp-0-3-0.
+
+
+  1. Package. Bump `@nestledjs/mcp` to 0.4.0 in the API's dependencies (root `package.json` and the
+  lockfile; promotion does not mirror either). On its own the bump changes one behaviour: the OAuth
+  server strips every `admin:` scope at /authorize and /token, and `createAccessToken` receives the
+  stripped scope (`openid` when nothing is left). `McpAuthContext` gains optional `tokenId` and
+  `scopes`, which `resolveMcpCaller` copies from `req.apiTokenId` and `req.apiTokenScopes`.
+
+
+  2. Schema. `ApiToken` gains `/// @crudReadOnly scopes String[] @default([])` with the additive
+  migration `20261203120000_api_token_scopes` (`ALTER TABLE "ApiToken" ADD COLUMN "scopes" TEXT[]
+  DEFAULT ARRAY[]::TEXT[]`). Existing tokens get no scopes. Regenerate models, generated CRUD, the
+  SDK and the API schema (`scopes` is on `ApiToken` and `ListApiTokenInput`, never on a create or
+  update input).
+
+
+  3. Token service (api-tokens.service.ts). `mintAdminDataToken(userId, { name, write,
+  expiresInDays }, authGeneration, resource)` re-reads the user and refuses (403) unless they are an
+  active platform superadmin, then creates a token with scopes `[admin:data]` (plus
+  `admin:data:write` when `write`), `organizationId: null`, bound to `resource` (the MCP endpoint),
+  expiring in 1 to 90 days (default 30), and logs `API_TOKEN_CREATED` with the scopes.
+  `generateApiToken` writes `scopes: []`; `rotateApiToken` refuses a token with scopes;
+  `validateApiToken` returns `scopes`.
+
+
+  4. Mutation. `mintAdminDataToken(input: MintAdminDataTokenInput!): GenerateApiTokenOutput!` in
+  `AdminDataTokenResolver` (its own `AdminDataTokenModule`, registered in the app's plugin modules),
+  class-level `@UseGuards(GqlAuthAdminGuard) @AdminOnly()` and method-level
+  `@RequirePlatformPermissionUnderClassGuard('platform.data-browser.manage')`, as generated CRUD.
+  It refuses a request authenticated with an API token (`req.apiTokenId`) and one made while
+  emulating (`isEmulating`), and binds the token to `requestMcpResource(req, r =>
+  publicUrl.origin(r))`, the same resource ApiTokenAuthMiddleware checks.
+
+
+  5. Authentication. `ApiTokenAuthMiddleware` sets `req.apiTokenScopes` (empty when the service
+  returns none). `JwtStrategy` refuses a token with scopes outside the MCP endpoint, as it already
+  refuses a bound token, so an admin data token is accepted at /api/mcp only.
+
+
+  6. Wiring (plugins/mcp/admin-data.ts). `templateAdminDataTools(data, JWT_SECRET)` calls
+  `createMcpAdminDataTools` with the app's `DATABASE_MODELS` (from the shared SDK), the data-access
+  client, `isPlatformSuperAdmin` reading `isSuperAdmin` and `isActive` fresh, `writeAudit` writing
+  `AuditLog` rows in the write's transaction (`action: mcp-admin.<operation>`, `entityType` the
+  model, `entityId` the row, `userId` the superadmin, `organizationId: null`, `changes: { source:
+  'mcp-admin', tokenId, fields, before?, batchId? }`), a confirm key derived with HKDF-SHA256 from
+  `JWT_SECRET` (info `nestled-mcp-admin-confirm/v1`), and `TEMPLATE_ADMIN_DATA_POLICY`. It is the
+  last registrar in `templateMcpTools(prisma, adminData)`. `createAccessToken` (MCP OAuth) still
+  writes no scopes.
+
+
+  7. Web. Settings, API Tokens shows an "Admin data token" card to a superadmin (name, read or read
+  and write, 1 to 90 days); the token is shown once with a `.mcp.json` snippet. Scoped tokens are
+  labelled in the list. The SDK gains the `MintAdminDataToken` mutation and `scopes` on
+  `ApiTokenList`.
+
+  8. ApiToken leaves generated CRUD (a behaviour change). The model is now `/// @skipCrud` (and
+  `userId`, `expiresAt`, `revoked`, `organizationId`, `lastUsedAt` are `/// @crudReadOnly` as well,
+  should CRUD ever return), so the admin data browser and the MCP data tools no longer list or
+  change tokens. Through generated `updateApiToken` a superadmin session could extend a token past
+  its lifetime, un-revoke it, hand it to another user (whose identity it then carries, with its
+  writes audited under that user), widen an organization-scoped token to user-wide, or rewrite its
+  last use; `apiTokensIds` on the User and Organization inputs could reassign tokens too. Generated
+  create never worked for ApiToken (no `tokenHash`), and with the owner read-only it would not
+  compile, so `@crudReadOnly` alone is not enough with generators 4.0.0. The GraphQL `ApiToken` type
+  is now hand-written (`api-tokens/dto/api-token.output.ts`, same name and fields, plus `scopes`;
+  it loses the `user` and `organization` relation fields), and the generated `ApiToken` model class
+  and `__admin/api-token` SDK documents are gone. Superadmins get `adminApiTokens(userId)` and
+  `adminRevokeApiToken(tokenId)` (generated CRUD's guards; revocation is one way and logged as the
+  owner's `API_TOKEN_REVOKED` with `revokedBy`), used by an API Tokens panel in the admin user
+  details. Regenerate CRUD, models, SDK and the API schema; no migration (annotations only).
+
+why: >
+  Operators reached production data through public database proxies to inspect and repair it,
+  which exposes the database to the internet and records nothing. MCP data tools on the API keep
+  the database private, run as a named superadmin whose standing is checked on every call, refuse
+  credential tables and secret fields by default, and audit every write in its own transaction.
+
+affectedPaths:
+  - libs/api/prisma/src/lib/schemas/schema.prisma
+  - libs/api/prisma/src/lib/migrations/20261203120000_api_token_scopes/migration.sql
+  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/admin-data-token.resolver.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/admin-data-token.module.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token.output.ts
+  - libs/api/generated-crud/data-access/src/lib/dto/index.ts
+  - libs/api/generated-crud/data-access/src/lib/api-crud-data-access.service.ts
+  - libs/api/generated-crud/feature/src/lib/api-token.resolver.ts
+  - libs/api/core/models/src/lib/models/models.ts
+  - libs/shared/sdk/src/graphql/api-token/api-token-queries.graphql
+  - apps/web/app/routes/admin/users/_index.tsx
+  - apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
+  - api-schema.graphql
+  - libs/api/custom/src/lib/plugins/api-tokens/dto/mint-admin-data-token.input.ts
+  - libs/api/custom/src/lib/middleware/api-token-auth.middleware.ts
+  - libs/api/custom/src/lib/plugins/auth/strategies/jwt.strategy.ts
+  - libs/api/custom/src/lib/plugins/mcp/admin-data.ts
+  - libs/api/custom/src/lib/plugins/mcp/mcp.module.ts
+  - libs/api/custom/src/lib/plugins/mcp/README.md
+  - apps/api/src/app.module.ts
+  - apps/web/app/routes/settings/api-tokens.tsx
+  - apps/web/app/routes/settings/_admin-data-token.tsx
+  - libs/shared/sdk/src/graphql/api-token/api-token-fragments.graphql
+  - libs/shared/sdk/src/graphql/api-token/api-token-mutations.graphql
+  - package.json
+  - pnpm-lock.yaml
+
+packageReleases:
+  - name: '@nestledjs/mcp'
+    sourcePath: libs/mcp
+    targetVersion: 0.4.0
+
+skipIf:
+  - The project has no MCP endpoint (it never adopted @nestledjs/mcp and has no plan to).
+
+verification:
+  - pnpm install
+  - pnpm prisma migrate deploy (against a throwaway database) and prisma migrate diff showing no drift
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - REDIS_URL=redis://127.0.0.1:6399 pnpm exec jest -c libs/api/custom/jest.config.ts --runInBand libs/api/custom/src/lib/plugins/mcp libs/api/custom/src/lib/plugins/api-tokens libs/api/custom/src/lib/middleware
+  - pnpm typecheck
+  - pnpm build:api
+  - pnpm build:web
+  - pnpm nestled-doctor
+  - >-
+    Locally: a superadmin mints a read-only token in settings, an MCP client with it lists the data_
+    tools and reads a model; the same token is refused (403) on /graphql; a personal token and an
+    MCP OAuth token list no data_ tools.
+
+agentHints:
+  - >-
+    ApiToken leaves generated CRUD. Import `ApiToken` from the api-tokens plugin (`./dto`), not from
+    core models, wherever the project's own code used the generated class. If the project's admin UI,
+    scripts or GraphQL documents used `createApiToken`/`updateApiToken`/`deleteApiToken`, the
+    `__admin` ApiToken documents, `apiTokensIds`, or `ApiToken.user`/`ApiToken.organization`, move
+    listing to `adminApiTokens(userId)` and revocation to `adminRevokeApiToken`; there is
+    deliberately no replacement for extending, reassigning, re-scoping or un-revoking. A project
+    whose ApiToken has more fields keeps them out of the hand-written type unless they are safe to
+    show, and never exposes the hash, auth generation or resource.
+  - >-
+    Identity tables first. Add to `TEMPLATE_ADMIN_DATA_POLICY.readOnlyModels` (admin-data.ts) every
+    table of the project's own that proves identity or receives an auth link or code: anything a
+    sign-in, password reset, invitation, magic link, email or phone verification, 2FA or
+    account-linking flow looks a person up by (an alternate-email or username table, a phone number
+    used for SMS codes, a pending-signup or verification table, an SSO identity mapping). Writing
+    such a row is an account takeover however its fields are named: an extra Email row on a
+    superadmin, followed by a password reset, is a superadmin web session. The package already makes
+    the template's Email and Invite read-only, but those defaults match by model NAME only: a
+    project whose identity table is called anything else (`UserEmail`, `EmailAddress`,
+    `Invitation`, `Identity`...) gets no protection from them. Add every such table, and every
+    table a sign-in, password reset, invitation, verification or 2FA flow reads, to
+    `readOnlyModels` yourself. Grep the auth, invitation and OAuth services for every
+    `findFirst`/`findUnique` they do on a non-User model and list each one in the ledger with your
+    decision.
+  - >-
+    Review the project's own schema before enabling the tools. The package hides sessions, password
+    history, the MCP OAuth and platform role tables, makes ApiToken, AuditLog, OAuthAccount,
+    SecurityEvent, LoginAttempt, Email and Invite read-only, and redacts fields named like a password, secret,
+    token, hash, salt, recovery code, OTP, API key, private key or credential. Add to
+    `TEMPLATE_ADMIN_DATA_POLICY` (admin-data.ts) every model or field that holds a credential or
+    secret under another name (a webhook signing key, a stored refresh value, an integration's
+    access grant), and every model that must not be written (a ledger, an external system's mirror).
+    Mark a field `@graphqlOmit` or a model `@skipCrud` if it should not be in the generated CRUD at
+    all. Say in the ledger what you added and why.
+  - >-
+    The tools use the app's `DATABASE_MODELS` from the shared SDK, regenerated by the generators.
+    If the project's copy is stale, regenerate it before wiring; never hand-write the catalog.
+  - >-
+    A project on an external authorization server (0.3.0 external mode) authenticates MCP bearer
+    tokens in `verifyAccessToken`, not through `ApiTokenAuthMiddleware`: set `tokenId` and `scopes`
+    on the caller it returns for a token minted by `mintAdminDataToken`, and never for a token its
+    own authorization server issued. Without them the data tools stay off, which is safe.
+  - >-
+    A project whose audit table differs from the template's `AuditLog` maps `McpAdminAuditRecord`
+    to its own table in `writeAudit`, using the transaction client it is given. The write and its
+    audit must commit or fail together; never write the audit outside `tx`.
+  - >-
+    A project whose super-administrator concept is not the platform `isSuperAdmin` flag must make
+    `isPlatformSuperAdmin` and the mint check use the platform flag (an organization admin is not a
+    platform superadmin). The tools register only for `isSuperAdmin` callers with no organization.
+  - >-
+    Keep the mutation's refusals: no minting with an API token (a token must not mint a stronger
+    one) and none while emulating. If the project's emulation does not set `isEmulating` on the
+    request user, find how it marks an emulated request and refuse on that.
+  - >-
+    Without `JWT_SECRET` the tools are off (a warning at startup). A project that signs sessions
+    with another secret may derive the confirm key from that instead, through the same HKDF call.

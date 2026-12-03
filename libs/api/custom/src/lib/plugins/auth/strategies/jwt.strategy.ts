@@ -204,8 +204,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // A token bound to a resource (RFC 8707) — the MCP endpoint, for tokens MCP OAuth issues —
     // is accepted only there (ApiTokenAuthMiddleware), never by the rest of the API. The token
     // itself is valid, so this is a 403: a 401 would tell the client to throw away a token that
-    // still works at the MCP endpoint.
-    if (result.resource) {
+    // still works at the MCP endpoint. A scoped token (the MCP admin data tools') is minted bound,
+    // and is refused here even if it somehow were not.
+    if (result.resource || (Array.isArray(result.scopes) && result.scopes.length > 0)) {
       this.logger.warn(`API token ${result.tokenId} is bound to ${result.resource}; refused here`)
       return {
         forbidden: forbiddenWithCode(

@@ -79,16 +79,6 @@ const FILTER_RELATIONS = {
       isList: false,
     },
   },
-  ApiToken: {
-    user: {
-      targetModel: 'User',
-      isList: false,
-    },
-    organization: {
-      targetModel: 'Organization',
-      isList: false,
-    },
-  },
   AuditLog: {
     user: {
       targetModel: 'User',
@@ -198,10 +188,6 @@ const FILTER_RELATIONS = {
     },
     roles: {
       targetModel: 'Role',
-      isList: true,
-    },
-    apiTokens: {
-      targetModel: 'ApiToken',
       isList: true,
     },
   },
@@ -372,10 +358,6 @@ const FILTER_RELATIONS = {
     },
     SecurityEvent: {
       targetModel: 'SecurityEvent',
-      isList: true,
-    },
-    apiTokens: {
-      targetModel: 'ApiToken',
       isList: true,
     },
     oAuthAccounts: {
@@ -610,126 +592,6 @@ export class ApiCrudDataAccessService {
   async deleteAddress(id: string) {
     return retryWrite(() =>
       this.data['address'].delete({
-        where: { id },
-      }),
-    )
-  }
-
-  async createApiToken(info: GraphQLResolveInfo, input: dto.CreateApiTokenInput) {
-    const { userId, organizationId, ...regularFields } = input
-    const data: any = regularFields
-
-    const relationMappings = {
-      user: { ids: userId, isVirtual: false, isList: false, isRequired: true },
-      organization: { ids: organizationId, isVirtual: false, isList: false, isRequired: false },
-    }
-
-    for (const [relationName, config] of Object.entries(relationMappings)) {
-      if (config.ids !== undefined && config.ids !== null) {
-        const ids = Array.isArray(config.ids)
-          ? config.ids.map(id => ({ id }))
-          : [{ id: config.ids }]
-
-        if (config.isList) {
-          // List relationships: always use connect for creates
-          const relationOperation = 'connect'
-          data[relationName] = { [relationOperation]: ids }
-        } else {
-          // Single relationship - always use connect
-          data[relationName] = { connect: { id: config.ids } }
-        }
-      }
-    }
-
-    return retryWrite(() =>
-      this.data['apiToken'].create({
-        data,
-        select: buildAdminSelect(info),
-      }),
-    )
-  }
-
-  async apiTokens(info: GraphQLResolveInfo, input?: dto.ListApiTokenInput) {
-    return this.data['apiToken'].findMany({
-      ...this.data.filter(normalizeListInputFilters('ApiToken', input)),
-      select: buildAdminSelect(info),
-    })
-  }
-
-  async apiTokensCount(input?: dto.ListApiTokenInput) {
-    const total = await this.data['apiToken'].count()
-    const {
-      where,
-      take = 10,
-      skip = 0,
-    } = this.data.filter(normalizeListInputFilters('ApiToken', input))
-    const filteredTotal = await this.data['apiToken'].count({ where })
-    const page = Math.floor(skip / take)
-    const pages = take > 0 ? Math.ceil(filteredTotal / take) : 0
-    const hasNext = skip + take < filteredTotal
-    const hasPrev = skip > 0
-    const count = Math.max(0, Math.min(take, filteredTotal - skip))
-    return {
-      take,
-      skip,
-      page,
-      pages,
-      hasNext,
-      hasPrev,
-      count,
-      total,
-      filteredTotal,
-    }
-  }
-
-  async apiToken(info: GraphQLResolveInfo, id: string) {
-    return this.data['apiToken'].findUnique({
-      where: { id },
-      select: buildAdminSelect(info),
-    })
-  }
-
-  async updateApiToken(info: GraphQLResolveInfo, id: string, input: dto.UpdateApiTokenInput) {
-    const { userId, organizationId, ...regularFields } = input
-    const data: any = regularFields
-
-    const relationMappings = {
-      user: { ids: userId, isVirtual: false, isList: false, isRequired: true },
-      organization: { ids: organizationId, isVirtual: false, isList: false, isRequired: false },
-    }
-
-    for (const [relationName, config] of Object.entries(relationMappings)) {
-      if (config.ids !== undefined && config.ids !== null) {
-        const ids = Array.isArray(config.ids)
-          ? config.ids.map(id => ({ id }))
-          : [{ id: config.ids }]
-
-        if (config.isList) {
-          // List relationships: use set for updates on virtual relations, connect for foreign key relations
-          const relationOperation = config.isVirtual ? 'set' : 'connect'
-          data[relationName] = { [relationOperation]: ids }
-        } else {
-          // Single relationship - connect when an id is provided; disconnect when null on update
-          data[relationName] = { connect: { id: config.ids } }
-        }
-      } else if (config.ids === null && !config.isList && !config.isRequired && !config.isVirtual) {
-        // Explicitly null - disconnect the optional single relationship (only when this model owns the FK)
-        data[relationName] = { disconnect: true }
-      }
-    }
-
-    return retryWrite(() =>
-      this.data['apiToken'].update({
-        where: { id },
-        data,
-        select: buildAdminSelect(info),
-      }),
-    )
-  }
-
-  async deleteApiToken(id: string) {
-    return retryWrite(() =>
-      this.data['apiToken'].delete({
         where: { id },
       }),
     )
@@ -1592,7 +1454,6 @@ export class ApiCrudDataAccessService {
       TeamIds,
       subscriptionId,
       rolesIds,
-      apiTokensIds,
       logoId,
       ...regularFields
     } = input
@@ -1610,7 +1471,6 @@ export class ApiCrudDataAccessService {
       Team: { ids: TeamIds, isVirtual: true, isList: true, isRequired: false },
       subscription: { ids: subscriptionId, isVirtual: true, isList: false, isRequired: false },
       roles: { ids: rolesIds, isVirtual: true, isList: true, isRequired: false },
-      apiTokens: { ids: apiTokensIds, isVirtual: true, isList: true, isRequired: false },
       logo: { ids: logoId, isVirtual: false, isList: false, isRequired: false },
     }
 
@@ -1696,7 +1556,6 @@ export class ApiCrudDataAccessService {
       TeamIds,
       subscriptionId,
       rolesIds,
-      apiTokensIds,
       logoId,
       ...regularFields
     } = input
@@ -1714,7 +1573,6 @@ export class ApiCrudDataAccessService {
       Team: { ids: TeamIds, isVirtual: true, isList: true, isRequired: false },
       subscription: { ids: subscriptionId, isVirtual: true, isList: false, isRequired: false },
       roles: { ids: rolesIds, isVirtual: true, isList: true, isRequired: false },
-      apiTokens: { ids: apiTokensIds, isVirtual: true, isList: true, isRequired: false },
       logo: { ids: logoId, isVirtual: false, isList: false, isRequired: false },
     }
 
@@ -3016,7 +2874,6 @@ export class ApiCrudDataAccessService {
       UserPreferenceIds,
       TeamMemberIds,
       SecurityEventIds,
-      apiTokensIds,
       oAuthAccountsIds,
       avatarId,
       ...regularFields
@@ -3036,7 +2893,6 @@ export class ApiCrudDataAccessService {
       UserPreference: { ids: UserPreferenceIds, isVirtual: true, isList: true, isRequired: false },
       TeamMember: { ids: TeamMemberIds, isVirtual: true, isList: true, isRequired: false },
       SecurityEvent: { ids: SecurityEventIds, isVirtual: true, isList: true, isRequired: false },
-      apiTokens: { ids: apiTokensIds, isVirtual: true, isList: true, isRequired: false },
       oAuthAccounts: { ids: oAuthAccountsIds, isVirtual: true, isList: true, isRequired: false },
       avatar: { ids: avatarId, isVirtual: false, isList: false, isRequired: false },
     }
@@ -3120,7 +2976,6 @@ export class ApiCrudDataAccessService {
       UserPreferenceIds,
       TeamMemberIds,
       SecurityEventIds,
-      apiTokensIds,
       oAuthAccountsIds,
       avatarId,
       ...regularFields
@@ -3140,7 +2995,6 @@ export class ApiCrudDataAccessService {
       UserPreference: { ids: UserPreferenceIds, isVirtual: true, isList: true, isRequired: false },
       TeamMember: { ids: TeamMemberIds, isVirtual: true, isList: true, isRequired: false },
       SecurityEvent: { ids: SecurityEventIds, isVirtual: true, isList: true, isRequired: false },
-      apiTokens: { ids: apiTokensIds, isVirtual: true, isList: true, isRequired: false },
       oAuthAccounts: { ids: oAuthAccountsIds, isVirtual: true, isList: true, isRequired: false },
       avatar: { ids: avatarId, isVirtual: false, isList: false, isRequired: false },
     }
