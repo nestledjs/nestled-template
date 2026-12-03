@@ -16,6 +16,7 @@ API's own:
 | `mcp.module.ts` | `McpModule`: `McpModule.forRootAsync(...)` from the package, with this API's options.         |
 | `mcp-host.ts`   | `TemplateMcpHost`: sessions (cookie + JWT), accounts, organizations, API tokens, DCR storage. |
 | `tools/*.ts`    | The tools. Add an app's own tools as registrars in `templateMcpTools` (mcp.module.ts).        |
+| `admin-data.ts` | The superadmin data tools: catalog, policy, audit mapping and confirm key (see below).        |
 
 nestled-doctor scans this API's own source, so the guard baseline and public-operations list no
 longer cover the MCP routes. `mcp.module.spec.ts` covers them instead: it pins every MCP route, its
@@ -44,6 +45,69 @@ throttler on `/register` and `/authorize`. A token a client gets is named `MCP: 
 
 Register tools with `registerStrictTool` from `@nestledjs/mcp` (as `tools/*.ts` do), so an
 argument a tool does not declare is refused by name instead of being dropped.
+
+## Superadmin data tools
+
+`admin-data.ts` registers the package's data tools (`data_models`, `data_list`, `data_get`,
+`data_count`, and with write access `data_create`, `data_update`, `data_delete`,
+`data_update_many`, `data_delete_many`) over this API's database. The package README
+(Superadmin data tools) covers what they can and cannot reach. In this API:
+
+- **Catalog**: `DATABASE_MODELS` from the generators, so a `@skipCrud` model and a `@graphqlOmit`
+  field are never in it. `TEMPLATE_ADMIN_DATA_POLICY` adds to the package's hidden, read-only and
+  redacted defaults (`Email` and `Invite` are read-only there). Add every table a sign-in, reset,
+  invitation or verification flow looks a person up by to `readOnlyModels`, and any credential
+  the default name pattern misses to `redactFields`.
+- **Audit**: every write is an `AuditLog` row in the write's own transaction, with
+  `action: mcp-admin.<operation>`, `entityType`/`entityId` of the row, the superadmin's `userId`,
+  and `changes: { source: 'mcp-admin', tokenId, fields, before?, batchId? }`. Values written are not
+  recorded, only the field names and, for an update or delete, the previous values of those fields.
+- **Confirm key**: HKDF-SHA256 of `JWT_SECRET` (info `nestled-mcp-admin-confirm/v1`). Without
+  `JWT_SECRET` the tools are off.
+- **Superadmin check**: the user's `isSuperAdmin` and `isActive` are read on every call.
+
+### Minting a token
+
+Only a token minted for the purpose sees these tools: not a personal API token, and never one
+from MCP OAuth (the package strips `admin:` scopes there). A platform superadmin mints one in
+Settings, API Tokens, "Admin data token", or with the `mintAdminDataToken` mutation:
+
+```graphql
+mutation {
+  mintAdminDataToken(input: { name: "Claude Code (admin)", write: false, expiresInDays: 30 }) {
+    token
+  }
+}
+```
+
+The mutation is guarded like generated CRUD (superadmin, `platform.data-browser.manage`) and
+refuses a request authenticated with an API token or made while emulating a user. The token:
+
+- has scope `admin:data`, plus `admin:data:write` when `write` is true;
+- is user-wide (no organization), expires in `expiresInDays` (default 30, at most 90), and is
+  bound to this API's `/api/mcp`: every other route refuses it with `403`;
+- cannot be rotated (revoke it and mint another); creating it is a security event;
+- cannot be extended, reassigned, re-scoped or un-revoked anywhere: `ApiToken` is `@skipCrud`,
+  so neither the admin data browser nor these data tools list or change tokens. A superadmin lists
+  a user's tokens with `adminApiTokens(userId)` and revokes any of them with
+  `adminRevokeApiToken(tokenId)` (the API Tokens panel in the admin user details); revocation is
+  logged as the owner's `API_TOKEN_REVOKED` event.
+
+Add it to an MCP client as a bearer header, for example `.mcp.json` for Claude Code:
+
+```json
+{
+  "mcpServers": {
+    "app-admin": {
+      "type": "http",
+      "url": "https://api.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Keep the file out of version control. A token is shown once; revoke it in settings when done.
 
 ## Routes a remote connector reaches
 

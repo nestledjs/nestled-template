@@ -97,6 +97,7 @@ describe('ApiTokensService', () => {
           expiresAt: input.expiresAt,
           organizationId: undefined,
           resource: null,
+          scopes: [],
           lastUsedAt: null,
           revoked: false,
         },
@@ -422,6 +423,7 @@ describe('ApiTokensService', () => {
         tokenId: 'token-123',
         organizationId: null,
         resource: 'https://api.example.com/api/mcp',
+        scopes: [],
       })
     })
     it("records the issuing request's auth generation on a new token", async () => {
@@ -482,6 +484,7 @@ describe('ApiTokensService', () => {
         tokenId: 'token-123',
         organizationId: null,
         resource: null,
+        scopes: [],
       })
       expect(mockData.apiToken.findFirst).toHaveBeenCalledWith({
         where: {
@@ -515,6 +518,7 @@ describe('ApiTokensService', () => {
         tokenId: 'token-123',
         organizationId: 'org-123',
         resource: null,
+        scopes: [],
       })
       expect(mockData.organizationMember.findFirst).toHaveBeenCalledWith({
         where: { userId: 'user-123', organizationId: 'org-123' },
@@ -579,6 +583,7 @@ describe('ApiTokensService', () => {
         tokenId: 'token-123',
         organizationId: null,
         resource: null,
+        scopes: [],
       })
     })
     // A valid token can still be refused by the caller (one bound to a resource, presented
@@ -660,6 +665,149 @@ describe('ApiTokensService', () => {
       const result = await service.validateApiToken(testToken)
       expect(result).toBeDefined()
       expect(result!.tokenId).toBe('token-123')
+    })
+  })
+  describe('Admin data tokens (MCP superadmin data tools)', () => {
+    const MCP = 'https://api.example.com/api/mcp'
+    const superadmin = { isSuperAdmin: true, isActive: true, authGeneration: 4 }
+
+    beforeEach(() => {
+      mockData.user.findUnique.mockResolvedValue(superadmin)
+      mockData.apiToken.create.mockImplementation(async ({ data }: any) => ({
+        id: 'admin-token',
+        ...data,
+      }))
+    })
+
+    it('mints a read-only token: admin:data, user-wide, bound to the MCP endpoint, 30 days', async () => {
+      const before = Date.now()
+      const result = await service.mintAdminDataToken('user-1', { name: 'Claude' }, 3, MCP)
+
+      expect(result.token).toMatch(/^[a-f0-9]{64}$/)
+      const { data } = mockData.apiToken.create.mock.calls[0][0]
+      expect(data).toMatchObject({
+        name: 'Claude',
+        userId: 'user-1',
+        authGeneration: 3,
+        organizationId: null,
+        resource: MCP,
+        scopes: ['admin:data'],
+        revoked: false,
+      })
+      expect(data.tokenHash).toBe(createHash('sha256').update(result.token).digest('hex'))
+      const days = (data.expiresAt.getTime() - before) / 86_400_000
+      expect(days).toBeGreaterThan(29.99)
+      expect(days).toBeLessThan(30.01)
+      expect(mockSecurityEvents.logEvent).toHaveBeenCalledWith('user-1', 'API_TOKEN_CREATED', {
+        metadata: expect.objectContaining({
+          tokenId: 'admin-token',
+          scopes: ['admin:data'],
+          resource: MCP,
+        }),
+      })
+    })
+
+    it('adds admin:data:write when asked, and clamps the lifetime to 1..90 days', async () => {
+      await service.mintAdminDataToken(
+        'user-1',
+        { name: 'w', write: true, expiresInDays: 365 },
+        3,
+        MCP,
+      )
+      await service.mintAdminDataToken('user-1', { name: 'r', expiresInDays: 0 }, undefined, MCP)
+      const [first, second] = mockData.apiToken.create.mock.calls.map((call: any) => call[0].data)
+
+      expect(first.scopes).toEqual(['admin:data', 'admin:data:write'])
+      expect(Math.round((first.expiresAt.getTime() - Date.now()) / 86_400_000)).toBe(90)
+      expect(Math.round((second.expiresAt.getTime() - Date.now()) / 86_400_000)).toBe(1)
+      // No generation from the request: the owner's current one.
+      expect(second.authGeneration).toBe(4)
+    })
+
+    it.each([
+      ['a user who is not a superadmin', { isSuperAdmin: false, isActive: true }],
+      ['a deactivated superadmin', { isSuperAdmin: true, isActive: false }],
+      ['a missing user', null],
+    ])('refuses %s', async (_label, owner) => {
+      mockData.user.findUnique.mockResolvedValue(owner)
+      await expect(service.mintAdminDataToken('user-1', { name: 'x' }, 0, MCP)).rejects.toThrow(
+        ForbiddenException,
+      )
+      expect(mockData.apiToken.create).not.toHaveBeenCalled()
+    })
+
+    it('refuses a blank name or no MCP endpoint', async () => {
+      await expect(service.mintAdminDataToken('user-1', { name: '  ' }, 0, MCP)).rejects.toThrow(
+        BadRequestException,
+      )
+      await expect(service.mintAdminDataToken('user-1', { name: 'x' }, 0, '')).rejects.toThrow(
+        BadRequestException,
+      )
+    })
+
+    it('never rotates a scoped token', async () => {
+      mockData.apiToken.findUnique.mockResolvedValue({
+        id: 'admin-token',
+        userId: 'user-1',
+        name: 'Claude',
+        scopes: ['admin:data'],
+        resource: MCP,
+      })
+      await expect(
+        service.rotateApiToken('user-1', { tokenId: 'admin-token' } as RotateApiTokenInput),
+      ).rejects.toThrow(/cannot be rotated/)
+      expect(mockData.apiToken.create).not.toHaveBeenCalled()
+    })
+
+    it('a token a user generates carries no scopes', async () => {
+      await service.generateApiToken('user-1', { name: 'CLI' } as GenerateApiTokenInput, 0)
+      expect(mockData.apiToken.create.mock.calls[0][0].data.scopes).toEqual([])
+    })
+
+    it('validateApiToken returns the scopes', async () => {
+      mockData.apiToken.findFirst.mockResolvedValue({
+        id: 'admin-token',
+        userId: 'user-1',
+        authGeneration: 0,
+        organizationId: null,
+        resource: MCP,
+        scopes: ['admin:data'],
+        expiresAt: null,
+        user: currentOwner,
+      })
+      await expect(service.validateApiToken('a'.repeat(64))).resolves.toMatchObject({
+        scopes: ['admin:data'],
+      })
+    })
+  })
+  describe('adminRevokeApiToken', () => {
+    it("revokes any user's token and records it as the owner's event, naming the admin", async () => {
+      mockData.apiToken.findUnique.mockResolvedValue({
+        id: 'token-9',
+        userId: 'user-2',
+        name: 'CI',
+        revoked: false,
+      })
+      mockData.apiToken.update.mockResolvedValue({ id: 'token-9', revoked: true })
+
+      await expect(service.adminRevokeApiToken('admin-1', 'token-9')).resolves.toMatchObject({
+        revoked: true,
+      })
+      expect(mockData.apiToken.update).toHaveBeenCalledWith({
+        where: { id: 'token-9' },
+        data: { revoked: true },
+      })
+      expect(mockSecurityEvents.logEvent).toHaveBeenCalledWith('user-2', 'API_TOKEN_REVOKED', {
+        metadata: { tokenId: 'token-9', tokenName: 'CI', revokedBy: 'admin-1' },
+      })
+    })
+
+    it('refuses an unknown or already revoked token, writing nothing', async () => {
+      mockData.apiToken.findUnique.mockResolvedValueOnce(null)
+      await expect(service.adminRevokeApiToken('admin-1', 'nope')).rejects.toThrow(/not found/)
+      mockData.apiToken.findUnique.mockResolvedValueOnce({ id: 't', userId: 'u', revoked: true })
+      await expect(service.adminRevokeApiToken('admin-1', 't')).rejects.toThrow(/already revoked/)
+      expect(mockData.apiToken.update).not.toHaveBeenCalled()
     })
   })
 })

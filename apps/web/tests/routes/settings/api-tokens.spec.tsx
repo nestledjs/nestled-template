@@ -7,6 +7,17 @@ import ApiTokensSettings from '../../../app/routes/settings/api-tokens'
 
 const mockUseReadQuery = vi.fn()
 const mockUseMutation = vi.fn()
+const mockUseGlobalCtx = vi.fn()
+
+vi.mock('@nestled-template/web', async importOriginal => {
+  const actual = await importOriginal<typeof import('@nestled-template/web')>()
+  return { ...actual, useGlobalCtx: () => mockUseGlobalCtx() }
+})
+
+// The card has its own spec (tests/routes/admin-data-token-card.spec.tsx).
+vi.mock('../../../app/routes/settings/_admin-data-token', () => ({
+  AdminDataTokenCard: () => <div data-testid="admin-data-token-card" />,
+}))
 
 vi.mock('@apollo/client/react', () => ({
   useReadQuery: (...args: unknown[]) => mockUseReadQuery(...args),
@@ -61,6 +72,7 @@ function renderPage() {
 describe('ApiTokensSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUseGlobalCtx.mockReturnValue({ user: { id: 'user-1', isSuperAdmin: false } })
     mockUseReadQuery.mockReturnValue({ data: { listApiTokens: [] } })
 
     // useMutation is called twice per render (generate + revoke); cycle to handle re-renders
@@ -70,6 +82,34 @@ describe('ApiTokensSettings', () => {
       [mockRevokeToken],
     ]
     mockUseMutation.mockImplementation(() => responses[callIndex++ % 2])
+  })
+
+  it('offers the admin data token to a superadmin only', () => {
+    const { unmount } = renderPage()
+    expect(screen.queryByTestId('admin-data-token-card')).not.toBeInTheDocument()
+    unmount()
+
+    mockUseGlobalCtx.mockReturnValue({ user: { id: 'admin-1', isSuperAdmin: true } })
+    renderPage()
+    expect(screen.getByTestId('admin-data-token-card')).toBeInTheDocument()
+  })
+
+  it('labels a token minted for the admin data tools', () => {
+    mockUseReadQuery.mockReturnValue({
+      data: {
+        listApiTokens: [
+          {
+            id: 'tok-admin',
+            name: 'Claude admin',
+            organizationId: null,
+            revoked: false,
+            scopes: ['admin:data', 'admin:data:write'],
+          },
+        ],
+      },
+    })
+    renderPage()
+    expect(screen.getByText('Admin data: write')).toBeInTheDocument()
   })
 
   it('renders the page header and create button', () => {

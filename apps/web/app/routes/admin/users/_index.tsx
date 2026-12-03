@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@apollo/client/react'
+import { AdminUserApiTokens } from './_admin-user-api-tokens'
 import {
   AdminUserManagementDetails,
   AdminUserManagement,
@@ -715,6 +716,9 @@ export default function AdminUsersPage() {
                       </div>
                     </div>
                   )}
+
+                  {/* API Tokens */}
+                  <AdminUserApiTokens userId={selectedUserId} />
 
                   {/* Recent Activity */}
                   {userDetails.AuditLog && userDetails.AuditLog.length > 0 && (

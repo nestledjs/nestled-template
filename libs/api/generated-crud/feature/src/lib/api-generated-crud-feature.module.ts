@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common'
 import { ApiCrudDataAccessModule } from '@nestled-template/api/generated-crud/data-access'
 import { GeneratedAddressResolver } from './address.resolver'
-import { GeneratedApiTokenResolver } from './api-token.resolver'
 import { GeneratedAuditLogResolver } from './audit-log.resolver'
 import { GeneratedCountryResolver } from './country.resolver'
 import { GeneratedEmailResolver } from './email.resolver'
@@ -27,7 +26,6 @@ import { GeneratedUserPreferenceResolver } from './user-preference.resolver'
   imports: [ApiCrudDataAccessModule],
   providers: [
     GeneratedAddressResolver,
-    GeneratedApiTokenResolver,
     GeneratedAuditLogResolver,
     GeneratedCountryResolver,
     GeneratedEmailResolver,

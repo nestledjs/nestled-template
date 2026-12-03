@@ -154,8 +154,8 @@ importers:
         specifier: 4.0.0
         version: 4.0.0(03c700d57c89855975e6864551acbaa3)
       '@nestledjs/mcp':
-        specifier: 0.3.0
-        version: 0.3.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)
+        specifier: 0.4.0
+        version: 0.4.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)
       '@nestledjs/shared-components':
         specifier: ^1.0.21
         version: 1.0.21(@heroicons/react@2.2.0(react@19.1.0))(react-router@7.18.2(react-dom@19.1.0(react@19.1.0))(react@19.1.0))(react@19.1.0)
@@ -3599,8 +3599,8 @@ packages:
   '@nestledjs/generators@4.0.0':
     resolution: {integrity: sha512-dgMgqCo9H2g27+CQE3AgWKE2hFlg4zhhJRihXCmq5XT1ZOicL52SsKjEc4U0ZgRbvxRgUbIgRHBsUUQUaFa10w==}
 
-  '@nestledjs/mcp@0.3.0':
-    resolution: {integrity: sha512-qrYbkyh6EDa0aDW5qb9WoVHMxnP1T7u4Xr7NJRVUVZZgf5WHGRkXFTypHXY244DM4rt/0GiGvm9xFzVhq73WEA==}
+  '@nestledjs/mcp@0.4.0':
+    resolution: {integrity: sha512-LL+J/bpQxFyu/6BEwbKDlF833QdGjUcFaZsIRdIubq7DUW/zC4HusXkHoc8/IbYU90u/MIzTNfb+SfdIH7bZ1Q==}
     engines: {node: '>=20'}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
@@ -18605,7 +18605,7 @@ snapshots:
       - typescript
       - verdaccio
 
-  '@nestledjs/mcp@0.3.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)':
+  '@nestledjs/mcp@0.4.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
       '@nestjs/common': 11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2)

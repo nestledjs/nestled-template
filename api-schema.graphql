@@ -226,7 +226,6 @@ type AdminUserDetails {
   activeOrganizationId: String
   activeSessions: [AdminUserSession!]!
   addresses: [Address!]
-  apiTokens: [ApiToken!]
   avatar: StoredFile
   avatarId: String
   bio: String
@@ -298,70 +297,11 @@ type ApiToken {
   id: String!
   lastUsedAt: DateTime
   name: String!
-  organization: Organization
   organizationId: String
   revoked: Boolean!
+  scopes: [String!]!
   updatedAt: DateTime!
-  user: User
   userId: String!
-}
-
-input ApiTokenFilterInput {
-  AND: [ApiTokenFilterInput2!]
-  NOT: [ApiTokenFilterInput2!]
-  OR: [ApiTokenFilterInput2!]
-  createdAt: DateTimeFilterInput
-  expiresAt: DateTimeFilterInput
-  id: StringFilterInput
-  lastUsedAt: DateTimeFilterInput
-  name: StringFilterInput
-  organization: OrganizationRelationFilterInput
-  organizationId: StringFilterInput
-  revoked: BooleanFilterInput
-  updatedAt: DateTimeFilterInput
-  user: UserRelationFilterInput
-  userId: StringFilterInput
-}
-
-input ApiTokenFilterInput2 {
-  AND: [ApiTokenFilterInput3!]
-  NOT: [ApiTokenFilterInput3!]
-  OR: [ApiTokenFilterInput3!]
-  createdAt: DateTimeFilterInput
-  expiresAt: DateTimeFilterInput
-  id: StringFilterInput
-  lastUsedAt: DateTimeFilterInput
-  name: StringFilterInput
-  organization: OrganizationRelationFilterInput2
-  organizationId: StringFilterInput
-  revoked: BooleanFilterInput
-  updatedAt: DateTimeFilterInput
-  user: UserRelationFilterInput2
-  userId: StringFilterInput
-}
-
-input ApiTokenFilterInput3 {
-  createdAt: DateTimeFilterInput
-  expiresAt: DateTimeFilterInput
-  id: StringFilterInput
-  lastUsedAt: DateTimeFilterInput
-  name: StringFilterInput
-  organizationId: StringFilterInput
-  revoked: BooleanFilterInput
-  updatedAt: DateTimeFilterInput
-  userId: StringFilterInput
-}
-
-input ApiTokenListRelationFilterInput {
-  every: ApiTokenFilterInput2
-  none: ApiTokenFilterInput2
-  some: ApiTokenFilterInput2
-}
-
-input ApiTokenListRelationFilterInput2 {
-  every: ApiTokenFilterInput3
-  none: ApiTokenFilterInput3
-  some: ApiTokenFilterInput3
 }
 
 type AuditLog {
@@ -599,18 +539,6 @@ input CreateAddressInput {
   userId: String
 }
 
-input CreateApiTokenInput {
-  createdAt: DateTime
-  expiresAt: DateTime
-  id: String
-  lastUsedAt: DateTime
-  name: String!
-  organizationId: String
-  revoked: Boolean
-  updatedAt: DateTime
-  userId: String!
-}
-
 input CreateAuditLogInput {
   action: String!
   changes: JSON
@@ -707,7 +635,6 @@ input CreateOrganizationInput {
   AuditLogIds: [String!]
   TeamIds: [String!]
   addressesIds: [String!]
-  apiTokensIds: [String!]
   createdAt: DateTime
   emailsIds: [String!]
   id: String
@@ -870,7 +797,6 @@ input CreateUserInput {
   UserPreferenceIds: [String!]
   activeOrganizationId: String
   addressesIds: [String!]
-  apiTokensIds: [String!]
   avatarId: String
   bio: String
   createdAt: DateTime
@@ -1297,25 +1223,6 @@ input ListAddressInput {
   userId: String
 }
 
-input ListApiTokenInput {
-  createdAt: DateTime
-  expiresAt: DateTime
-  filters: ApiTokenFilterInput
-  id: String
-  lastUsedAt: DateTime
-  name: String
-  orderBy: String
-  orderDirection: String
-  organizationId: String
-  revoked: Boolean
-  search: String
-  searchFields: [String!]
-  skip: Float = 0
-  take: Float = 20
-  updatedAt: DateTime
-  userId: String
-}
-
 input ListAuditLogInput {
   action: String
   changes: JSON
@@ -1458,7 +1365,6 @@ input ListOrganizationInput {
   AuditLogIds: [String!]
   TeamIds: [String!]
   addressesIds: [String!]
-  apiTokensIds: [String!]
   createdAt: DateTime
   emailsIds: [String!]
   filters: OrganizationFilterInput
@@ -1685,7 +1591,6 @@ input ListUserInput {
   UserPreferenceIds: [String!]
   activeOrganizationId: String
   addressesIds: [String!]
-  apiTokensIds: [String!]
   avatarId: String
   bio: String
   createdAt: DateTime
@@ -1818,12 +1723,19 @@ input LoginInput {
   remember: Boolean
 }
 
+input MintAdminDataTokenInput {
+  expiresInDays: Int = 30
+  name: String!
+  write: Boolean = false
+}
+
 type Mutation {
   acceptOrganizationInvitation(input: AcceptInvitationInput!): Organization!
   addOrganizationMember(input: AddOrganizationMemberInput!): Boolean!
   adminActivateUser(userId: String!): User!
   adminDeactivateUser(userId: String!): User!
   adminForcePasswordReset(userId: String!): User!
+  adminRevokeApiToken(tokenId: String!): ApiToken!
   adminVerifyEmail(emailId: String!, userId: String!): User!
   assignPlatformAccessRole(input: PlatformAccessRoleAssignmentInput!): PlatformAccessRole!
   cancelOrganizationInvitation(input: CancelInvitationInput!): Boolean!
@@ -1832,7 +1744,6 @@ type Mutation {
   changePassword(input: ChangePasswordInput!): Boolean!
   complete2FALogin(code: String!, tempToken: String!): UserToken
   createAddress(input: CreateAddressInput!): Address
-  createApiToken(input: CreateApiTokenInput!): ApiToken
   createAuditLog(input: CreateAuditLogInput!): AuditLog
   createCheckoutSession(priceId: String!): String!
   createCountry(input: CreateCountryInput!): Country
@@ -1858,7 +1769,6 @@ type Mutation {
   createUser(input: CreateUserInput!): User
   createUserPreference(input: CreateUserPreferenceInput!): UserPreference
   deleteAddress(addressId: String!): Address
-  deleteApiToken(apiTokenId: String!): ApiToken
   deleteAuditLog(auditLogId: String!): AuditLog
   deleteCountry(countryId: String!): Country
   deleteEmail(emailId: String!): Email
@@ -1893,6 +1803,7 @@ type Mutation {
   linkOAuthAccount(input: LinkOAuthInput!): Boolean!
   login(input: LoginInput!): UserToken
   logout: Boolean
+  mintAdminDataToken(input: MintAdminDataTokenInput!): GenerateApiTokenOutput!
   register(input: RegisterInput!): UserToken
   registerWithInvitation(input: RegisterWithInvitationInput!): UserToken
   rejectOrganizationInvitation(input: RejectInvitationInput!): Boolean!
@@ -1919,7 +1830,6 @@ type Mutation {
   unlinkOAuthAccount(input: UnlinkOAuthInput!): Boolean!
   unlockAccount(userId: String!): User!
   updateAddress(addressId: String!, input: UpdateAddressInput!): Address
-  updateApiToken(apiTokenId: String!, input: UpdateApiTokenInput!): ApiToken
   updateAuditLog(auditLogId: String!, input: UpdateAuditLogInput!): AuditLog
   updateCountry(countryId: String!, input: UpdateCountryInput!): Country
   updateEmail(emailId: String!, input: UpdateEmailInput!): Email
@@ -2033,7 +1943,6 @@ type Organization {
   AuditLog: [AuditLog!]
   Team: [Team!]
   addresses: [Address!]
-  apiTokens: [ApiToken!]
   createdAt: DateTime!
   emails: [Email!]
   id: String!
@@ -2057,7 +1966,6 @@ input OrganizationFilterInput {
   OR: [OrganizationFilterInput2!]
   Team: TeamListRelationFilterInput
   addresses: AddressListRelationFilterInput
-  apiTokens: ApiTokenListRelationFilterInput
   createdAt: DateTimeFilterInput
   emails: EmailListRelationFilterInput
   id: StringFilterInput
@@ -2081,7 +1989,6 @@ input OrganizationFilterInput2 {
   OR: [OrganizationFilterInput3!]
   Team: TeamListRelationFilterInput2
   addresses: AddressListRelationFilterInput2
-  apiTokens: ApiTokenListRelationFilterInput2
   createdAt: DateTimeFilterInput
   emails: EmailListRelationFilterInput2
   id: StringFilterInput
@@ -2176,7 +2083,6 @@ input OrganizationRelationFilterInput {
   OR: [OrganizationFilterInput3!]
   Team: TeamListRelationFilterInput2
   addresses: AddressListRelationFilterInput2
-  apiTokens: ApiTokenListRelationFilterInput2
   createdAt: DateTimeFilterInput
   emails: EmailListRelationFilterInput2
   id: StringFilterInput
@@ -2489,6 +2395,7 @@ type Query {
   addresses(input: ListAddressInput): [Address!]
   addressesCount(input: ListAddressInput): CorePaging
   adminAnalytics: AdminAnalytics!
+  adminApiTokens(userId: String!): [ApiToken!]!
   adminAuditLogFacets: AdminAuditLogFacets!
   adminAuditLogs(filters: AdminAuditLogFiltersInput): AdminAuditLogsResponse!
   adminBillingPlans: [Plan!]!
@@ -2498,9 +2405,6 @@ type Query {
   adminSecurityEvents(filters: AdminSecurityEventFiltersInput): AdminSecurityEventsResponse!
   adminUserDetails(userId: String!): AdminUserDetails!
   adminUsers(filters: AdminUserFiltersInput): AdminUsersResponse!
-  apiToken(apiTokenId: String!): ApiToken
-  apiTokens(input: ListApiTokenInput): [ApiToken!]
-  apiTokensCount(input: ListApiTokenInput): CorePaging
   auditLog(auditLogId: String!): AuditLog
   auditLogs(input: ListAuditLogInput): [AuditLog!]
   auditLogsCount(input: ListAuditLogInput): CorePaging
@@ -3384,18 +3288,6 @@ input UpdateAddressInput {
   userId: String
 }
 
-input UpdateApiTokenInput {
-  createdAt: DateTime
-  expiresAt: DateTime
-  id: String
-  lastUsedAt: DateTime
-  name: String
-  organizationId: String
-  revoked: Boolean
-  updatedAt: DateTime
-  userId: String
-}
-
 input UpdateAuditLogInput {
   action: String
   changes: JSON
@@ -3498,7 +3390,6 @@ input UpdateOrganizationInput {
   AuditLogIds: [String!]
   TeamIds: [String!]
   addressesIds: [String!]
-  apiTokensIds: [String!]
   createdAt: DateTime
   emailsIds: [String!]
   id: String
@@ -3663,7 +3554,6 @@ input UpdateUserInput {
   UserPreferenceIds: [String!]
   activeOrganizationId: String
   addressesIds: [String!]
-  apiTokensIds: [String!]
   avatarId: String
   bio: String
   createdAt: DateTime
@@ -3729,7 +3619,6 @@ type User {
   UserPreference: [UserPreference!]
   activeOrganizationId: String
   addresses: [Address!]
-  apiTokens: [ApiToken!]
   avatar: StoredFile
   avatarId: String
   bio: String
@@ -3777,7 +3666,6 @@ input UserFilterInput {
   UserPreference: UserPreferenceListRelationFilterInput
   activeOrganizationId: StringFilterInput
   addresses: AddressListRelationFilterInput
-  apiTokens: ApiTokenListRelationFilterInput
   avatar: StoredFileRelationFilterInput
   avatarId: StringFilterInput
   bio: StringFilterInput
@@ -3819,7 +3707,6 @@ input UserFilterInput2 {
   UserPreference: UserPreferenceListRelationFilterInput2
   activeOrganizationId: StringFilterInput
   addresses: AddressListRelationFilterInput2
-  apiTokens: ApiTokenListRelationFilterInput2
   avatar: StoredFileRelationFilterInput2
   avatarId: StringFilterInput
   bio: StringFilterInput
@@ -3942,7 +3829,6 @@ input UserRelationFilterInput {
   UserPreference: UserPreferenceListRelationFilterInput2
   activeOrganizationId: StringFilterInput
   addresses: AddressListRelationFilterInput2
-  apiTokens: ApiTokenListRelationFilterInput2
   avatar: StoredFileRelationFilterInput2
   avatarId: StringFilterInput
   bio: StringFilterInput
