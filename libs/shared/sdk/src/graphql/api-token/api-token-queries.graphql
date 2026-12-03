@@ -3,3 +3,10 @@ query ListApiTokens {
     ...ApiTokenList
   }
 }
+
+# Superadmin only: another user's tokens, for the admin user page.
+query AdminApiTokens($userId: String!) {
+  adminApiTokens(userId: $userId) {
+    ...ApiTokenList
+  }
+}

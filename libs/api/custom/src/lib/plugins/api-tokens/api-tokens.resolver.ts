@@ -1,9 +1,9 @@
 import { Resolver, Query, Mutation, Args } from '@nestjs/graphql'
 import { UseGuards } from '@nestjs/common'
 import { Authenticated, CtxUser, GqlAuthGuard } from '@nestled-template/api/utils'
-import { User, ApiToken } from '@nestled-template/api/core/models'
+import { User } from '@nestled-template/api/core/models'
 import { ApiTokensService } from './api-tokens.service'
-import { GenerateApiTokenInput, RotateApiTokenInput, GenerateApiTokenOutput } from './dto'
+import { GenerateApiTokenInput, RotateApiTokenInput, GenerateApiTokenOutput, ApiToken } from './dto'
 
 /** The generation JwtStrategy's row carried for the authenticated user (not a GraphQL field). */
 function authGenerationOf(user: User): number | undefined {

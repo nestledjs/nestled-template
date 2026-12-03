@@ -1,5 +1,5 @@
 import { Field, ObjectType } from '@nestjs/graphql'
-import { ApiToken } from '@nestled-template/api/core/models'
+import { ApiToken } from './api-token.output'
 
 @ObjectType()
 export class GenerateApiTokenOutput {

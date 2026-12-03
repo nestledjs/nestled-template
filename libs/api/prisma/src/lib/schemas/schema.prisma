@@ -29,22 +29,34 @@ model Address {
   organization   Organization? @relation("Address_belongsTo_Organization", fields: [organizationId], references: [id])
 }
 
+// No generated CRUD (the admin data browser): a token's owner, lifetime, revocation, organization
+// scope and last use belong to ApiTokensService. A superadmin revokes any token with
+// adminRevokeApiToken; nothing extends, reassigns, re-scopes or un-revokes one. @skipCrud rather
+// than @crudReadOnly on those fields alone: with its required owner read-only the generated create
+// cannot compile (Prisma needs `user` and `tokenHash`, and generated CRUD never had a working
+// create for ApiToken). The field annotations stay, so the fields remain locked if CRUD returns.
+/// @skipCrud
 model ApiToken {
   id             String        @id @default(uuid())
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
+  /// @crudReadOnly
   userId         String
   user           User          @relation("User_hasMany_APITokens", fields: [userId], references: [id])
   /// @graphqlOmit
   tokenHash      String        @unique
   name           String
+  /// @crudReadOnly
   expiresAt      DateTime?
+  /// @crudReadOnly
   lastUsedAt     DateTime?
+  /// @crudReadOnly
   revoked        Boolean       @default(false)
   // The owner's User.authGeneration when the token was issued; the token stops working once the
   // owner's value moves on.
   /// @graphqlOmit
   authGeneration Int           @default(0)
+  /// @crudReadOnly
   organizationId String?
   organization   Organization? @relation("ApiToken_belongsTo_Organization", fields: [organizationId], references: [id], onDelete: SetNull)
   // The RFC 8707 resource the token is bound to. Set on tokens the MCP OAuth token endpoint issues
@@ -52,6 +64,11 @@ model ApiToken {
   // and for MCP tokens issued before binding existed, which keep working everywhere.
   /// @graphqlOmit
   resource       String?
+  // Scopes beyond the owner's normal access (`admin:data`, `admin:data:write` for the MCP
+  // superadmin data tools). Empty on every token a user creates or MCP OAuth issues; set only by
+  // the superadmin-only mintAdminDataToken mutation, and never writable through generic CRUD.
+  /// @crudReadOnly
+  scopes         String[]      @default([])
 }
 
 /// @skipCrud

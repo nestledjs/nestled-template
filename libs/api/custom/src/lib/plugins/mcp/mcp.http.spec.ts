@@ -19,6 +19,22 @@ const VALID_TOKEN = 'ab'.repeat(32)
 const REVOKED_TOKEN = 'cd'.repeat(32)
 const BOUND_HERE_TOKEN = 'ef'.repeat(32)
 const BOUND_ELSEWHERE_TOKEN = '12'.repeat(32)
+// A superadmin's tokens: minted for the data tools (bound here, admin scopes), issued by MCP
+// OAuth (bound here, no scopes), and created in settings (unbound, no scopes).
+const ADMIN_DATA_TOKEN = '34'.repeat(32)
+const OAUTH_SUPERADMIN_TOKEN = '56'.repeat(32)
+const PLAIN_SUPERADMIN_TOKEN = '78'.repeat(32)
+const DATA_TOOLS = [
+  'data_models',
+  'data_list',
+  'data_get',
+  'data_count',
+  'data_create',
+  'data_update',
+  'data_delete',
+  'data_update_many',
+  'data_delete_many',
+]
 
 /**
  * The MCP endpoint over real HTTP: Express, the API's `api` prefix, its JSON body parser, the
@@ -30,10 +46,25 @@ describe('MCP over HTTP', () => {
   let app: INestApplication
   let origin: string
 
+  // Whether admin-1 is a superadmin right now: the data tools read it again on every call.
+  let adminIsSuperAdmin = true
+  const tx = {
+    user: {
+      findUnique: jest.fn(async () => ({ id: 'user-123', firstName: 'Ada' })),
+      update: jest.fn(async ({ data: changes }: any) => ({ id: 'user-123', ...changes })),
+    },
+    auditLog: { createMany: jest.fn(async () => ({ count: 1 })) },
+  }
   const data = {
     user: {
-      findUnique: jest.fn().mockResolvedValue({ id: 'user-123', organizations: [] }),
+      findUnique: jest.fn(async ({ where }: any) =>
+        where.id === 'admin-1'
+          ? { id: 'admin-1', isSuperAdmin: adminIsSuperAdmin, isActive: true, organizations: [] }
+          : { id: 'user-123', organizations: [] },
+      ),
+      findMany: jest.fn(async () => [{ id: 'user-123', firstName: 'Ada' }]),
     },
+    $transaction: jest.fn(async (fn: (client: unknown) => unknown) => fn(tx)),
     organization: {
       findFirst: jest.fn().mockResolvedValue({ id: 'org-123', name: 'Example Org', members: [] }),
     },
@@ -53,6 +84,18 @@ describe('MCP over HTTP', () => {
       if (token === BOUND_ELSEWHERE_TOKEN) {
         return { ...base, resource: 'https://other.example.com/api/mcp' }
       }
+      const admin = { tokenId: 'admin-token', userId: 'admin-1', organizationId: null }
+      if (token === ADMIN_DATA_TOKEN) {
+        return {
+          ...admin,
+          resource: `${origin}/api/mcp`,
+          scopes: ['admin:data', 'admin:data:write'],
+        }
+      }
+      if (token === OAUTH_SUPERADMIN_TOKEN) {
+        return { ...admin, resource: `${origin}/api/mcp`, scopes: [] }
+      }
+      if (token === PLAIN_SUPERADMIN_TOKEN) return { ...admin, resource: null, scopes: [] }
       return null
     }),
     generateApiToken: jest.fn(),
@@ -69,7 +112,9 @@ describe('MCP over HTTP', () => {
             data as any,
             apiTokens as any,
             { verify: jest.fn() } as any,
-            { get: jest.fn() } as any,
+            {
+              get: jest.fn((key: string) => (key === 'JWT_SECRET' ? 'spec-jwt-secret' : undefined)),
+            } as any,
           ),
           // As McpModule (./mcp.module.ts) passes it: GlobalAuthGuard must let every MCP route in.
           classDecorators: [Public()],
@@ -274,6 +319,79 @@ describe('MCP over HTTP', () => {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'nestled', version: '1.0.0' },
       },
+    })
+  })
+
+  describe('the superadmin data tools', () => {
+    afterEach(() => {
+      adminIsSuperAdmin = true
+    })
+
+    it('are listed for a minted admin data token only', async () => {
+      const names = async (token: string) => {
+        const client = await connect(token)
+        const { tools } = await client.listTools()
+        await client.close()
+        return tools.map(tool => tool.name)
+      }
+
+      expect(await names(ADMIN_DATA_TOKEN)).toEqual(expect.arrayContaining(DATA_TOOLS))
+      for (const token of [OAUTH_SUPERADMIN_TOKEN, PLAIN_SUPERADMIN_TOKEN, VALID_TOKEN]) {
+        expect((await names(token)).filter(name => name.startsWith('data_'))).toEqual([])
+      }
+    })
+
+    it('read through explicit selects and write with an AuditLog row in the same transaction', async () => {
+      const client = await connect(ADMIN_DATA_TOKEN)
+      const list = await client.callTool({
+        name: 'data_list',
+        arguments: { model: 'User', take: 1 },
+      })
+      expect(list.isError).toBeFalsy()
+      const select = (data.user.findMany.mock.calls as unknown as [{ select: object }][])[0][0]
+        .select
+      expect(select).not.toHaveProperty('password')
+      expect(select).not.toHaveProperty('twoFactorSecret')
+
+      const update = await client.callTool({
+        name: 'data_update',
+        arguments: { model: 'User', id: 'user-123', data: { firstName: 'Grace' } },
+      })
+      expect(update.isError).toBeFalsy()
+      expect(tx.auditLog.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            entityType: 'User',
+            entityId: 'user-123',
+            action: 'mcp-admin.update',
+            userId: 'admin-1',
+            organizationId: null,
+            changes: {
+              source: 'mcp-admin',
+              tokenId: 'admin-token',
+              fields: ['firstName'],
+              before: { firstName: 'Ada' },
+            },
+          },
+        ],
+      })
+      await client.close()
+    })
+
+    it('refuse the next call once the user is no longer a superadmin, without a query', async () => {
+      const client = await connect(ADMIN_DATA_TOKEN)
+      expect((await client.listTools()).tools.map(tool => tool.name)).toContain('data_list')
+      data.user.findMany.mockClear()
+      adminIsSuperAdmin = false
+
+      // Each request resolves the caller again, so the demoted user's next request has no data
+      // tools at all (and the package checks once more inside every call it does serve).
+      await expect(
+        client.callTool({ name: 'data_list', arguments: { model: 'User' } }),
+      ).rejects.toThrow(/data_list not found/)
+      expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('data_list')
+      expect(data.user.findMany).not.toHaveBeenCalled()
+      await client.close()
     })
   })
 })

@@ -67,42 +67,6 @@ export class Address {
 }
 
 @ObjectType({ description: undefined })
-export class ApiToken {
-  @Field(() => String)
-  id!: string
-
-  @Field(() => GraphQLISODateTime)
-  createdAt!: Date
-
-  @Field(() => GraphQLISODateTime)
-  updatedAt!: Date
-
-  @Field(() => String)
-  userId!: string
-
-  @Field(() => User, { nullable: true })
-  user?: Partial<User> | null
-
-  @Field(() => String)
-  name!: string
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  expiresAt?: Date | null
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  lastUsedAt?: Date | null
-
-  @Field(() => Boolean)
-  revoked!: boolean
-
-  @Field(() => String, { nullable: true })
-  organizationId?: string | null
-
-  @Field(() => Organization, { nullable: true })
-  organization?: Partial<Organization> | null
-}
-
-@ObjectType({ description: undefined })
 export class AuditLog {
   @Field(() => String)
   id!: string
@@ -412,9 +376,6 @@ export class Organization {
 
   @Field(() => [Role], { nullable: true })
   roles?: Partial<Role>[] | null
-
-  @Field(() => [ApiToken], { nullable: true })
-  apiTokens?: Partial<ApiToken>[] | null
 }
 
 @ObjectType({ description: undefined })
@@ -886,9 +847,6 @@ export class User {
 
   @Field(() => GraphQLISODateTime, { nullable: true })
   privacyPolicyAcceptedAt?: Date | null
-
-  @Field(() => [ApiToken], { nullable: true })
-  apiTokens?: Partial<ApiToken>[] | null
 
   @Field(() => [OAuthAccount], { nullable: true })
   oAuthAccounts?: Partial<OAuthAccount>[] | null

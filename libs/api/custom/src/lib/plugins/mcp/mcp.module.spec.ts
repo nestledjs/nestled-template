@@ -156,6 +156,8 @@ describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
         updateMany: jest.fn(),
         deleteMany: jest.fn(),
       },
+      // The admin data tools need a Prisma-shaped client (they refuse anything without one).
+      $transaction: jest.fn(),
     }
 
     beforeAll(async () => {
@@ -168,7 +170,12 @@ describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
       const moduleRef = await Test.createTestingModule({
         imports: [
           // As apps/api/src/app.module.ts and AuthModule provide them.
-          ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true, load: [() => ({})] }),
+          // JWT_SECRET from config, not the shell's: with it the admin data tools are wired.
+          ConfigModule.forRoot({
+            isGlobal: true,
+            ignoreEnvFile: true,
+            load: [() => ({ JWT_SECRET: 'mcp-module-spec-jwt-secret-000000000000' })],
+          }),
           ThrottlerModule.forRoot({ throttlers: [{ name: 'signup', ttl: 3_600_000, limit: 3 }] }),
           McpModule,
         ],
@@ -206,7 +213,8 @@ describe('McpModule (the API wiring of @nestledjs/mcp)', () => {
       const options = app.get<McpModuleOptions>(MCP_MODULE_OPTIONS)
       expect(options.serverInfo).toBe(MCP_SERVER_INFO)
       expect(options.oauth).toBeInstanceOf(TemplateMcpHost)
-      expect(options.tools).toHaveLength(2)
+      // Organization and profile tools, then the superadmin data tools.
+      expect(options.tools).toHaveLength(3)
       expect(options.resolveCaller).toBeUndefined()
       // The public origin comes from PublicUrlService, never only from the request's headers.
       expect(options.resolveBaseUrl).toEqual(expect.any(Function))
