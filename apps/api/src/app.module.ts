@@ -1,6 +1,7 @@
 import { ApiGeneratedCrudFeatureModule } from '@nestled-template/api/generated-crud/feature'
 import { ApiCoreDataAccessModule } from '@nestled-template/api/core/data-access'
 import {
+  AdminDataTokenModule,
   AdminModule,
   ApiTokenAuthMiddleware,
   ApiTokensModule,
@@ -57,6 +58,7 @@ export const pluginModules = [
   ContactMailerModule,
   SecurityEventsModule,
   ApiTokensModule,
+  AdminDataTokenModule,
   StoragePluginModule,
   StripeModule,
   BillingModule,

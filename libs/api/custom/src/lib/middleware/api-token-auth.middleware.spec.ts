@@ -60,6 +60,36 @@ describe('ApiTokenAuthMiddleware', () => {
     expect(apiTokensService.recordTokenUse).toHaveBeenCalledWith('token-1')
   })
 
+  it("attaches the token's scopes (an admin data token's), and none when the service gives none", async () => {
+    apiTokensService.validateApiToken.mockResolvedValueOnce({
+      tokenId: 'admin-token',
+      userId: 'user-123',
+      organizationId: null,
+      resource: 'https://api.example.com/api/mcp',
+      scopes: ['admin:data', 'admin:data:write'],
+    })
+    const scoped = await run(`Bearer ${token}`)
+    expect(scoped.req.apiTokenId).toBe('admin-token')
+    expect(scoped.req.apiTokenScopes).toEqual(['admin:data', 'admin:data:write'])
+
+    const plain = await run(`Bearer ${token}`)
+    expect(plain.req.apiTokenScopes).toEqual([])
+  })
+
+  it('refuses an admin data token bound to another endpoint, attaching nothing', async () => {
+    apiTokensService.validateApiToken.mockResolvedValueOnce({
+      tokenId: 'admin-token',
+      userId: 'user-123',
+      organizationId: null,
+      resource: 'https://other.example.com/api/mcp',
+      scopes: ['admin:data'],
+    })
+    const { req, next } = await run(`Bearer ${token}`)
+    expect(req.user).toBeUndefined()
+    expect(req.apiTokenScopes).toBeUndefined()
+    expect(next).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps an unscoped token unscoped', async () => {
     apiTokensService.validateApiToken.mockResolvedValue({
       tokenId: 'token-2',

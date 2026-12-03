@@ -1,6 +1,5 @@
 export * from './lib/api-generated-crud-feature.module'
 export * from './lib/address.resolver'
-export * from './lib/api-token.resolver'
 export * from './lib/audit-log.resolver'
 export * from './lib/country.resolver'
 export * from './lib/email.resolver'

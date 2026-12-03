@@ -300,6 +300,10 @@ export class TemplateMcpHost implements McpOAuthHost<AuthTokenClaims> {
    * An API token for the MCP client, bound to `resource` (the MCP endpoint): it is accepted at
    * `/api/mcp` and nowhere else, until `expiresAt` (MCP_TOKEN_TTL_DAYS from now). Named after the
    * client it was issued to, so the user can tell their connections apart in settings.
+   *
+   * It never carries scopes (generateApiToken writes none): `params.scope` is what the client
+   * asked for, already stripped of `admin:` scopes by the package, and is not stored. The MCP
+   * admin data tools are only for tokens minted by mintAdminDataToken.
    */
   async createAccessToken(params: McpAccessTokenParams): Promise<string> {
     const result = await this.apiTokensService.generateApiToken(

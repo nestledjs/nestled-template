@@ -1,9 +1,37 @@
-import { Injectable, BadRequestException, ForbiddenException, Logger } from '@nestjs/common'
+import {
+  Injectable,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { SecurityEventsService } from '../security/security-events.service'
 import { randomBytes, createHash } from 'node:crypto'
-import { GenerateApiTokenInput, RotateApiTokenInput, GenerateApiTokenOutput } from './dto'
-import { ApiToken } from '@nestled-template/api/core/models'
+import { MCP_ADMIN_DATA_SCOPE, MCP_ADMIN_DATA_WRITE_SCOPE } from '@nestledjs/mcp'
+import { GenerateApiTokenInput, RotateApiTokenInput, GenerateApiTokenOutput, ApiToken } from './dto'
+
+/** How long an admin data token lives when the request does not say, and at most. */
+export const ADMIN_DATA_TOKEN_DEFAULT_DAYS = 30
+export const ADMIN_DATA_TOKEN_MAX_DAYS = 90
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** What {@link ApiTokensService.mintAdminDataToken} is asked to mint. */
+export interface MintAdminDataTokenRequest {
+  name: string
+  /** Also grant `admin:data:write`. */
+  write?: boolean
+  /** Lifetime in days, clamped to 1..90 (default 30). */
+  expiresInDays?: number
+}
+
+/** The lifetime an admin data token gets, in whole days: 1..90, default 30. */
+export function adminDataTokenDays(requested: number | undefined | null): number {
+  if (requested === undefined || requested === null || !Number.isFinite(requested)) {
+    return ADMIN_DATA_TOKEN_DEFAULT_DAYS
+  }
+  return Math.min(ADMIN_DATA_TOKEN_MAX_DAYS, Math.max(1, Math.trunc(requested)))
+}
 
 @Injectable()
 export class ApiTokensService {
@@ -53,6 +81,8 @@ export class ApiTokensService {
         expiresAt: input.expiresAt,
         organizationId,
         resource: options.resource ?? null,
+        // Never scoped: admin scopes come only from mintAdminDataToken.
+        scopes: [],
         lastUsedAt: null,
         revoked: false,
       },
@@ -78,6 +108,74 @@ export class ApiTokensService {
   }
 
   /**
+   * An API token for the MCP superadmin data tools: scopes `admin:data` (and `admin:data:write`
+   * when `write`), user-wide (no organization), bound to `resource` (the MCP endpoint, so it is
+   * refused everywhere else in the API), and expiring in 1..90 days (default 30).
+   *
+   * Only for an active platform superadmin, checked here against the database as well as by the
+   * resolver's guards. The data tools check the owner is still a superadmin on every call, so a
+   * demoted owner's token stops working at once.
+   */
+  async mintAdminDataToken(
+    userId: string,
+    request: MintAdminDataTokenRequest,
+    authGeneration: number | undefined,
+    resource: string,
+  ): Promise<GenerateApiTokenOutput> {
+    const name = request.name?.trim()
+    if (!name) {
+      throw new BadRequestException('A token name is required')
+    }
+    if (!resource) {
+      throw new BadRequestException('The MCP endpoint for the token is unknown')
+    }
+    const owner = await this.data.user.findUnique({
+      where: { id: userId },
+      select: { isSuperAdmin: true, isActive: true, authGeneration: true },
+    })
+    if (!owner?.isSuperAdmin || owner.isActive === false) {
+      throw new ForbiddenException('Only a platform superadmin can mint an admin data token')
+    }
+
+    const scopes = request.write
+      ? [MCP_ADMIN_DATA_SCOPE, MCP_ADMIN_DATA_WRITE_SCOPE]
+      : [MCP_ADMIN_DATA_SCOPE]
+    const days = adminDataTokenDays(request.expiresInDays)
+    const expiresAt = new Date(Date.now() + days * DAY_MS)
+    const tokenValue = randomBytes(32).toString('hex')
+
+    const apiToken = await this.data.apiToken.create({
+      data: {
+        name,
+        tokenHash: this.hashToken(tokenValue),
+        userId,
+        authGeneration: authGeneration ?? owner.authGeneration,
+        expiresAt,
+        organizationId: null,
+        resource,
+        scopes,
+        lastUsedAt: null,
+        revoked: false,
+      },
+    })
+
+    await this.securityEvents.logEvent(userId, 'API_TOKEN_CREATED', {
+      metadata: {
+        tokenId: apiToken.id,
+        tokenName: name,
+        scopes,
+        resource,
+        expiresAt: expiresAt.toISOString(),
+      },
+    })
+    this.logger.log(
+      `Admin data token minted for user ${userId}: ${apiToken.id} (${scopes.join(' ')}, ${days} days)`,
+    )
+
+    return { token: tokenValue, apiToken }
+  }
+
+  /**
    * List all API tokens for a user (without token values)
    */
   async listApiTokens(userId: string): Promise<ApiToken[]> {
@@ -85,6 +183,30 @@ export class ApiTokensService {
       where: { userId },
       orderBy: { createdAt: 'desc' },
     })
+  }
+
+  /**
+   * A platform superadmin revokes any user's token (ApiToken has no generated CRUD). One
+   * way only: nothing un-revokes a token. Recorded as the owner's API_TOKEN_REVOKED event, naming
+   * the admin who did it.
+   */
+  async adminRevokeApiToken(adminId: string, tokenId: string): Promise<ApiToken> {
+    const token = await this.data.apiToken.findUnique({ where: { id: tokenId } })
+    if (!token) {
+      throw new NotFoundException('API token not found')
+    }
+    if (token.revoked) {
+      throw new BadRequestException('API token is already revoked')
+    }
+    const revokedToken = await this.data.apiToken.update({
+      where: { id: tokenId },
+      data: { revoked: true },
+    })
+    await this.securityEvents.logEvent(token.userId, 'API_TOKEN_REVOKED', {
+      metadata: { tokenId, tokenName: token.name, revokedBy: adminId },
+    })
+    this.logger.log(`API token ${tokenId} of user ${token.userId} revoked by admin ${adminId}`)
+    return revokedToken
   }
 
   /**
@@ -137,6 +259,14 @@ export class ApiTokensService {
       throw new BadRequestException('API token not found')
     }
 
+    // A scoped token (an admin data token) is never copied: rotation would extend its life past
+    // the limit it was minted with, without the superadmin-only path. Mint a new one instead.
+    if ((oldToken.scopes ?? []).length > 0) {
+      throw new BadRequestException(
+        'An admin data token cannot be rotated; revoke it and mint a new one',
+      )
+    }
+
     // Generate new token with same name
     const newTokenValue = randomBytes(32).toString('hex')
     const newTokenHash = this.hashToken(newTokenValue)
@@ -152,6 +282,7 @@ export class ApiTokensService {
         organizationId: oldToken.organizationId ?? undefined,
         // A rotated token keeps the binding of the token it replaces.
         resource: oldToken.resource ?? null,
+        scopes: [],
         lastUsedAt: null,
         revoked: false,
       },
@@ -193,6 +324,8 @@ export class ApiTokensService {
     organizationId: string | null
     /** The RFC 8707 resource the token is bound to, or null for a token usable across the API. */
     resource: string | null
+    /** Scopes beyond the owner's normal access (`admin:data`...); empty for almost every token. */
+    scopes: string[]
   } | null> {
     const tokenHash = this.hashToken(token)
 
@@ -239,6 +372,7 @@ export class ApiTokensService {
       tokenId: apiToken.id,
       organizationId: apiToken.organizationId ?? null,
       resource: apiToken.resource ?? null,
+      scopes: apiToken.scopes ?? [],
     }
   }
 

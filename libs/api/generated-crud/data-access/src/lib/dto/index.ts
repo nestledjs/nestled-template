@@ -270,36 +270,6 @@ export class AddressFilterInput3 {
 }
 
 @InputType()
-export class ApiTokenFilterInput3 {
-  @Field(() => StringFilterInput, { nullable: true })
-  id?: StringFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  createdAt?: DateTimeFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  updatedAt?: DateTimeFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  userId?: StringFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  name?: StringFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  expiresAt?: DateTimeFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  lastUsedAt?: DateTimeFilterInput
-
-  @Field(() => BooleanFilterInput, { nullable: true })
-  revoked?: BooleanFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  organizationId?: StringFilterInput
-}
-
-@InputType()
 export class AuditLogFilterInput3 {
   @Field(() => StringFilterInput, { nullable: true })
   id?: StringFilterInput
@@ -918,18 +888,6 @@ export class AddressListRelationFilterInput2 {
 }
 
 @InputType()
-export class ApiTokenListRelationFilterInput2 {
-  @Field(() => ApiTokenFilterInput3, { nullable: true })
-  some?: ApiTokenFilterInput3
-
-  @Field(() => ApiTokenFilterInput3, { nullable: true })
-  every?: ApiTokenFilterInput3
-
-  @Field(() => ApiTokenFilterInput3, { nullable: true })
-  none?: ApiTokenFilterInput3
-}
-
-@InputType()
 export class AuditLogListRelationFilterInput2 {
   @Field(() => AuditLogFilterInput3, { nullable: true })
   some?: AuditLogFilterInput3
@@ -1533,51 +1491,6 @@ export class AddressFilterInput2 {
 }
 
 @InputType()
-export class ApiTokenFilterInput2 {
-  @Field(() => StringFilterInput, { nullable: true })
-  id?: StringFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  createdAt?: DateTimeFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  updatedAt?: DateTimeFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  userId?: StringFilterInput
-
-  @Field(() => UserRelationFilterInput2, { nullable: true })
-  user?: UserRelationFilterInput2
-
-  @Field(() => StringFilterInput, { nullable: true })
-  name?: StringFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  expiresAt?: DateTimeFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  lastUsedAt?: DateTimeFilterInput
-
-  @Field(() => BooleanFilterInput, { nullable: true })
-  revoked?: BooleanFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  organizationId?: StringFilterInput
-
-  @Field(() => OrganizationRelationFilterInput2, { nullable: true })
-  organization?: OrganizationRelationFilterInput2
-
-  @Field(() => [ApiTokenFilterInput3], { nullable: true })
-  AND?: ApiTokenFilterInput3[]
-
-  @Field(() => [ApiTokenFilterInput3], { nullable: true })
-  OR?: ApiTokenFilterInput3[]
-
-  @Field(() => [ApiTokenFilterInput3], { nullable: true })
-  NOT?: ApiTokenFilterInput3[]
-}
-
-@InputType()
 export class AuditLogFilterInput2 {
   @Field(() => StringFilterInput, { nullable: true })
   id?: StringFilterInput
@@ -1947,9 +1860,6 @@ export class OrganizationFilterInput2 {
 
   @Field(() => RoleListRelationFilterInput2, { nullable: true })
   roles?: RoleListRelationFilterInput2
-
-  @Field(() => ApiTokenListRelationFilterInput2, { nullable: true })
-  apiTokens?: ApiTokenListRelationFilterInput2
 
   @Field(() => [OrganizationFilterInput3], { nullable: true })
   AND?: OrganizationFilterInput3[]
@@ -2509,9 +2419,6 @@ export class UserFilterInput2 {
   @Field(() => DateTimeFilterInput, { nullable: true })
   privacyPolicyAcceptedAt?: DateTimeFilterInput
 
-  @Field(() => ApiTokenListRelationFilterInput2, { nullable: true })
-  apiTokens?: ApiTokenListRelationFilterInput2
-
   @Field(() => OAuthAccountListRelationFilterInput2, { nullable: true })
   oAuthAccounts?: OAuthAccountListRelationFilterInput2
 
@@ -2568,18 +2475,6 @@ export class AddressListRelationFilterInput {
 
   @Field(() => AddressFilterInput2, { nullable: true })
   none?: AddressFilterInput2
-}
-
-@InputType()
-export class ApiTokenListRelationFilterInput {
-  @Field(() => ApiTokenFilterInput2, { nullable: true })
-  some?: ApiTokenFilterInput2
-
-  @Field(() => ApiTokenFilterInput2, { nullable: true })
-  every?: ApiTokenFilterInput2
-
-  @Field(() => ApiTokenFilterInput2, { nullable: true })
-  none?: ApiTokenFilterInput2
 }
 
 @InputType()
@@ -2895,9 +2790,6 @@ export class OrganizationRelationFilterInput {
 
   @Field(() => RoleListRelationFilterInput2, { nullable: true })
   roles?: RoleListRelationFilterInput2
-
-  @Field(() => ApiTokenListRelationFilterInput2, { nullable: true })
-  apiTokens?: ApiTokenListRelationFilterInput2
 
   @Field(() => [OrganizationFilterInput3], { nullable: true })
   AND?: OrganizationFilterInput3[]
@@ -3310,9 +3202,6 @@ export class UserRelationFilterInput {
   @Field(() => DateTimeFilterInput, { nullable: true })
   privacyPolicyAcceptedAt?: DateTimeFilterInput
 
-  @Field(() => ApiTokenListRelationFilterInput2, { nullable: true })
-  apiTokens?: ApiTokenListRelationFilterInput2
-
   @Field(() => OAuthAccountListRelationFilterInput2, { nullable: true })
   oAuthAccounts?: OAuthAccountListRelationFilterInput2
 
@@ -3386,53 +3275,6 @@ export class AddressFilterInput {
 
   @Field(() => [AddressFilterInput2], { nullable: true })
   NOT?: AddressFilterInput2[]
-}
-
-@InputType()
-export class ApiTokenFilterInput {
-  [key: string]: unknown
-
-  @Field(() => StringFilterInput, { nullable: true })
-  id?: StringFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  createdAt?: DateTimeFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  updatedAt?: DateTimeFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  userId?: StringFilterInput
-
-  @Field(() => UserRelationFilterInput, { nullable: true })
-  user?: UserRelationFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  name?: StringFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  expiresAt?: DateTimeFilterInput
-
-  @Field(() => DateTimeFilterInput, { nullable: true })
-  lastUsedAt?: DateTimeFilterInput
-
-  @Field(() => BooleanFilterInput, { nullable: true })
-  revoked?: BooleanFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  organizationId?: StringFilterInput
-
-  @Field(() => OrganizationRelationFilterInput, { nullable: true })
-  organization?: OrganizationRelationFilterInput
-
-  @Field(() => [ApiTokenFilterInput2], { nullable: true })
-  AND?: ApiTokenFilterInput2[]
-
-  @Field(() => [ApiTokenFilterInput2], { nullable: true })
-  OR?: ApiTokenFilterInput2[]
-
-  @Field(() => [ApiTokenFilterInput2], { nullable: true })
-  NOT?: ApiTokenFilterInput2[]
 }
 
 @InputType()
@@ -3821,9 +3663,6 @@ export class OrganizationFilterInput {
 
   @Field(() => RoleListRelationFilterInput, { nullable: true })
   roles?: RoleListRelationFilterInput
-
-  @Field(() => ApiTokenListRelationFilterInput, { nullable: true })
-  apiTokens?: ApiTokenListRelationFilterInput
 
   @Field(() => [OrganizationFilterInput2], { nullable: true })
   AND?: OrganizationFilterInput2[]
@@ -4405,9 +4244,6 @@ export class UserFilterInput {
   @Field(() => DateTimeFilterInput, { nullable: true })
   privacyPolicyAcceptedAt?: DateTimeFilterInput
 
-  @Field(() => ApiTokenListRelationFilterInput, { nullable: true })
-  apiTokens?: ApiTokenListRelationFilterInput
-
   @Field(() => OAuthAccountListRelationFilterInput, { nullable: true })
   oAuthAccounts?: OAuthAccountListRelationFilterInput
 
@@ -4580,99 +4416,6 @@ export class ListAddressInput extends CorePagingInput {
 
   @Field({ nullable: true })
   userId?: string
-
-  @Field({ nullable: true })
-  organizationId?: string
-}
-
-@InputType()
-export class CreateApiTokenInput {
-  @Field({ nullable: true })
-  id?: string
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  createdAt?: Date
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  updatedAt?: Date
-
-  @Field({ nullable: false })
-  userId!: string
-
-  @Field({ nullable: false })
-  name!: string
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  expiresAt?: Date
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  lastUsedAt?: Date
-
-  @Field({ nullable: true })
-  revoked?: boolean
-
-  @Field({ nullable: true })
-  organizationId?: string
-}
-
-@InputType()
-export class UpdateApiTokenInput {
-  @Field({ nullable: true })
-  id?: string
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  createdAt?: Date
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  updatedAt?: Date
-
-  @Field({ nullable: true })
-  userId?: string
-
-  @Field({ nullable: true })
-  name?: string
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  expiresAt?: Date
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  lastUsedAt?: Date
-
-  @Field({ nullable: true })
-  revoked?: boolean
-
-  @Field({ nullable: true })
-  organizationId?: string
-}
-
-@InputType()
-export class ListApiTokenInput extends CorePagingInput {
-  @Field(() => ApiTokenFilterInput, { nullable: true })
-  filters?: ApiTokenFilterInput = undefined
-
-  @Field({ nullable: true })
-  id?: string
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  createdAt?: Date
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  updatedAt?: Date
-
-  @Field({ nullable: true })
-  userId?: string
-
-  @Field({ nullable: true })
-  name?: string
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  expiresAt?: Date
-
-  @Field(() => GraphQLISODateTime, { nullable: true })
-  lastUsedAt?: Date
-
-  @Field({ nullable: true })
-  revoked?: boolean
 
   @Field({ nullable: true })
   organizationId?: string
@@ -5405,9 +5148,6 @@ export class CreateOrganizationInput {
 
   @Field(() => [String], { nullable: true })
   rolesIds?: string[]
-
-  @Field(() => [String], { nullable: true })
-  apiTokensIds?: string[]
 }
 
 @InputType()
@@ -5459,9 +5199,6 @@ export class UpdateOrganizationInput {
 
   @Field(() => [String], { nullable: true })
   rolesIds?: string[]
-
-  @Field(() => [String], { nullable: true })
-  apiTokensIds?: string[]
 }
 
 @InputType()
@@ -5516,9 +5253,6 @@ export class ListOrganizationInput extends CorePagingInput {
 
   @Field(() => [String], { nullable: true })
   rolesIds?: string[]
-
-  @Field(() => [String], { nullable: true })
-  apiTokensIds?: string[]
 }
 
 @InputType()
@@ -6604,9 +6338,6 @@ export class CreateUserInput {
   SecurityEventIds?: string[]
 
   @Field(() => [String], { nullable: true })
-  apiTokensIds?: string[]
-
-  @Field(() => [String], { nullable: true })
   oAuthAccountsIds?: string[]
 }
 
@@ -6698,9 +6429,6 @@ export class UpdateUserInput {
 
   @Field(() => [String], { nullable: true })
   SecurityEventIds?: string[]
-
-  @Field(() => [String], { nullable: true })
-  apiTokensIds?: string[]
 
   @Field(() => [String], { nullable: true })
   oAuthAccountsIds?: string[]
@@ -6809,9 +6537,6 @@ export class ListUserInput extends CorePagingInput {
 
   @Field(() => [String], { nullable: true })
   SecurityEventIds?: string[]
-
-  @Field(() => [String], { nullable: true })
-  apiTokensIds?: string[]
 
   @Field(() => [String], { nullable: true })
   oAuthAccountsIds?: string[]

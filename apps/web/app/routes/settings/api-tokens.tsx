@@ -12,7 +12,9 @@ import {
   type RevokeApiTokenMutation,
   type RevokeApiTokenMutationVariables,
 } from '@nestled-template/shared/sdk'
+import { useGlobalCtx } from '@nestled-template/web'
 import { useMutation, useReadQuery } from '@apollo/client/react'
+import { AdminDataTokenCard } from './_admin-data-token'
 import { CreateTokenModal, McpSetupCards, NewTokenDisplay, TokenMeta } from './_mcp-shared'
 
 const AVAILABLE_TOOLS = [
@@ -27,6 +29,7 @@ export const loader = apolloLoader()(({ preloadQuery }) => {
 
 export default function ApiTokensSettings() {
   const loaderData = useLoaderData<typeof loader>()
+  const { user } = useGlobalCtx()
   const { data } = useReadQuery(loaderData.tokensQueryRef)
   const tokens = data?.listApiTokens || []
 
@@ -140,6 +143,13 @@ export default function ApiTokensSettings() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">
                     {token.name}
+                    {(token.scopes?.length ?? 0) > 0 && (
+                      <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                        {token.scopes?.includes('admin:data:write')
+                          ? 'Admin data: write'
+                          : 'Admin data: read'}
+                      </span>
+                    )}
                   </p>
                   <TokenMeta token={token} />
                 </div>
@@ -182,6 +192,8 @@ export default function ApiTokensSettings() {
           </div>
         </details>
       )}
+
+      {user?.isSuperAdmin && <AdminDataTokenCard />}
 
       <McpSetupCards tools={AVAILABLE_TOOLS} />
 
