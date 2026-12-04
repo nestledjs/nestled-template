@@ -1,0 +1,434 @@
+diff --git a/.nestled-updates/upgrade-notes/2026-12-03-zod-4-forms-0-10.yaml b/.nestled-updates/upgrade-notes/2026-12-03-zod-4-forms-0-10.yaml
+new file mode 100644
+index 0000000..f778958
+--- /dev/null
++++ b/.nestled-updates/upgrade-notes/2026-12-03-zod-4-forms-0-10.yaml
+@@ -0,0 +1,148 @@
++id: 2026-12-03-zod-4-forms-0-10
++title: >-
++  Move to zod 4.6.7 and @nestledjs/forms 0.10.0, drop the zod-v4 alias and the zod 3 override
++  (clears GHSA-mrhx-c7xc-m3w5)
++priority: high
++area: web
++type: security
++delivery: hybrid
++applyAfter: [2026-12-03-mcp-0-4-0-admin-data]
++
++intent: >
++  Every zod release below 4.6.6, all of zod 3 included, is affected by advisory
++  GHSA-mrhx-c7xc-m3w5, and no zod 3 release is patched. Until now the forms packages only accepted
++  zod 3, so the template kept `zod` on 3.x and gave the MCP tools zod 4 through an npm alias. The
++  @nestledjs/forms* 0.10.0 packages accept `zod ^3 || ^4`, so the project moves to one zod 4 copy.
++  This note supersedes the advice in 2026-10-26-nestled-forms-0-9-1 not to move zod to 4.
++
++
++  1. Root `package.json` (promotion does not mirror it; apply each change by hand):
++
++  - `"zod": "^4.6.7"` in dependencies (the template had `"zod": "3.25.56"`).
++
++  - Remove the `"zod-v4": "npm:zod@^4.6.7"` alias dependency.
++
++  - Remove the `"zod@<4": "3.25.56"` entry (or any other override that pins zod below 4) from
++  `pnpm.overrides`.
++
++  - `@nestledjs/forms` and `@nestledjs/forms-core` (and `@nestledjs/forms-native` where the
++  project uses it) to 0.10.0, together, keeping the project's range style (the template pins
++  exact versions). A `^0.9.x` range does not pick up 0.10.0. Do the same in any app-level
++  package.json that declares them.
++
++  - `dayjs` (`^1.11.0` or later) as a direct dependency if it is not one already: it is now a
++  required peer of the forms packages.
++
++  - `@nestledjs/data-browser` to 1.0.30 where the project uses it: its forms peers become
++  `^0.9.0 || ^0.10.0` (1.0.29 declares `^0.9.0` and conflicts with forms 0.10). No other change.
++
++  - Remove `@prisma/extension-optimize` if the project still depends on it: it pins zod 3. Remove
++  its use in the Prisma client setup with it.
++
++  - Remove `@hookform/resolvers` if nothing but the forms packages used it: forms 0.10 builds the
++  form-level resolver in and no longer declares it as a peer.
++
++  Then run `pnpm install` to re-resolve the lockfile.
++
++
++  2. Source. Change every `from 'zod-v4'` import to `from 'zod'`. In the template these are
++  `libs/api/custom/src/lib/plugins/mcp/tools/organization.ts` and `.../tools/profile.ts`; a
++  project may have more MCP tools of its own. Their schemas are already zod 4 and need no other
++  change.
++
++
++  3. Any other zod code the project has written against zod 3 (the template has none outside the
++  MCP tools) moves to the zod 4 API: `ZodError.errors` becomes `.issues`; `z.record(value)` needs a
++  key schema, `z.record(z.string(), value)`; `{ required_error, invalid_type_error }` and `errorMap`
++  become a single `error` param; `.nonempty()` on a string becomes `.min(1)`; `.default()` now
++  short-circuits on `undefined` and returns the default without parsing it (use `.prefault()` for
++  the zod 3 behaviour); `z.string().email()` and the other string formats still work but issue code
++  `invalid_string` is now `invalid_format`, and `invalid_enum_value` is now `invalid_value`. Forms
++  `errorMessages` keyed on the old codes must use the new ones. Default error message text changed
++  too, so tests that assert zod's own message text need updating to the new text where the
++  validation itself is unchanged.
++
++
++  4. `FormThemeSchema` from @nestledjs/forms-core is no longer a zod object. `.parse()` (what the
++  template's `libs/shared/styles/src/lib/form-styles.tsx` uses) still works; `.extend()`, `.shape`,
++  `.partial()` and passing it to a resolver do not. Use the `FormTheme` type and
++  `resolveFormTheme(partial)` instead.
++
++
++  The template's `docs/dev/framework-conventions.md` (dev-template only, not promoted) now says to
++  import `z` from `zod`; no downstream action.
++
++why: >
++  zod 3 is flagged by Dependabot with no fix in the zod 3 line, and running two zod majors side by
++  side (zod 3 for forms, zod 4 under an alias for MCP) doubled the surface and the confusion over
++  which `z` a file should import. forms 0.10 removes the reason for the split.
++
++affectedPaths:
++  - package.json
++  - pnpm-lock.yaml
++  - libs/api/custom/src/lib/plugins/mcp/tools/organization.ts
++  - libs/api/custom/src/lib/plugins/mcp/tools/profile.ts
++  - libs/shared/styles/src/lib/form-styles.tsx
++
++packageReleases:
++  - name: '@nestledjs/forms'
++    targetVersion: 0.10.0
++    versionRange: ^0.10.0
++  - name: '@nestledjs/forms-core'
++    targetVersion: 0.10.0
++    versionRange: ^0.10.0
++  - name: '@nestledjs/forms-native'
++    targetVersion: 0.10.0
++    versionRange: ^0.10.0
++  - name: '@nestledjs/data-browser'
++    sourcePath: libs/data-browser
++    targetVersion: 1.0.30
++    versionRange: ^1.0.30
++
++skipIf:
++  - >-
++    The project already resolves only zod 4.6.6 or later (`pnpm why zod`), has no `zod-v4` alias,
++    and runs every forms package it declares at 0.10.0 or later.
++
++verification:
++  - pnpm install
++  - pnpm install --frozen-lockfile
++  - >-
++    `grep -c "zod@3" pnpm-lock.yaml` prints 0, and `pnpm why zod` lists only versions 4.6.6 or
++    later.
++  - grep -rn "zod-v4" apps libs tools (no matches)
++  - pnpm typecheck
++  - pnpm lint
++  - pnpm exec nx test web --skip-nx-cache
++  - pnpm exec nx test api-custom --skip-nx-cache
++  - pnpm exec nx build api --skip-nx-cache
++  - pnpm exec nx build web --skip-nx-cache
++  - pnpm run nestled-doctor
++  - >-
++    In a running web app, submit the login and signup forms with a field empty and with a valid
++    value: the required message shows, and a valid form submits.
++
++agentHints:
++  - >-
++    Apply the package.json changes by hand: promotion does not mirror package.json or the lockfile.
++    Do not copy files from libs/data-browser or from the forms repository.
++  - >-
++    Move every @nestledjs/forms* package the project declares in one change; a mixed 0.9/0.10 set
++    leaves two forms-core copies and two form contexts.
++  - >-
++    Search the whole project for zod 3 usage before declaring the note done: `grep -rnE
++    "from ['\"]zod" apps libs tools`, then each hit for the patterns in step 3. Auth and billing
++    input schemas must keep the same accept/reject behaviour; if a zod 4 change would alter what
++    they accept, record the note blocked and say which schema.
++  - >-
++    A transitive package that still requires zod 3 only (check `pnpm why zod`) keeps a vulnerable
++    copy. Upgrade or remove it; if neither is possible, record the note adapted and name the
++    package.
++  - >-
++    The @nestledjs/data-browser release has no targetVersion until 1.0.30 is published; until
++    then the upgrader holds this note.
++  - >-
++    This note changes package.json and the lockfile, which can trigger an automatic deploy of
++    every service that watches them. A project with a long-running worker should confirm it is
++    idle (or that an interrupted job is safe) before merging, and say in its report which services
++    the merge restarts.
+diff --git a/libs/api/custom/src/lib/plugins/mcp/tools/organization.ts b/libs/api/custom/src/lib/plugins/mcp/tools/organization.ts
+index 3753cec..e3f9e5c 100644
+--- a/libs/api/custom/src/lib/plugins/mcp/tools/organization.ts
++++ b/libs/api/custom/src/lib/plugins/mcp/tools/organization.ts
+@@ -1,7 +1,6 @@
+ import { McpServer } from '@modelcontextprotocol/server'
+-// MCP SDK v2 needs Standard Schema with JSON Schema conversion (zod >= 4.2). The workspace `zod`
+-// stays on 3.x for the forms packages, so tool schemas use the `zod-v4` alias.
+-import { z } from 'zod-v4'
++// MCP SDK v2 needs Standard Schema with JSON Schema conversion (zod >= 4.2).
++import { z } from 'zod'
+ import type { PrismaClient } from '@nestled-template/api/prisma'
+ import { registerStrictTool, type McpAuthContext } from '@nestledjs/mcp'
+ 
+diff --git a/libs/api/custom/src/lib/plugins/mcp/tools/profile.ts b/libs/api/custom/src/lib/plugins/mcp/tools/profile.ts
+index c68534c..15945d3 100644
+--- a/libs/api/custom/src/lib/plugins/mcp/tools/profile.ts
++++ b/libs/api/custom/src/lib/plugins/mcp/tools/profile.ts
+@@ -1,5 +1,5 @@
+ import { McpServer } from '@modelcontextprotocol/server'
+-import { z } from 'zod-v4'
++import { z } from 'zod'
+ import type { PrismaClient } from '@nestled-template/api/prisma'
+ import { registerStrictTool, type McpAuthContext } from '@nestledjs/mcp'
+ 
+diff --git a/package.json b/package.json
+index 19bb708..3000265 100644
+--- a/package.json
++++ b/package.json
+@@ -111,9 +111,9 @@
+     "@nestjs/passport": "^11.0.5",
+     "@nestjs/platform-express": "^11.2.8",
+     "@nestjs/throttler": "^6.5.0",
+-    "@nestledjs/data-browser": "^1.0.29",
+-    "@nestledjs/forms": "0.9.2",
+-    "@nestledjs/forms-core": "0.9.2",
++    "@nestledjs/data-browser": "^1.0.30",
++    "@nestledjs/forms": "0.10.0",
++    "@nestledjs/forms-core": "0.10.0",
+     "@nestledjs/generators": "4.0.0",
+     "@nestledjs/mcp": "0.4.0",
+     "@nestledjs/shared-components": "^1.0.21",
+@@ -192,8 +192,7 @@
+     "twilio": "^6.0.2",
+     "uuid": "^14.0.1",
+     "ws": "^8.21.3",
+-    "zod": "3.25.56",
+-    "zod-v4": "npm:zod@^4.6.7"
++    "zod": "^4.6.7"
+   },
+   "devDependencies": {
+     "@babel/core": "^7.29.7",
+@@ -350,7 +349,6 @@
+       "axios@>=1.13.0 <1.20.0": "1.20.0",
+       "compression@<1.8.2": "1.8.2",
+       "@graphql-tools/utils@>=10.10.1 <12.0.2": "12.1.0",
+-      "zod@<4": "3.25.56",
+       "qs@>=6.7.0 <6.16.1": "6.16.2",
+       "@react-router/serve>morgan@<1.12.1": "1.12.1",
+       "fast-uri@>=3.0.0 <3.1.9": "3.1.9",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 5da1e36..a99ef31 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -49,7 +49,6 @@ overrides:
+   axios@>=1.13.0 <1.20.0: 1.20.0
+   compression@<1.8.2: 1.8.2
+   '@graphql-tools/utils@>=10.10.1 <12.0.2': 12.1.0
+-  zod@<4: 3.25.56
+   qs@>=6.7.0 <6.16.1: 6.16.2
+   '@react-router/serve>morgan@<1.12.1': 1.12.1
+   fast-uri@>=3.0.0 <3.1.9: 3.1.9
+@@ -142,14 +141,14 @@ importers:
+         specifier: ^6.5.0
+         version: 6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2)
+       '@nestledjs/data-browser':
+-        specifier: ^1.0.29
+-        version: 1.0.29(50eb522490ed200136986e82f586b402)
++        specifier: ^1.0.30
++        version: 1.0.30(eff1d74b96786ca13c3a3131c745fa4a)
+       '@nestledjs/forms':
+-        specifier: 0.9.2
+-        version: 0.9.2(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@hookform/resolvers@3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@3.25.56)
++        specifier: 0.10.0
++        version: 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+       '@nestledjs/forms-core':
+-        specifier: 0.9.2
+-        version: 0.9.2(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@hookform/resolvers@3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@3.25.56)
++        specifier: 0.10.0
++        version: 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+       '@nestledjs/generators':
+         specifier: 4.0.0
+         version: 4.0.0(03c700d57c89855975e6864551acbaa3)
+@@ -385,11 +384,8 @@ importers:
+         specifier: ^8.21.3
+         version: 8.22.0
+       zod:
+-        specifier: 3.25.56
+-        version: 3.25.56
+-      zod-v4:
+-        specifier: npm:zod@^4.6.7
+-        version: zod@4.6.7
++        specifier: ^4.6.7
++        version: 4.6.7
+     devDependencies:
+       '@babel/core':
+         specifier: ^7.29.7
+@@ -2555,11 +2551,6 @@ packages:
+     peerDependencies:
+       react: 19.1.0
+ 
+-  '@hookform/resolvers@3.10.0':
+-    resolution: {integrity: sha512-79Dv+3mDF7i+2ajj7SkypSKHhl1cbln1OGavqrsF7p6mbUv11xpqpacPsGDCTRvCSjEEIez2ef1NveSVL3b0Ag==}
+-    peerDependencies:
+-      react-hook-form: ^7.0.0
+-
+   '@humanfs/core@0.19.2':
+     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
+     engines: {node: '>=18.18.0'}
+@@ -3545,13 +3536,13 @@ packages:
+     peerDependencies:
+       react: 19.1.0
+ 
+-  '@nestledjs/data-browser@1.0.29':
+-    resolution: {integrity: sha512-x8Itd/WdfmhfAXXxNHRNtYNUSfRgacEiR36m65C415/ixBIgy5sMI3yUzExqLZuP4enmKQGjewtFeeuLhRaRkg==}
++  '@nestledjs/data-browser@1.0.30':
++    resolution: {integrity: sha512-VTYuLAuivOvbMMo5sY7JendqU0B9p0CRagTY1x7aUpLbyrn7pfLIGZs1SC43vxvu8FiM9NsdsDfAUct8V6RqzQ==}
+     peerDependencies:
+       '@apollo/client': 4.1.8
+       '@heroicons/react': ^2.0.0
+-      '@nestledjs/forms': ^0.9.0
+-      '@nestledjs/forms-core': ^0.9.0
++      '@nestledjs/forms': ^0.9.0 || ^0.10.0
++      '@nestledjs/forms-core': ^0.9.0 || ^0.10.0
+       '@nestledjs/shared-components': ^1.0.14
+       react: 19.1.0
+       react-router: ^7.0.0
+@@ -3565,31 +3556,28 @@ packages:
+       '@prisma/internals':
+         optional: true
+ 
+-  '@nestledjs/forms-core@0.9.2':
+-    resolution: {integrity: sha512-bbuzu7OIpq2nQyLjA1XJX2CsdFcooJqSGM+p2sU6ztBmPrqXRdNOB1MgtM07xQ599eXqRfEdr73HnZtTFeemOg==}
++  '@nestledjs/forms-core@0.10.0':
++    resolution: {integrity: sha512-pImbCYgLeyEI6tTjHrF733cNfQZ+iFk1QYwEsVVTqjLCGUdTEr+dfPBkyTkkpWGkyPkc2e+HuiMB2JR+ELh4Sw==}
+     peerDependencies:
+       '@apollo/client': 4.1.8
+-      '@hookform/resolvers': ^3.0.0
+       dayjs: ^1.11.0
+       react: 19.1.0
+       react-hook-form: ^7.0.0
+-      zod: 3.25.56
++      zod: ^3.0.0 || ^4.0.0
+     peerDependenciesMeta:
+       '@apollo/client':
+         optional: true
+-      dayjs:
+-        optional: true
+ 
+-  '@nestledjs/forms@0.9.2':
+-    resolution: {integrity: sha512-l03UycjU2SyjUy87ZxRaDmJBmXeF2y373lbsTsZvSZDDIb9g0dU3d7Pd+t4qBewWxC8SDPd+6eTfkFK1e3xyCQ==}
++  '@nestledjs/forms@0.10.0':
++    resolution: {integrity: sha512-TAVv9s7NwmtWVuHZeNDnY6CdvXabyJMJ5kgKOaDhNHVC3P9Qf2ZmiQKKEg6KGX3azATxISWPEqC7XTcKVdEtFg==}
+     peerDependencies:
+       '@apollo/client': 4.1.8
+-      '@hookform/resolvers': ^3.0.0
+       '@mdxeditor/editor': ^3.39.1
++      dayjs: ^1.11.0
+       react: 19.1.0
+       react-dom: 19.1.0
+       react-hook-form: ^7.0.0
+-      zod: 3.25.56
++      zod: ^3.0.0 || ^4.0.0
+     peerDependenciesMeta:
+       '@apollo/client':
+         optional: true
+@@ -14646,10 +14634,7 @@ packages:
+     resolution: {integrity: sha512-Q6/nZLe6jxuU80qb/4uJ4t5v2VEZ44lzQjPDhYJNztRQ4wyWc6VF3D3Kb/fAuPetZQnhS3hnajCf9CsWesghLQ==}
+     engines: {node: '>=18.0.0'}
+     peerDependencies:
+-      zod: 3.25.56
+-
+-  zod@3.25.56:
+-    resolution: {integrity: sha512-rd6eEF3BTNvQnR2e2wwolfTmUTnp70aUTqr0oaGbHifzC3BKJsoV+Gat8vxUMR1hwOKBs6El+qWehrHbCpW6SQ==}
++      zod: ^3.25.0 || ^4.0.0
+ 
+   zod@4.6.7:
+     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+@@ -17110,10 +17095,6 @@ snapshots:
+     dependencies:
+       react: 19.1.0
+ 
+-  '@hookform/resolvers@3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))':
+-    dependencies:
+-      react-hook-form: 7.91.0(@types/react@19.1.0)(react@19.1.0)
+-
+   '@humanfs/core@0.19.2':
+     dependencies:
+       '@humanfs/types': 0.15.0
+@@ -18518,12 +18499,12 @@ snapshots:
+     dependencies:
+       react: 19.1.0
+ 
+-  '@nestledjs/data-browser@1.0.29(50eb522490ed200136986e82f586b402)':
++  '@nestledjs/data-browser@1.0.30(eff1d74b96786ca13c3a3131c745fa4a)':
+     dependencies:
+       '@apollo/client': 4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       '@heroicons/react': 2.2.0(react@19.1.0)
+-      '@nestledjs/forms': 0.9.2(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@hookform/resolvers@3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@3.25.56)
+-      '@nestledjs/forms-core': 0.9.2(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@hookform/resolvers@3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@3.25.56)
++      '@nestledjs/forms': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
++      '@nestledjs/forms-core': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+       '@nestledjs/shared-components': 1.0.21(@heroicons/react@2.2.0(react@19.1.0))(react-router@7.18.2(react-dom@19.1.0(react@19.1.0))(react@19.1.0))(react@19.1.0)
+       react: 19.1.0
+       react-router: 7.18.2(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+@@ -18538,32 +18519,29 @@ snapshots:
+     optionalDependencies:
+       '@prisma/internals': 7.10.1(magicast@0.5.5)(typescript@6.0.3)
+ 
+-  '@nestledjs/forms-core@0.9.2(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@hookform/resolvers@3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@3.25.56)':
++  '@nestledjs/forms-core@0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)':
+     dependencies:
+       '@graphql-typed-document-node/core': 3.2.0(graphql@16.14.2)
+-      '@hookform/resolvers': 3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))
++      dayjs: 1.11.23
+       graphql: 16.14.2
+       react: 19.1.0
+       react-hook-form: 7.91.0(@types/react@19.1.0)(react@19.1.0)
+-      zod: 3.25.56
++      zod: 4.6.7
+     optionalDependencies:
+       '@apollo/client': 4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+-      dayjs: 1.11.23
+ 
+-  '@nestledjs/forms@0.9.2(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@hookform/resolvers@3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@3.25.56)':
++  '@nestledjs/forms@0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)':
+     dependencies:
+-      '@hookform/resolvers': 3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))
+-      '@nestledjs/forms-core': 0.9.2(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@hookform/resolvers@3.10.0(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@3.25.56)
++      '@nestledjs/forms-core': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
++      dayjs: 1.11.23
+       react: 19.1.0
+       react-dom: 19.1.0(react@19.1.0)
+       react-hook-form: 7.91.0(@types/react@19.1.0)(react@19.1.0)
+       react-phone-number-input: 3.4.18(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+-      zod: 3.25.56
++      zod: 4.6.7
+     optionalDependencies:
+       '@apollo/client': 4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       '@mdxeditor/editor': 3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27)
+-    transitivePeerDependencies:
+-      - dayjs
+ 
+   '@nestledjs/generators@4.0.0(03c700d57c89855975e6864551acbaa3)':
+     dependencies:
+@@ -24357,8 +24335,8 @@ snapshots:
+       '@babel/parser': 7.29.11
+       eslint: 10.14.0(jiti@2.4.2)
+       hermes-parser: 0.25.1
+-      zod: 3.25.56
+-      zod-validation-error: 4.0.2(zod@3.25.56)
++      zod: 4.6.7
++      zod-validation-error: 4.0.2(zod@4.6.7)
+     transitivePeerDependencies:
+       - supports-color
+ 
+@@ -31522,11 +31500,9 @@ snapshots:
+       grammex: 3.1.13
+       graphmatch: 1.1.1
+ 
+-  zod-validation-error@4.0.2(zod@3.25.56):
++  zod-validation-error@4.0.2(zod@4.6.7):
+     dependencies:
+-      zod: 3.25.56
+-
+-  zod@3.25.56: {}
++      zod: 4.6.7
+ 
+   zod@4.6.7: {}
+ 
