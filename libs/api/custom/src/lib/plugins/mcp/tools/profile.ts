@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server'
-import { z } from 'zod-v4'
+import { z } from 'zod'
 import type { PrismaClient } from '@nestled-template/api/prisma'
 import { registerStrictTool, type McpAuthContext } from '@nestledjs/mcp'
 
