@@ -18,6 +18,7 @@ import {
 } from '@heroicons/react/24/outline'
 import { cn } from '@nestled-template/shared/utils'
 import { clearActiveOrganizationForSessionChange } from '@nestled-template/shared/apollo'
+import { useGlobalCtx } from '@nestled-template/web'
 
 function formatDate(date: string | null) {
   if (!date) return 'Never'
@@ -158,6 +159,7 @@ function UserTableRow({
 }
 
 export default function AdminUsersPage() {
+  const { user: viewer } = useGlobalCtx()
   const [search, setSearch] = useState('')
   const [filters, setFilters] = useState({
     isSuperAdmin: undefined as boolean | undefined,
@@ -717,8 +719,9 @@ export default function AdminUsersPage() {
                     </div>
                   )}
 
-                  {/* API Tokens */}
-                  <AdminUserApiTokens userId={selectedUserId} />
+                  {/* API Tokens: superadmin only (adminApiTokens refuses anyone else; a delegated
+                      admin with platform.users.read would otherwise see a load error). */}
+                  {viewer?.isSuperAdmin && <AdminUserApiTokens userId={selectedUserId} />}
 
                   {/* Recent Activity */}
                   {userDetails.AuditLog && userDetails.AuditLog.length > 0 && (

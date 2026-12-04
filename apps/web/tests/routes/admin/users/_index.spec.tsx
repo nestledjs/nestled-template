@@ -31,6 +31,19 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
   }
 })
 
+// The signed-in viewer (the page shows a user's API tokens to a superadmin only).
+const mockViewer = vi.hoisted(() => ({
+  current: { isSuperAdmin: true } as { isSuperAdmin: boolean },
+}))
+vi.mock('@nestled-template/web', () => ({
+  useGlobalCtx: () => ({ user: mockViewer.current }),
+}))
+vi.mock('../../../../app/routes/admin/users/_admin-user-api-tokens', () => ({
+  AdminUserApiTokens: ({ userId }: { userId: string }) => (
+    <div data-testid="admin-user-api-tokens" data-user-id={userId} />
+  ),
+}))
+
 // Mock navigation
 const mockNavigate = vi.fn()
 vi.mock('react-router', async () => {
@@ -47,6 +60,7 @@ describe('Admin Users Management Page', () => {
   beforeEach(() => {
     user = userEvent.setup()
     vi.clearAllMocks()
+    mockViewer.current = { isSuperAdmin: true }
     __resetActiveOrganizationSessionChange()
     delete (window as any).location
     ;(window as any).location = { href: '' }
@@ -790,6 +804,34 @@ describe('Admin Users Management Page', () => {
         expect(within(modal!).getByText('John Doe')).toBeInTheDocument()
         expect(within(modal!).getByText('user-1')).toBeInTheDocument()
       })
+    })
+
+    it("shows the user's API tokens to a superadmin viewer only", async () => {
+      const detailsQuery = (
+        _doc: unknown,
+        options?: { skip?: boolean; variables?: { userId?: string } },
+      ) => {
+        if (options?.skip) return { data: null, loading: false, error: null }
+        if (options?.variables?.userId)
+          return { data: mockUserDetails, loading: false, error: null }
+        return { data: mockUsersData, loading: false, error: null, refetch: vi.fn() }
+      }
+      mockUseQuery.mockImplementation(detailsQuery)
+      mockUseMutation.mockReturnValue([vi.fn(), { loading: false }])
+
+      const { unmount } = renderUsersPage()
+      await user.click(screen.getAllByRole('button', { name: /View/ })[0])
+      expect(await screen.findByTestId('admin-user-api-tokens')).toHaveAttribute(
+        'data-user-id',
+        'user-1',
+      )
+      unmount()
+
+      mockViewer.current = { isSuperAdmin: false }
+      renderUsersPage()
+      await user.click(screen.getAllByRole('button', { name: /View/ })[0])
+      await screen.findByText('User Details')
+      expect(screen.queryByTestId('admin-user-api-tokens')).not.toBeInTheDocument()
     })
 
     it('should close modal when clicking close button', async () => {
