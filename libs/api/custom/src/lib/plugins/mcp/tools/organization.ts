@@ -1,7 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server'
-// MCP SDK v2 needs Standard Schema with JSON Schema conversion (zod >= 4.2). The workspace `zod`
-// stays on 3.x for the forms packages, so tool schemas use the `zod-v4` alias.
-import { z } from 'zod-v4'
+// MCP SDK v2 needs Standard Schema with JSON Schema conversion (zod >= 4.2).
+import { z } from 'zod'
 import type { PrismaClient } from '@nestled-template/api/prisma'
 import { registerStrictTool, type McpAuthContext } from '@nestledjs/mcp'
 
