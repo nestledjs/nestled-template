@@ -1,0 +1,215 @@
+diff --git a/.nestled-updates/upgrade-notes/2026-12-04-mcp-0-4-1-read-only-foreign-keys.yaml b/.nestled-updates/upgrade-notes/2026-12-04-mcp-0-4-1-read-only-foreign-keys.yaml
+new file mode 100644
+index 0000000..44337d3
+--- /dev/null
++++ b/.nestled-updates/upgrade-notes/2026-12-04-mcp-0-4-1-read-only-foreign-keys.yaml
+@@ -0,0 +1,62 @@
++id: 2026-12-04-mcp-0-4-1-read-only-foreign-keys
++title: >-
++  @nestledjs/mcp 0.4.1: the superadmin data tools no longer re-point rows at read-only models, and
++  only a superadmin sees a user's API tokens in admin
++priority: high
++area: api
++type: security
++delivery: hybrid
++applyAfter: [2026-12-03-mcp-0-4-0-admin-data]
++
++intent: >
++  In @nestledjs/mcp 0.4.0 a foreign key was writable through the superadmin data tools whenever its
++  target model was visible. A model marked read-only (the defaults, or the app's
++  `policy.readOnlyModels`) could therefore still be changed in effect: with `Organization` read-only,
++  `data_update` could move an account or transaction into another organization; with `User`
++  read-only, it could reassign a row to another user. 0.4.1 makes any foreign key that points into a
++  read-only model read-only too. A model whose required foreign key points at a read-only model can
++  no longer be created through `data_create`; create those rows with the app's own tools or the
++  admin data browser. `data_delete` now says its cascade preview covers only catalog models.
++  Upgrade `@nestledjs/mcp` to the version below (keep the exact pin) in package.json and the
++  lockfile; do not copy files from libs/mcp.
++
++  Separately, the admin Users page rendered the API tokens panel for anyone who can open it, while
++  `adminApiTokens` answers only a superadmin, so a delegated admin saw a load error on every user.
++  Render `<AdminUserApiTokens>` only when the signed-in viewer (`useGlobalCtx().user`) is a
++  superadmin, as in apps/web/app/routes/admin/users/_index.tsx, with the spec in
++  apps/web/tests/routes/admin/users/_index.spec.tsx.
++
++why: >
++  The project's read-only list is a promise about what an AI client holding an admin data token
++  cannot change. A writable foreign key into a read-only tenant or user table broke it: one
++  confirmed write could hand a workspace's records, or a linked bank feed, to another workspace.
++
++affectedPaths:
++  - apps/web/app/routes/admin/users/_index.tsx
++  - apps/web/tests/routes/admin/users/_index.spec.tsx
++
++packageReleases:
++  - name: '@nestledjs/mcp'
++    sourcePath: libs/mcp
++    targetVersion: 0.4.1
++
++skipIf:
++  - The project has not adopted 2026-12-03-mcp-0-4-0-admin-data (no superadmin data tools); take 0.4.1 with that note instead.
++
++verification:
++  - pnpm install
++  - pnpm typecheck
++  - pnpm exec nx test api-custom --skip-nx-cache
++  - pnpm exec nx test web --skip-nx-cache
++  - pnpm build:api
++  - pnpm nestled-doctor
++  - >-
++    Locally: with an admin data write token, `data_models` shows foreign keys into the read-only
++    models (for example organizationId, userId) as not writable, and a `data_update` setting one is
++    refused; a delegated (non-superadmin) admin opening a user in admin Users sees no API tokens panel
++    and no error.
++
++agentHints:
++  - >-
++    If the project's admin-data spec pins which fields are writable (for example a snapshot of
++    `data_models`), update it: foreign keys into the project's read-only models are now read-only.
+diff --git a/apps/web/app/routes/admin/users/_index.tsx b/apps/web/app/routes/admin/users/_index.tsx
+index 939e9e5..9abc82c 100644
+--- a/apps/web/app/routes/admin/users/_index.tsx
++++ b/apps/web/app/routes/admin/users/_index.tsx
+@@ -18,6 +18,7 @@ import {
+ } from '@heroicons/react/24/outline'
+ import { cn } from '@nestled-template/shared/utils'
+ import { clearActiveOrganizationForSessionChange } from '@nestled-template/shared/apollo'
++import { useGlobalCtx } from '@nestled-template/web'
+ 
+ function formatDate(date: string | null) {
+   if (!date) return 'Never'
+@@ -158,6 +159,7 @@ function UserTableRow({
+ }
+ 
+ export default function AdminUsersPage() {
++  const { user: viewer } = useGlobalCtx()
+   const [search, setSearch] = useState('')
+   const [filters, setFilters] = useState({
+     isSuperAdmin: undefined as boolean | undefined,
+@@ -717,8 +719,9 @@ export default function AdminUsersPage() {
+                     </div>
+                   )}
+ 
+-                  {/* API Tokens */}
+-                  <AdminUserApiTokens userId={selectedUserId} />
++                  {/* API Tokens: superadmin only (adminApiTokens refuses anyone else; a delegated
++                      admin with platform.users.read would otherwise see a load error). */}
++                  {viewer?.isSuperAdmin && <AdminUserApiTokens userId={selectedUserId} />}
+ 
+                   {/* Recent Activity */}
+                   {userDetails.AuditLog && userDetails.AuditLog.length > 0 && (
+diff --git a/apps/web/tests/routes/admin/users/_index.spec.tsx b/apps/web/tests/routes/admin/users/_index.spec.tsx
+index 1325ab7..4f3f36b 100644
+--- a/apps/web/tests/routes/admin/users/_index.spec.tsx
++++ b/apps/web/tests/routes/admin/users/_index.spec.tsx
+@@ -31,6 +31,19 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
+   }
+ })
+ 
++// The signed-in viewer (the page shows a user's API tokens to a superadmin only).
++const mockViewer = vi.hoisted(() => ({
++  current: { isSuperAdmin: true } as { isSuperAdmin: boolean },
++}))
++vi.mock('@nestled-template/web', () => ({
++  useGlobalCtx: () => ({ user: mockViewer.current }),
++}))
++vi.mock('../../../../app/routes/admin/users/_admin-user-api-tokens', () => ({
++  AdminUserApiTokens: ({ userId }: { userId: string }) => (
++    <div data-testid="admin-user-api-tokens" data-user-id={userId} />
++  ),
++}))
++
+ // Mock navigation
+ const mockNavigate = vi.fn()
+ vi.mock('react-router', async () => {
+@@ -47,6 +60,7 @@ describe('Admin Users Management Page', () => {
+   beforeEach(() => {
+     user = userEvent.setup()
+     vi.clearAllMocks()
++    mockViewer.current = { isSuperAdmin: true }
+     __resetActiveOrganizationSessionChange()
+     delete (window as any).location
+     ;(window as any).location = { href: '' }
+@@ -792,6 +806,34 @@ describe('Admin Users Management Page', () => {
+       })
+     })
+ 
++    it("shows the user's API tokens to a superadmin viewer only", async () => {
++      const detailsQuery = (
++        _doc: unknown,
++        options?: { skip?: boolean; variables?: { userId?: string } },
++      ) => {
++        if (options?.skip) return { data: null, loading: false, error: null }
++        if (options?.variables?.userId)
++          return { data: mockUserDetails, loading: false, error: null }
++        return { data: mockUsersData, loading: false, error: null, refetch: vi.fn() }
++      }
++      mockUseQuery.mockImplementation(detailsQuery)
++      mockUseMutation.mockReturnValue([vi.fn(), { loading: false }])
++
++      const { unmount } = renderUsersPage()
++      await user.click(screen.getAllByRole('button', { name: /View/ })[0])
++      expect(await screen.findByTestId('admin-user-api-tokens')).toHaveAttribute(
++        'data-user-id',
++        'user-1',
++      )
++      unmount()
++
++      mockViewer.current = { isSuperAdmin: false }
++      renderUsersPage()
++      await user.click(screen.getAllByRole('button', { name: /View/ })[0])
++      await screen.findByText('User Details')
++      expect(screen.queryByTestId('admin-user-api-tokens')).not.toBeInTheDocument()
++    })
++
+     it('should close modal when clicking close button', async () => {
+       mockUseQuery.mockImplementation((doc, options) => {
+         if (options?.variables?.userId) {
+diff --git a/package.json b/package.json
+index 26461c1..502b048 100644
+--- a/package.json
++++ b/package.json
+@@ -115,7 +115,7 @@
+     "@nestledjs/forms": "0.10.0",
+     "@nestledjs/forms-core": "0.10.0",
+     "@nestledjs/generators": "4.0.0",
+-    "@nestledjs/mcp": "0.4.0",
++    "@nestledjs/mcp": "0.4.1",
+     "@nestledjs/shared-components": "^1.0.21",
+     "@nx/devkit": "24.0.5",
+     "@octokit/oauth-app": "^8.0.4",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index af51822..2dcebfa 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -153,8 +153,8 @@ importers:
+         specifier: 4.0.0
+         version: 4.0.0(03c700d57c89855975e6864551acbaa3)
+       '@nestledjs/mcp':
+-        specifier: 0.4.0
+-        version: 0.4.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)
++        specifier: 0.4.1
++        version: 0.4.1(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)
+       '@nestledjs/shared-components':
+         specifier: ^1.0.21
+         version: 1.0.21(@heroicons/react@2.2.0(react@19.1.0))(react-router@7.18.2(react-dom@19.1.0(react@19.1.0))(react@19.1.0))(react@19.1.0)
+@@ -3587,8 +3587,8 @@ packages:
+   '@nestledjs/generators@4.0.0':
+     resolution: {integrity: sha512-dgMgqCo9H2g27+CQE3AgWKE2hFlg4zhhJRihXCmq5XT1ZOicL52SsKjEc4U0ZgRbvxRgUbIgRHBsUUQUaFa10w==}
+ 
+-  '@nestledjs/mcp@0.4.0':
+-    resolution: {integrity: sha512-LL+J/bpQxFyu/6BEwbKDlF833QdGjUcFaZsIRdIubq7DUW/zC4HusXkHoc8/IbYU90u/MIzTNfb+SfdIH7bZ1Q==}
++  '@nestledjs/mcp@0.4.1':
++    resolution: {integrity: sha512-5Xo8m/yy05faXUgt1vbejGo2zC/ss0IfAkOHrrZZGr4W7Q5at+IEBoJpe2aEFRW6cnSpwnXSexRt7ByvMog2AA==}
+     engines: {node: '>=20'}
+     peerDependencies:
+       '@modelcontextprotocol/server': ^2.4.0
+@@ -18583,7 +18583,7 @@ snapshots:
+       - typescript
+       - verdaccio
+ 
+-  '@nestledjs/mcp@0.4.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)':
++  '@nestledjs/mcp@0.4.1(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)':
+     dependencies:
+       '@modelcontextprotocol/server': 2.4.0
+       '@nestjs/common': 11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2)
