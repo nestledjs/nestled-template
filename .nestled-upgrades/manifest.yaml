@@ -1,7 +1,7 @@
 schemaVersion: 1
 generatedAt: 2026-12-04
 channels:
-  canary: 2026.12.5
+  canary: 2026.12.6
   stable: 2026.12.2
 releases:
   - id: 2026.08.0
@@ -3689,3 +3689,35 @@ releases:
             sourcePath: libs/data-browser
             targetVersion: 1.0.31
             versionRange: ^1.0.31
+  - id: 2026.12.6
+    date: 2026-12-04
+    title: "mcp 0.4.1: data tools never re-point rows at read-only models"
+    templateCommit: c6baefa
+    notes:
+      - id: 2026-12-04-mcp-0-4-1-read-only-foreign-keys
+        title: "@nestledjs/mcp 0.4.1: the superadmin data tools no longer re-point rows at read-only models, and only a superadmin sees a user's API tokens in admin"
+        delivery: hybrid
+        intent: "In @nestledjs/mcp 0.4.0 a foreign key was writable through the superadmin data tools whenever its target model was visible. A model marked read-only (the defaults, or the app's `policy.readOnlyModels`) could therefore still be changed in effect: with `Organization` read-only, `data_update` could move an account or transaction into another organization; with `User` read-only, it could reassign a row to another user. 0.4.1 makes any foreign key that points into a read-only model read-only too. A model whose required foreign key points at a read-only model can no longer be created through `data_create`; create those rows with the app's own tools or the admin data browser. `data_delete` now says its cascade preview covers only catalog models. Upgrade `@nestledjs/mcp` to the version below (keep the exact pin) in package.json and the lockfile; do not copy files from libs/mcp. Separately, the admin Users page rendered the API tokens panel for anyone who can open it, while `adminApiTokens` answers only a superadmin, so a delegated admin saw a load error on every user. Render `<AdminUserApiTokens>` only when the signed-in viewer (`useGlobalCtx().user`) is a superadmin, as in apps/web/app/routes/admin/users/_index.tsx, with the spec in apps/web/tests/routes/admin/users/_index.spec.tsx."
+        area: api
+        affectedPaths:
+          - apps/web/app/routes/admin/users/_index.tsx
+          - apps/web/tests/routes/admin/users/_index.spec.tsx
+        verification:
+          - pnpm install
+          - pnpm typecheck
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - pnpm exec nx test web --skip-nx-cache
+          - "pnpm build:api"
+          - pnpm nestled-doctor
+          - "Locally: with an admin data write token, `data_models` shows foreign keys into the read-only models (for example organizationId, userId) as not writable, and a `data_update` setting one is refused; a delegated (non-superadmin) admin opening a user in admin Users sees no API tokens panel and no error."
+        skipIf:
+          - The project has not adopted 2026-12-03-mcp-0-4-0-admin-data (no superadmin data tools); take 0.4.1 with that note instead.
+        agentHints:
+          - "If the project's admin-data spec pins which fields are writable (for example a snapshot of `data_models`), update it: foreign keys into the project's read-only models are now read-only."
+        applyAfter:
+          - 2026-12-03-mcp-0-4-0-admin-data
+        patch: patches/2026-12-04-mcp-0-4-1-read-only-foreign-keys.diff
+        packageReleases:
+          - name: "@nestledjs/mcp"
+            sourcePath: libs/mcp
+            targetVersion: 0.4.1
