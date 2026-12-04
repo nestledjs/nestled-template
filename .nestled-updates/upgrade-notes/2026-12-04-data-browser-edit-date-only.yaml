@@ -1,0 +1,39 @@
+id: 2026-12-04-data-browser-edit-date-only
+title: >-
+  The admin data browser's edit page no longer moves `/// @dateOnly` dates back a day
+  (@nestledjs/data-browser 1.0.31)
+priority: high
+area: admin
+type: correctness
+delivery: package-release
+
+intent: >
+  The data browser's edit page decided how to show a date field from its Prisma type alone, so a
+  `DateTime` annotated `/// @dateOnly` (a calendar day stored as UTC midnight) was read as a local
+  date-time. For a viewer west of UTC the form showed the previous day, and saving the record, even
+  without changing anything, stored that previous day. The create page and the list already honoured
+  the annotation through `isDateOnlyField`; in 1.0.31 the edit page uses the same check, so an
+  annotated field shows and saves its stored day in every time zone. Un-annotated `DateTime` fields
+  are still timestamps shown in local time. Upgrade `@nestledjs/data-browser` to the version below in
+  package.json (and any app-level package.json that declares it) and the lockfile. Do not copy files
+  from libs/data-browser.
+
+why: >
+  Every save of a record with a date-only field through the admin data browser, by anyone west of
+  UTC, silently moved that date one day earlier.
+
+packageReleases:
+  - name: '@nestledjs/data-browser'
+    sourcePath: libs/data-browser
+    targetVersion: 1.0.31
+    versionRange: ^1.0.31
+
+skipIf:
+  - The project has no admin data routes (no `@nestledjs/data-browser` dependency).
+
+verification:
+  - pnpm install
+  - pnpm typecheck
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm exec nx build web --skip-nx-cache
+  - pnpm run nestled-doctor
