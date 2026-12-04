@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-03
+generatedAt: 2026-12-04
 channels:
-  canary: 2026.12.3
+  canary: 2026.12.4
   stable: 2026.12.2
 releases:
   - id: 2026.08.0
@@ -3611,3 +3611,58 @@ releases:
           - name: "@nestledjs/mcp"
             sourcePath: libs/mcp
             targetVersion: 0.4.0
+  - id: 2026.12.4
+    date: 2026-12-04
+    title: zod 4.6.7 and @nestledjs/forms 0.10.0 (GHSA-mrhx-c7xc-m3w5)
+    templateCommit: 7037ebf
+    notes:
+      - id: 2026-12-03-zod-4-forms-0-10
+        title: Move to zod 4.6.7 and @nestledjs/forms 0.10.0, drop the zod-v4 alias and the zod 3 override (clears GHSA-mrhx-c7xc-m3w5)
+        delivery: hybrid
+        intent: "Every zod release below 4.6.6, all of zod 3 included, is affected by advisory GHSA-mrhx-c7xc-m3w5, and no zod 3 release is patched. Until now the forms packages only accepted zod 3, so the template kept `zod` on 3.x and gave the MCP tools zod 4 through an npm alias. The @nestledjs/forms* 0.10.0 packages accept `zod ^3 || ^4`, so the project moves to one zod 4 copy. This note supersedes the advice in 2026-10-26-nestled-forms-0-9-1 not to move zod to 4. 1. Root `package.json` (promotion does not mirror it; apply each change by hand): - `\"zod\": \"^4.6.7\"` in dependencies (the template had `\"zod\": \"3.25.56\"`). - Remove the `\"zod-v4\": \"npm:zod@^4.6.7\"` alias dependency. - Remove the `\"zod@<4\": \"3.25.56\"` entry (or any other override that pins zod below 4) from `pnpm.overrides`. - `@nestledjs/forms` and `@nestledjs/forms-core` (and `@nestledjs/forms-native` where the project uses it) to 0.10.0, together, keeping the project's range style (the template pins exact versions). A `^0.9.x` range does not pick up 0.10.0. Do the same in any app-level package.json that declares them. - `dayjs` (`^1.11.0` or later) as a direct dependency if it is not one already: it is now a required peer of the forms packages. - `@nestledjs/data-browser` to 1.0.30 where the project uses it: its forms peers become `^0.9.0 || ^0.10.0` (1.0.29 declares `^0.9.0` and conflicts with forms 0.10). No other change. - Remove `@prisma/extension-optimize` if the project still depends on it: it pins zod 3. Remove its use in the Prisma client setup with it. - Remove `@hookform/resolvers` if nothing but the forms packages used it: forms 0.10 builds the form-level resolver in and no longer declares it as a peer. Then run `pnpm install` to re-resolve the lockfile. 2. Source. Change every `from 'zod-v4'` import to `from 'zod'`. In the template these are `libs/api/custom/src/lib/plugins/mcp/tools/organization.ts` and `.../tools/profile.ts`; a project may have more MCP tools of its own. Their schemas are already zod 4 and need no other change. 3. Any other zod code the project has written against zod 3 (the template has none outside the MCP tools) moves to the zod 4 API: `ZodError.errors` becomes `.issues`; `z.record(value)` needs a key schema, `z.record(z.string(), value)`; `{ required_error, invalid_type_error }` and `errorMap` become a single `error` param; `.nonempty()` on a string becomes `.min(1)`; `.default()` now short-circuits on `undefined` and returns the default without parsing it (use `.prefault()` for the zod 3 behaviour); `z.string().email()` and the other string formats still work but issue code `invalid_string` is now `invalid_format`, and `invalid_enum_value` is now `invalid_value`. Forms `errorMessages` keyed on the old codes must use the new ones. Default error message text changed too, so tests that assert zod's own message text need updating to the new text where the validation itself is unchanged. 4. `FormThemeSchema` from @nestledjs/forms-core is no longer a zod object. `.parse()` (what the template's `libs/shared/styles/src/lib/form-styles.tsx` uses) still works; `.extend()`, `.shape`, `.partial()` and passing it to a resolver do not. Use the `FormTheme` type and `resolveFormTheme(partial)` instead. The template's `docs/dev/framework-conventions.md` (dev-template only, not promoted) now says to import `z` from `zod`; no downstream action."
+        area: web
+        affectedPaths:
+          - package.json
+          - pnpm-lock.yaml
+          - libs/api/custom/src/lib/plugins/mcp/tools/organization.ts
+          - libs/api/custom/src/lib/plugins/mcp/tools/profile.ts
+          - libs/shared/styles/src/lib/form-styles.tsx
+        verification:
+          - pnpm install
+          - pnpm install --frozen-lockfile
+          - "`grep -c \"zod@3\" pnpm-lock.yaml` prints 0, and `pnpm why zod` lists only versions 4.6.6 or later."
+          - grep -rn "zod-v4" apps libs tools (no matches)
+          - pnpm typecheck
+          - pnpm lint
+          - pnpm exec nx test web --skip-nx-cache
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - pnpm exec nx build api --skip-nx-cache
+          - pnpm exec nx build web --skip-nx-cache
+          - pnpm run nestled-doctor
+          - "In a running web app, submit the login and signup forms with a field empty and with a valid value: the required message shows, and a valid form submits."
+        skipIf:
+          - The project already resolves only zod 4.6.6 or later (`pnpm why zod`), has no `zod-v4` alias, and runs every forms package it declares at 0.10.0 or later.
+        agentHints:
+          - "Apply the package.json changes by hand: promotion does not mirror package.json or the lockfile. Do not copy files from libs/data-browser or from the forms repository."
+          - Move every @nestledjs/forms* package the project declares in one change; a mixed 0.9/0.10 set leaves two forms-core copies and two form contexts.
+          - "Search the whole project for zod 3 usage before declaring the note done: `grep -rnE \"from ['\\\"]zod\" apps libs tools`, then each hit for the patterns in step 3. Auth and billing input schemas must keep the same accept/reject behaviour; if a zod 4 change would alter what they accept, record the note blocked and say which schema."
+          - A transitive package that still requires zod 3 only (check `pnpm why zod`) keeps a vulnerable copy. Upgrade or remove it; if neither is possible, record the note adapted and name the package.
+          - The @nestledjs/data-browser release has no targetVersion until 1.0.30 is published; until then the upgrader holds this note.
+          - This note changes package.json and the lockfile, which can trigger an automatic deploy of every service that watches them. A project with a long-running worker should confirm it is idle (or that an interrupted job is safe) before merging, and say in its report which services the merge restarts.
+        applyAfter:
+          - 2026-12-03-mcp-0-4-0-admin-data
+        patch: patches/2026-12-03-zod-4-forms-0-10.diff
+        packageReleases:
+          - name: "@nestledjs/forms"
+            targetVersion: 0.10.0
+            versionRange: ^0.10.0
+          - name: "@nestledjs/forms-core"
+            targetVersion: 0.10.0
+            versionRange: ^0.10.0
+          - name: "@nestledjs/forms-native"
+            targetVersion: 0.10.0
+            versionRange: ^0.10.0
+          - name: "@nestledjs/data-browser"
+            sourcePath: libs/data-browser
+            targetVersion: 1.0.30
+            versionRange: ^1.0.30
