@@ -80,7 +80,10 @@ agentHints:
     `organizationMember` mock needs `findMany`.
   - >-
     `status` is non-null. Any project-specific resolver or field that returns an `ApiToken` (for
-    example a `User.apiTokens` relation, or a custom token mutation) must read the owner with
-    `include: WITH_OWNER` and go through the service's `withStatuses`, or it fails at runtime with
-    "Cannot return null for non-nullable field ApiToken.status". grep the API for `=> ApiToken` and
-    `=> [ApiToken]` before you finish.
+    example a `User.apiTokens` relation, or a custom token mutation) must set it, or it fails at
+    runtime with "Cannot return null for non-nullable field ApiToken.status". `withStatuses` and
+    `WITH_OWNER` are private to `ApiTokensService`: either return the token through a service method
+    (add a public one if needed), or compute `status` with the exported
+    `apiTokenStatus(token, owner, ownerIsMember)` after loading the owner's `authGeneration` and
+    `isActive` and, for an organization-scoped token, whether the owner is still a member. grep the API
+    for `=> ApiToken` and `=> [ApiToken]` before you finish.
