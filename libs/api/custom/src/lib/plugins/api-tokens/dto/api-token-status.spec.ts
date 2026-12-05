@@ -30,6 +30,12 @@ describe('apiTokenStatus', () => {
     )
   })
 
+  it('is OWNER_INACTIVE, not SUPERSEDED, when disabling also bumped the auth generation', () => {
+    expect(apiTokenStatus(token, { authGeneration: 3, isActive: false }, true, now)).toBe(
+      ApiTokenStatus.OWNER_INACTIVE,
+    )
+  })
+
   it('is NOT_A_MEMBER for an organization-scoped token whose owner left that organization', () => {
     const scoped = { ...token, organizationId: 'org-1' }
     expect(apiTokenStatus(scoped, owner, false, now)).toBe(ApiTokenStatus.NOT_A_MEMBER)
