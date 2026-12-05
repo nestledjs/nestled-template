@@ -340,8 +340,18 @@ export type ApiToken = {
   organizationId?: Maybe<Scalars['String']['output']>
   revoked: Scalars['Boolean']['output']
   scopes: Array<Scalars['String']['output']>
+  status: ApiTokenStatus
   updatedAt: Scalars['DateTime']['output']
   userId: Scalars['String']['output']
+}
+
+export enum ApiTokenStatus {
+  Active = 'ACTIVE',
+  Expired = 'EXPIRED',
+  NotAMember = 'NOT_A_MEMBER',
+  OwnerInactive = 'OWNER_INACTIVE',
+  Revoked = 'REVOKED',
+  Superseded = 'SUPERSEDED',
 }
 
 export type AuditLog = {
@@ -8808,6 +8818,7 @@ export type ApiTokenListFragment = {
   expiresAt?: any | null
   lastUsedAt?: any | null
   revoked: boolean
+  status: ApiTokenStatus
   organizationId?: string | null
   scopes: Array<string>
 }
@@ -8821,6 +8832,7 @@ export type ApiTokenDetailsFragment = {
   expiresAt?: any | null
   lastUsedAt?: any | null
   revoked: boolean
+  status: ApiTokenStatus
   organizationId?: string | null
   scopes: Array<string>
 }
@@ -8837,6 +8849,7 @@ export type GeneratedApiTokenFragment = {
     expiresAt?: any | null
     lastUsedAt?: any | null
     revoked: boolean
+    status: ApiTokenStatus
     organizationId?: string | null
     scopes: Array<string>
   }
@@ -8860,6 +8873,7 @@ export type GenerateApiTokenMutation = {
       expiresAt?: any | null
       lastUsedAt?: any | null
       revoked: boolean
+      status: ApiTokenStatus
       organizationId?: string | null
       scopes: Array<string>
     }
@@ -8884,6 +8898,7 @@ export type RotateApiTokenMutation = {
       expiresAt?: any | null
       lastUsedAt?: any | null
       revoked: boolean
+      status: ApiTokenStatus
       organizationId?: string | null
       scopes: Array<string>
     }
@@ -8905,6 +8920,7 @@ export type RevokeApiTokenMutation = {
     expiresAt?: any | null
     lastUsedAt?: any | null
     revoked: boolean
+    status: ApiTokenStatus
     organizationId?: string | null
     scopes: Array<string>
   }
@@ -8928,6 +8944,7 @@ export type MintAdminDataTokenMutation = {
       expiresAt?: any | null
       lastUsedAt?: any | null
       revoked: boolean
+      status: ApiTokenStatus
       organizationId?: string | null
       scopes: Array<string>
     }
@@ -8949,6 +8966,7 @@ export type AdminRevokeApiTokenMutation = {
     expiresAt?: any | null
     lastUsedAt?: any | null
     revoked: boolean
+    status: ApiTokenStatus
     organizationId?: string | null
     scopes: Array<string>
   }
@@ -8967,6 +8985,7 @@ export type ListApiTokensQuery = {
     expiresAt?: any | null
     lastUsedAt?: any | null
     revoked: boolean
+    status: ApiTokenStatus
     organizationId?: string | null
     scopes: Array<string>
   }>
@@ -8987,6 +9006,7 @@ export type AdminApiTokensQuery = {
     expiresAt?: any | null
     lastUsedAt?: any | null
     revoked: boolean
+    status: ApiTokenStatus
     organizationId?: string | null
     scopes: Array<string>
   }>
@@ -13001,6 +13021,7 @@ export const ApiTokenListFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -13034,6 +13055,7 @@ export const ApiTokenDetailsFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -13079,6 +13101,7 @@ export const GeneratedApiTokenFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -25936,6 +25959,7 @@ export const GenerateApiToken = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -26027,6 +26051,7 @@ export const RotateApiToken = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -26118,6 +26143,7 @@ export const RevokeApiToken = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -26188,6 +26214,7 @@ export const MintAdminDataToken = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -26279,6 +26306,7 @@ export const AdminRevokeApiToken = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -26332,6 +26360,7 @@ export const ListApiTokens = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],
@@ -26393,6 +26422,7 @@ export const AdminApiTokens = {
           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
         ],

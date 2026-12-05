@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { ClipboardIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { CheckIcon } from '@heroicons/react/24/solid'
+import { ApiTokenStatus } from '@nestled-template/shared/sdk'
 
 /** The API origin from a configured API URL, which may end in `/graphql` or `/api`. */
 export function toApiBase(apiUrl: string | undefined): string {
@@ -40,6 +41,28 @@ interface TokenMetaData {
   createdAt?: string | null
   lastUsedAt?: string | null
   expiresAt?: string | null
+}
+
+/**
+ * Why an unrevoked token no longer works. The API computes `status` with the rules it applies when
+ * the token is presented, so read it rather than `revoked` to call a token active.
+ */
+const NOT_WORKING_LABEL: Partial<Record<ApiTokenStatus, string>> = {
+  [ApiTokenStatus.Expired]: 'Expired',
+  [ApiTokenStatus.Superseded]: 'Credentials reset',
+  [ApiTokenStatus.OwnerInactive]: 'Owner disabled',
+  [ApiTokenStatus.NotAMember]: 'Left organization',
+}
+
+/** A label on an unrevoked token the API would refuse; nothing for a working or revoked one. */
+export function TokenStatusBadge({ status }: Readonly<{ status?: ApiTokenStatus | null }>) {
+  const label = status ? NOT_WORKING_LABEL[status] : undefined
+  if (!label) return null
+  return (
+    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+      {label}
+    </span>
+  )
 }
 
 export function TokenMeta({ token }: Readonly<{ token: TokenMetaData }>) {

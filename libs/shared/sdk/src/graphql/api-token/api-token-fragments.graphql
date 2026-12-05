@@ -6,6 +6,7 @@ fragment ApiTokenList on ApiToken {
   expiresAt
   lastUsedAt
   revoked
+  status
   organizationId
   scopes
 }

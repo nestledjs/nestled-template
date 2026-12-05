@@ -3,8 +3,17 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common'
 import { ApiTokensService } from './api-tokens.service'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { SecurityEventsService } from '../security/security-events.service'
-import { GenerateApiTokenInput, RotateApiTokenInput } from './dto'
+import { ApiTokenStatus, GenerateApiTokenInput, RotateApiTokenInput } from './dto'
 import { createHash } from 'node:crypto'
+/** A token row as Prisma returns it when the service includes the owner (WITH_OWNER). */
+const INCLUDE_OWNER = { user: { select: { authGeneration: true, isActive: true } } }
+
+function owned<T>(row: T): T {
+  return row && typeof row === 'object'
+    ? ({ authGeneration: 0, ...row, user: { authGeneration: 0, isActive: true } } as T)
+    : row
+}
+
 describe('ApiTokensService', () => {
   // The token owner's row, as validateApiToken loads it with the token.
   const currentOwner = { authGeneration: 0, isActive: true }
@@ -22,6 +31,7 @@ describe('ApiTokensService', () => {
       },
       organizationMember: {
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       user: {
         findUnique: jest.fn().mockResolvedValue({ authGeneration: 0 }),
@@ -47,7 +57,7 @@ describe('ApiTokensService', () => {
   })
   describe('Token Generation', () => {
     it('binds a token to a resource when asked, and records it', async () => {
-      mockData.apiToken.create.mockResolvedValue({ id: 'token-123' } as any)
+      mockData.apiToken.create.mockResolvedValue(owned({ id: 'token-123' } as any))
 
       await service.generateApiToken('user-123', { name: 'MCP' } as GenerateApiTokenInput, 0, {
         resource: 'https://api.example.com/api/mcp',
@@ -83,11 +93,16 @@ describe('ApiTokensService', () => {
         createdAt: new Date(),
         updatedAt: new Date(),
       }
-      mockData.apiToken.create.mockResolvedValue(mockApiToken as any)
+      mockData.apiToken.create.mockResolvedValue(owned(mockApiToken as any))
       const result = await service.generateApiToken(userId, input)
       expect(result.token).toBeDefined()
       expect(result.token).toHaveLength(64) // 32 bytes = 64 hex chars
-      expect(result.apiToken).toEqual(mockApiToken)
+      // Its fixture's expiresAt (2025-12-31) has passed, so the token is reported as expired.
+      expect(result.apiToken).toEqual({
+        ...mockApiToken,
+        authGeneration: 0,
+        status: ApiTokenStatus.EXPIRED,
+      })
       expect(mockData.apiToken.create).toHaveBeenCalledWith({
         data: {
           name: 'Production API Token',
@@ -101,6 +116,7 @@ describe('ApiTokensService', () => {
           lastUsedAt: null,
           revoked: false,
         },
+        include: INCLUDE_OWNER,
       })
       expect(mockSecurityEvents.logEvent).toHaveBeenCalledWith(userId, 'API_TOKEN_CREATED', {
         metadata: {
@@ -130,11 +146,18 @@ describe('ApiTokensService', () => {
       }
 
       mockData.organizationMember.findFirst.mockResolvedValue({ id: 'member-123' })
-      mockData.apiToken.create.mockResolvedValue(mockApiToken as any)
+      mockData.organizationMember.findMany.mockResolvedValue([
+        { userId, organizationId: 'org-123' },
+      ])
+      mockData.apiToken.create.mockResolvedValue(owned(mockApiToken as any))
 
       const result = await service.generateApiToken(userId, input)
 
-      expect(result.apiToken).toEqual(mockApiToken)
+      expect(result.apiToken).toEqual({
+        ...mockApiToken,
+        authGeneration: 0,
+        status: ApiTokenStatus.ACTIVE,
+      })
       expect(mockData.organizationMember.findFirst).toHaveBeenCalledWith({
         where: { userId, organizationId: 'org-123' },
         select: { id: true },
@@ -170,15 +193,19 @@ describe('ApiTokensService', () => {
       const input: GenerateApiTokenInput = {
         name: 'Test Token',
       }
-      mockData.apiToken.create.mockResolvedValue({
-        id: 'token-1',
-        tokenHash: 'hash-1',
-      } as any)
+      mockData.apiToken.create.mockResolvedValue(
+        owned({
+          id: 'token-1',
+          tokenHash: 'hash-1',
+        } as any),
+      )
       const result1 = await service.generateApiToken(userId, input)
-      mockData.apiToken.create.mockResolvedValue({
-        id: 'token-2',
-        tokenHash: 'hash-2',
-      } as any)
+      mockData.apiToken.create.mockResolvedValue(
+        owned({
+          id: 'token-2',
+          tokenHash: 'hash-2',
+        } as any),
+      )
       const result2 = await service.generateApiToken(userId, input)
       expect(result1.token).not.toEqual(result2.token)
     })
@@ -187,10 +214,12 @@ describe('ApiTokensService', () => {
       const input: GenerateApiTokenInput = {
         name: 'Test Token',
       }
-      mockData.apiToken.create.mockResolvedValue({
-        id: 'token-123',
-        tokenHash: 'stored-hash',
-      } as any)
+      mockData.apiToken.create.mockResolvedValue(
+        owned({
+          id: 'token-123',
+          tokenHash: 'stored-hash',
+        } as any),
+      )
       const result = await service.generateApiToken(userId, input)
       // tokenHash carries @graphqlOmit, so it is not in the GraphQL schema and cannot be queried.
       // The stored value is still asserted here, since that is the property that matters.
@@ -219,12 +248,15 @@ describe('ApiTokensService', () => {
           createdAt: new Date(),
         },
       ]
-      mockData.apiToken.findMany.mockResolvedValue(mockTokens as any)
+      mockData.apiToken.findMany.mockResolvedValue(mockTokens.map(owned) as any)
       const result = await service.listApiTokens(userId)
-      expect(result).toEqual(mockTokens)
+      expect(result).toEqual(
+        mockTokens.map(token => ({ ...token, authGeneration: 0, status: ApiTokenStatus.ACTIVE })),
+      )
       expect(mockData.apiToken.findMany).toHaveBeenCalledWith({
         where: { userId },
         orderBy: { createdAt: 'desc' },
+        include: INCLUDE_OWNER,
       })
     })
     it('should return empty array when user has no tokens', async () => {
@@ -248,12 +280,13 @@ describe('ApiTokensService', () => {
         revoked: true,
       }
       mockData.apiToken.findUnique.mockResolvedValue(mockToken as any)
-      mockData.apiToken.update.mockResolvedValue(revokedToken as any)
+      mockData.apiToken.update.mockResolvedValue(owned(revokedToken as any))
       const result = await service.revokeApiToken(userId, tokenId)
       expect(result.revoked).toBe(true)
       expect(mockData.apiToken.update).toHaveBeenCalledWith({
         where: { id: tokenId },
         data: { revoked: true },
+        include: INCLUDE_OWNER,
       })
       expect(mockSecurityEvents.logEvent).toHaveBeenCalledWith(userId, 'API_TOKEN_REVOKED', {
         metadata: { tokenId, tokenName: 'Test Token' },
@@ -302,8 +335,8 @@ describe('ApiTokensService', () => {
         organizationId: null,
         resource: 'https://api.example.com/api/mcp',
       } as any)
-      mockData.apiToken.create.mockResolvedValue({ id: 'new-token-456' } as any)
-      mockData.apiToken.update.mockResolvedValue({} as any)
+      mockData.apiToken.create.mockResolvedValue(owned({ id: 'new-token-456' } as any))
+      mockData.apiToken.update.mockResolvedValue(owned({} as any))
 
       await service.rotateApiToken(
         'user-123',
@@ -341,8 +374,8 @@ describe('ApiTokensService', () => {
         revoked: false,
       }
       mockData.apiToken.findUnique.mockResolvedValue(oldToken as any)
-      mockData.apiToken.create.mockResolvedValue(newToken as any)
-      mockData.apiToken.update.mockResolvedValue({ ...oldToken, revoked: true } as any)
+      mockData.apiToken.create.mockResolvedValue(owned(newToken as any))
+      mockData.apiToken.update.mockResolvedValue(owned({ ...oldToken, revoked: true } as any))
       const result = await service.rotateApiToken(userId, input)
       expect(result.token).toBeDefined()
       expect(result.token).toHaveLength(64)
@@ -351,6 +384,7 @@ describe('ApiTokensService', () => {
         data: expect.objectContaining({
           organizationId: 'org-123',
         }),
+        include: INCLUDE_OWNER,
       })
       // Old token should be revoked
       expect(mockData.apiToken.update).toHaveBeenCalledWith({
@@ -380,10 +414,12 @@ describe('ApiTokensService', () => {
         revoked: false,
       }
       mockData.apiToken.findUnique.mockResolvedValue(oldToken as any)
-      mockData.apiToken.create.mockResolvedValue({
-        id: 'new-token-456',
-        name: 'Production Token',
-      } as any)
+      mockData.apiToken.create.mockResolvedValue(
+        owned({
+          id: 'new-token-456',
+          name: 'Production Token',
+        } as any),
+      )
       await service.rotateApiToken(userId, input)
       // Old token should NOT be revoked
       expect(mockData.apiToken.update).not.toHaveBeenCalled()
@@ -416,7 +452,7 @@ describe('ApiTokensService', () => {
         revoked: false,
         expiresAt: null,
       } as any)
-      mockData.apiToken.update.mockResolvedValue({} as any)
+      mockData.apiToken.update.mockResolvedValue(owned({} as any))
 
       await expect(service.validateApiToken('a'.repeat(64))).resolves.toEqual({
         userId: 'user-123',
@@ -427,12 +463,13 @@ describe('ApiTokensService', () => {
       })
     })
     it("records the issuing request's auth generation on a new token", async () => {
-      mockData.apiToken.create.mockResolvedValue({ id: 'token-1' })
+      mockData.apiToken.create.mockResolvedValue(owned({ id: 'token-1' }))
 
       await service.generateApiToken('user-123', { name: 'CLI' }, 4)
 
       expect(mockData.apiToken.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ userId: 'user-123', authGeneration: 4 }),
+        include: INCLUDE_OWNER,
       })
       // Taken from the caller, not re-read.
       expect(mockData.user.findUnique).not.toHaveBeenCalled()
@@ -477,7 +514,7 @@ describe('ApiTokensService', () => {
         expiresAt: new Date('2099-12-31'), // Future date
       }
       mockData.apiToken.findFirst.mockResolvedValue(mockApiToken as any)
-      mockData.apiToken.update.mockResolvedValue({} as any)
+      mockData.apiToken.update.mockResolvedValue(owned({} as any))
       const result = await service.validateApiToken(plainToken)
       expect(result).toEqual({
         userId: 'user-123',
@@ -511,7 +548,7 @@ describe('ApiTokensService', () => {
         expiresAt: null,
       } as any)
       mockData.organizationMember.findFirst.mockResolvedValue({ id: 'membership-123' })
-      mockData.apiToken.update.mockResolvedValue({} as any)
+      mockData.apiToken.update.mockResolvedValue(owned({} as any))
 
       await expect(service.validateApiToken(plainToken)).resolves.toEqual({
         userId: 'user-123',
@@ -576,7 +613,7 @@ describe('ApiTokensService', () => {
         expiresAt: null, // No expiration
       }
       mockData.apiToken.findFirst.mockResolvedValue(mockApiToken as any)
-      mockData.apiToken.update.mockResolvedValue({} as any)
+      mockData.apiToken.update.mockResolvedValue(owned({} as any))
       const result = await service.validateApiToken(plainToken)
       expect(result).toEqual({
         userId: 'user-123',
@@ -605,7 +642,7 @@ describe('ApiTokensService', () => {
       expect(mockData.apiToken.update).not.toHaveBeenCalled()
     })
     it('records use of an accepted token', () => {
-      mockData.apiToken.update.mockResolvedValue({} as any)
+      mockData.apiToken.update.mockResolvedValue(owned({} as any))
 
       service.recordTokenUse('token-123')
 
@@ -638,13 +675,13 @@ describe('ApiTokensService', () => {
       let firstHash: string
       mockData.apiToken.create.mockImplementation((args: any) => {
         firstHash = args.data.tokenHash
-        return Promise.resolve({ id: 'token-1', tokenHash: firstHash })
+        return Promise.resolve(owned({ id: 'token-1', tokenHash: firstHash }))
       })
       await service.generateApiToken(userId, input)
       let secondHash: string
       mockData.apiToken.create.mockImplementation((args: any) => {
         secondHash = args.data.tokenHash
-        return Promise.resolve({ id: 'token-2', tokenHash: secondHash })
+        return Promise.resolve(owned({ id: 'token-2', tokenHash: secondHash }))
       })
       await service.generateApiToken(userId, input)
       // Different tokens should produce different hashes
@@ -661,7 +698,7 @@ describe('ApiTokensService', () => {
         tokenHash: expectedHash,
         revoked: false,
       })
-      mockData.apiToken.update.mockResolvedValue({})
+      mockData.apiToken.update.mockResolvedValue(owned({}))
       const result = await service.validateApiToken(testToken)
       expect(result).toBeDefined()
       expect(result!.tokenId).toBe('token-123')
@@ -676,6 +713,7 @@ describe('ApiTokensService', () => {
       mockData.apiToken.create.mockImplementation(async ({ data }: any) => ({
         id: 'admin-token',
         ...data,
+        user: { authGeneration: data.authGeneration, isActive: true },
       }))
     })
 
@@ -788,7 +826,7 @@ describe('ApiTokensService', () => {
         name: 'CI',
         revoked: false,
       })
-      mockData.apiToken.update.mockResolvedValue({ id: 'token-9', revoked: true })
+      mockData.apiToken.update.mockResolvedValue(owned({ id: 'token-9', revoked: true }))
 
       await expect(service.adminRevokeApiToken('admin-1', 'token-9')).resolves.toMatchObject({
         revoked: true,
@@ -796,6 +834,7 @@ describe('ApiTokensService', () => {
       expect(mockData.apiToken.update).toHaveBeenCalledWith({
         where: { id: 'token-9' },
         data: { revoked: true },
+        include: INCLUDE_OWNER,
       })
       expect(mockSecurityEvents.logEvent).toHaveBeenCalledWith('user-2', 'API_TOKEN_REVOKED', {
         metadata: { tokenId: 'token-9', tokenName: 'CI', revokedBy: 'admin-1' },
@@ -809,5 +848,79 @@ describe('ApiTokensService', () => {
       await expect(service.adminRevokeApiToken('admin-1', 't')).rejects.toThrow(/already revoked/)
       expect(mockData.apiToken.update).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('ApiTokensService: a listed status matches what validation accepts', () => {
+  it('lists an unrevoked token that validation refuses as not ACTIVE, and the one it accepts as ACTIVE', async () => {
+    const past = new Date(Date.now() - 60_000)
+    const rows = [
+      { id: 'expired', revoked: false, expiresAt: past, authGeneration: 1 },
+      { id: 'superseded', revoked: false, expiresAt: null, authGeneration: 0 },
+      { id: 'active', revoked: false, expiresAt: null, authGeneration: 1 },
+      {
+        id: 'left-org',
+        revoked: false,
+        expiresAt: null,
+        authGeneration: 1,
+        organizationId: 'org-gone',
+      },
+      {
+        id: 'member',
+        revoked: false,
+        expiresAt: null,
+        authGeneration: 1,
+        organizationId: 'org-kept',
+      },
+      {
+        id: 'owner-disabled',
+        revoked: false,
+        expiresAt: null,
+        authGeneration: 1,
+        user: { authGeneration: 1, isActive: false },
+      },
+    ].map(row => ({
+      organizationId: null,
+      user: { authGeneration: 1, isActive: true },
+      ...row,
+      userId: 'u1',
+      tokenHash: `hash-${row.id}`,
+      resource: null,
+      scopes: [],
+    }))
+    // The owner still belongs to org-kept and has left org-gone.
+    const data: any = {
+      apiToken: {
+        findMany: jest.fn().mockResolvedValue(rows),
+        findFirst: jest.fn(),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      organizationMember: {
+        findMany: jest.fn().mockResolvedValue([{ userId: 'u1', organizationId: 'org-kept' }]),
+        findFirst: jest.fn(async ({ where }: any) =>
+          where.organizationId === 'org-kept' ? { id: 'm1' } : null,
+        ),
+      },
+    }
+    const service = new ApiTokensService(data, { logEvent: jest.fn() } as any)
+
+    const listed = await service.listApiTokens('u1')
+    expect(listed.map(token => [token.id, token.status])).toEqual([
+      ['expired', ApiTokenStatus.EXPIRED],
+      ['superseded', ApiTokenStatus.SUPERSEDED],
+      ['active', ApiTokenStatus.ACTIVE],
+      ['left-org', ApiTokenStatus.NOT_A_MEMBER],
+      ['member', ApiTokenStatus.ACTIVE],
+      ['owner-disabled', ApiTokenStatus.OWNER_INACTIVE],
+    ])
+
+    for (const row of rows) {
+      data.apiToken.findFirst.mockResolvedValueOnce(row)
+      const accepted = (await service.validateApiToken(`value-of-${row.id}`)) !== null
+      expect({ id: row.id, accepted }).toEqual({
+        id: row.id,
+        accepted: ['active', 'member'].includes(row.id),
+      })
+    }
   })
 })
