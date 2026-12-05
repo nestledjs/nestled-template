@@ -21,16 +21,33 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
 })
 
 const tokens = [
-  { id: 'tok-1', name: 'CI', revoked: false, scopes: [], lastUsedAt: null, expiresAt: null },
+  {
+    id: 'tok-1',
+    name: 'CI',
+    revoked: false,
+    status: 'ACTIVE',
+    scopes: [],
+    lastUsedAt: null,
+    expiresAt: null,
+  },
   {
     id: 'tok-2',
     name: 'Admin',
     revoked: false,
+    status: 'ACTIVE',
     scopes: ['admin:data'],
     lastUsedAt: null,
     expiresAt: null,
   },
-  { id: 'tok-3', name: 'Old', revoked: true, scopes: [], lastUsedAt: null, expiresAt: null },
+  {
+    id: 'tok-3',
+    name: 'Old',
+    revoked: true,
+    status: 'REVOKED',
+    scopes: [],
+    lastUsedAt: null,
+    expiresAt: null,
+  },
 ]
 
 describe('AdminUserApiTokens', () => {
@@ -50,6 +67,41 @@ describe('AdminUserApiTokens', () => {
     expect(screen.getByText('admin:data')).toBeTruthy()
     expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(2)
     expect(screen.getByText('Revoked')).toBeTruthy()
+  })
+
+  it('counts only tokens the API calls ACTIVE, and says why an unrevoked one no longer works', () => {
+    mockUseQuery.mockReturnValue({
+      data: {
+        adminApiTokens: [
+          ...tokens,
+          {
+            id: 'tok-4',
+            name: 'Lapsed',
+            revoked: false,
+            status: 'EXPIRED',
+            scopes: ['admin:data'],
+            lastUsedAt: null,
+            expiresAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'tok-5',
+            name: 'Before reset',
+            revoked: false,
+            status: 'SUPERSEDED',
+            scopes: [],
+            lastUsedAt: null,
+            expiresAt: null,
+          },
+        ],
+      },
+      loading: false,
+    })
+    render(<AdminUserApiTokens userId="user-2" />)
+    expect(screen.getByText('API Tokens (2 active)')).toBeTruthy()
+    expect(screen.getByText('Expired')).toBeTruthy()
+    expect(screen.getByText('Credentials reset')).toBeTruthy()
+    // Not working, but not revoked either: revoking it still tidies it away.
+    expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(4)
   })
 
   it('revokes after confirmation and refetches the list', async () => {

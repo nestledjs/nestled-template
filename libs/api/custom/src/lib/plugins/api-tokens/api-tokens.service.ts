@@ -9,12 +9,39 @@ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access
 import { SecurityEventsService } from '../security/security-events.service'
 import { randomBytes, createHash } from 'node:crypto'
 import { MCP_ADMIN_DATA_SCOPE, MCP_ADMIN_DATA_WRITE_SCOPE } from '@nestledjs/mcp'
-import { GenerateApiTokenInput, RotateApiTokenInput, GenerateApiTokenOutput, ApiToken } from './dto'
+import {
+  GenerateApiTokenInput,
+  RotateApiTokenInput,
+  GenerateApiTokenOutput,
+  ApiToken,
+  ApiTokenStatus,
+  apiTokenStatus,
+  type ApiTokenStatusOwner,
+  type ApiTokenStatusToken,
+} from './dto'
 
 /** How long an admin data token lives when the request does not say, and at most. */
 export const ADMIN_DATA_TOKEN_DEFAULT_DAYS = 30
 export const ADMIN_DATA_TOKEN_MAX_DAYS = 90
 const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Every token read that is returned to a caller also reads the owner fields its status needs. */
+const WITH_OWNER = { user: { select: { authGeneration: true, isActive: true } } } as const
+
+type TokenRowWithOwner = ApiTokenStatusToken & {
+  userId: string
+  organizationId: string | null
+  user: ApiTokenStatusOwner
+}
+
+/** A token row as the API returns it: the row, without its owner, plus its current status. */
+function toApiToken<T extends TokenRowWithOwner>(
+  row: T,
+  ownerIsMember: boolean,
+): Omit<T, 'user'> & { status: ApiTokenStatus } {
+  const { user, ...token } = row
+  return { ...token, status: apiTokenStatus(token, user, ownerIsMember) }
+}
 
 /** What {@link ApiTokensService.mintAdminDataToken} is asked to mint. */
 export interface MintAdminDataTokenRequest {
@@ -86,6 +113,7 @@ export class ApiTokensService {
         lastUsedAt: null,
         revoked: false,
       },
+      include: WITH_OWNER,
     })
 
     // Log security event
@@ -103,7 +131,7 @@ export class ApiTokensService {
     // Return the plaintext token (only shown once!) and the token record
     return {
       token: tokenValue,
-      apiToken,
+      apiToken: await this.withStatus(apiToken),
     }
   }
 
@@ -157,6 +185,7 @@ export class ApiTokensService {
         lastUsedAt: null,
         revoked: false,
       },
+      include: WITH_OWNER,
     })
 
     await this.securityEvents.logEvent(userId, 'API_TOKEN_CREATED', {
@@ -172,17 +201,19 @@ export class ApiTokensService {
       `Admin data token minted for user ${userId}: ${apiToken.id} (${scopes.join(' ')}, ${days} days)`,
     )
 
-    return { token: tokenValue, apiToken }
+    return { token: tokenValue, apiToken: await this.withStatus(apiToken) }
   }
 
   /**
    * List all API tokens for a user (without token values)
    */
   async listApiTokens(userId: string): Promise<ApiToken[]> {
-    return this.data.apiToken.findMany({
+    const rows = await this.data.apiToken.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
+      include: WITH_OWNER,
     })
+    return this.withStatuses(rows)
   }
 
   /**
@@ -201,12 +232,13 @@ export class ApiTokensService {
     const revokedToken = await this.data.apiToken.update({
       where: { id: tokenId },
       data: { revoked: true },
+      include: WITH_OWNER,
     })
     await this.securityEvents.logEvent(token.userId, 'API_TOKEN_REVOKED', {
       metadata: { tokenId, tokenName: token.name, revokedBy: adminId },
     })
     this.logger.log(`API token ${tokenId} of user ${token.userId} revoked by admin ${adminId}`)
-    return revokedToken
+    return this.withStatus(revokedToken)
   }
 
   /**
@@ -230,6 +262,7 @@ export class ApiTokensService {
     const revokedToken = await this.data.apiToken.update({
       where: { id: tokenId },
       data: { revoked: true },
+      include: WITH_OWNER,
     })
 
     // Log security event
@@ -239,7 +272,7 @@ export class ApiTokensService {
 
     this.logger.log(`API token revoked for user ${userId}: ${token.name}`)
 
-    return revokedToken
+    return this.withStatus(revokedToken)
   }
 
   /**
@@ -286,6 +319,7 @@ export class ApiTokensService {
         lastUsedAt: null,
         revoked: false,
       },
+      include: WITH_OWNER,
     })
 
     // Revoke old token unless keepOldTokenActive is true
@@ -311,7 +345,7 @@ export class ApiTokensService {
 
     return {
       token: newTokenValue,
-      apiToken: newApiToken,
+      apiToken: await this.withStatus(newApiToken),
     }
   }
 
@@ -342,26 +376,15 @@ export class ApiTokensService {
       return null
     }
 
-    // Issued under an earlier auth generation (the owner's credentials were reset or revoked since),
-    // or the owner's account is disabled.
-    if (apiToken.authGeneration !== apiToken.user.authGeneration || !apiToken.user.isActive) {
-      this.logger.warn(`API token no longer current for its owner: ${apiToken.id}`)
-      return null
-    }
-
-    // Check expiration
-    if (apiToken.expiresAt && apiToken.expiresAt < new Date()) {
-      this.logger.warn(`Expired API token used: ${apiToken.id}`)
-      return null
-    }
-
-    if (
-      apiToken.organizationId &&
-      !(await this.hasOrganizationMembership(apiToken.userId, apiToken.organizationId))
-    ) {
-      this.logger.warn(
-        `Organization-scoped API token no longer has a valid membership: ${apiToken.id}`,
-      )
+    // The same rules every returned token reports (apiTokenStatus): an older auth generation (the
+    // owner's credentials were reset or revoked since), a disabled owner, past expiry, or an
+    // organization the owner has left.
+    const ownerIsMember =
+      !apiToken.organizationId ||
+      (await this.hasOrganizationMembership(apiToken.userId, apiToken.organizationId))
+    const status = apiTokenStatus(apiToken, apiToken.user, ownerIsMember)
+    if (status !== ApiTokenStatus.ACTIVE) {
+      this.logger.warn(`API token refused (${status}): ${apiToken.id}`)
       return null
     }
 
@@ -401,6 +424,32 @@ export class ApiTokensService {
     if (!(await this.hasOrganizationMembership(userId, organizationId))) {
       throw new ForbiddenException('You are not a member of this organization')
     }
+  }
+
+  /** {@link withStatuses} for one row. */
+  private async withStatus<T extends TokenRowWithOwner>(row: T) {
+    const [token] = await this.withStatuses([row])
+    return token
+  }
+
+  /**
+   * Rows as the API returns them, each with its status. Membership of every organization-scoped
+   * row is read in one query, by the same rule validateApiToken applies.
+   */
+  private async withStatuses<T extends TokenRowWithOwner>(rows: T[]) {
+    const scoped = rows.filter(row => row.organizationId)
+    const memberships = scoped.length
+      ? await this.data.organizationMember.findMany({
+          where: {
+            OR: scoped.map(row => ({ userId: row.userId, organizationId: row.organizationId! })),
+          },
+          select: { userId: true, organizationId: true },
+        })
+      : []
+    const member = new Set(memberships.map(m => `${m.userId} ${m.organizationId}`))
+    return rows.map(row =>
+      toApiToken(row, !row.organizationId || member.has(`${row.userId} ${row.organizationId}`)),
+    )
   }
 
   private async hasOrganizationMembership(

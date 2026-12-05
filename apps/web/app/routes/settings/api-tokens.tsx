@@ -15,7 +15,13 @@ import {
 import { useGlobalCtx } from '@nestled-template/web'
 import { useMutation, useReadQuery } from '@apollo/client/react'
 import { AdminDataTokenCard } from './_admin-data-token'
-import { CreateTokenModal, McpSetupCards, NewTokenDisplay, TokenMeta } from './_mcp-shared'
+import {
+  CreateTokenModal,
+  McpSetupCards,
+  NewTokenDisplay,
+  TokenMeta,
+  TokenStatusBadge,
+} from './_mcp-shared'
 
 const AVAILABLE_TOOLS = [
   { name: 'get_profile', description: 'Read the authenticated user profile' },
@@ -48,7 +54,8 @@ export default function ApiTokensSettings() {
   )
 
   const personalTokens = tokens.filter(token => !token.organizationId)
-  const activeTokens = personalTokens.filter(token => !token.revoked)
+  // Unrevoked, so still revocable; a token the API would refuse carries a TokenStatusBadge.
+  const liveTokens = personalTokens.filter(token => !token.revoked)
   const revokedTokens = personalTokens.filter(token => token.revoked)
 
   const handleGenerate = useCallback(
@@ -127,18 +134,16 @@ export default function ApiTokensSettings() {
 
       <div className="mb-6 rounded-xl border border-zinc-200 bg-white dark:border-white/10 dark:bg-white/5">
         <div className="border-b border-zinc-200 p-4 dark:border-white/10">
-          <h3 className="text-base font-semibold text-zinc-900 dark:text-white">Active Tokens</h3>
+          <h3 className="text-base font-semibold text-zinc-900 dark:text-white">Tokens</h3>
         </div>
         <div className="divide-y divide-zinc-200 dark:divide-white/10">
-          {activeTokens.length === 0 ? (
+          {liveTokens.length === 0 ? (
             <div className="p-8 text-center">
               <KeyIcon className="mx-auto mb-3 h-10 w-10 text-zinc-400" />
-              <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                No active personal API tokens.
-              </p>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400">No personal API tokens.</p>
             </div>
           ) : (
-            activeTokens.map(token => (
+            liveTokens.map(token => (
               <div key={token.id} className="flex items-center justify-between gap-4 p-4">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">
@@ -150,6 +155,7 @@ export default function ApiTokensSettings() {
                           : 'Admin data: read'}
                       </span>
                     )}
+                    <TokenStatusBadge status={token.status} />
                   </p>
                   <TokenMeta token={token} />
                 </div>
