@@ -52,8 +52,10 @@ export function apiTokenStatus(
   now: Date = new Date(),
 ): ApiTokenStatus {
   if (token.revoked) return ApiTokenStatus.REVOKED
-  if (token.authGeneration !== owner.authGeneration) return ApiTokenStatus.SUPERSEDED
+  // Before the generation check: disabling an account also bumps its auth generation, so a disabled
+  // owner's tokens would otherwise read as "credentials reset".
   if (!owner.isActive) return ApiTokenStatus.OWNER_INACTIVE
+  if (token.authGeneration !== owner.authGeneration) return ApiTokenStatus.SUPERSEDED
   if (token.expiresAt && token.expiresAt < now) return ApiTokenStatus.EXPIRED
   if (token.organizationId && !ownerIsMember) return ApiTokenStatus.NOT_A_MEMBER
   return ApiTokenStatus.ACTIVE
