@@ -1,4 +1,5 @@
 import { Field, GraphQLISODateTime, ObjectType } from '@nestjs/graphql'
+import { ApiTokenStatus } from './api-token-status'
 
 /**
  * An API token as the API returns it. Hand-written because ApiToken is `@skipCrud` (generated CRUD
@@ -30,6 +31,10 @@ export class ApiToken {
 
   @Field()
   revoked!: boolean
+
+  /** Whether the token is accepted right now; read this, not `revoked`, to call a token active. */
+  @Field(() => ApiTokenStatus)
+  status!: ApiTokenStatus
 
   @Field(() => String, { nullable: true })
   organizationId?: string | null

@@ -14,7 +14,13 @@ import {
 } from '@nestled-template/shared/sdk'
 import { useGlobalCtx } from '@nestled-template/web'
 import { useMutation, useReadQuery } from '@apollo/client/react'
-import { CreateTokenModal, McpSetupCards, NewTokenDisplay, TokenMeta } from './_mcp-shared'
+import {
+  CreateTokenModal,
+  McpSetupCards,
+  NewTokenDisplay,
+  TokenMeta,
+  TokenStatusBadge,
+} from './_mcp-shared'
 
 const AVAILABLE_TOOLS = [
   { name: 'get_profile', description: 'Read the authenticated user profile' },
@@ -53,7 +59,8 @@ export default function AiSettingsPage() {
 
   const tokens = data?.listApiTokens || []
   const orgTokens = tokens.filter(token => token.organizationId === activeOrganization?.id)
-  const activeTokens = orgTokens.filter(token => !token.revoked)
+  // Unrevoked, so still revocable; a token the API would refuse carries a TokenStatusBadge.
+  const liveTokens = orgTokens.filter(token => !token.revoked)
 
   const activeOrganizationId = activeOrganization?.id
 
@@ -168,22 +175,23 @@ export default function AiSettingsPage() {
                   MCP Tokens
                 </h3>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                  Active tokens for {activeOrganization.name}.
+                  Tokens for {activeOrganization.name}.
                 </p>
               </div>
             </div>
             <div className="divide-y divide-zinc-200 dark:divide-white/10">
-              {activeTokens.length === 0 ? (
+              {liveTokens.length === 0 ? (
                 <div className="p-8 text-center">
                   <KeyIcon className="mx-auto mb-3 h-10 w-10 text-zinc-400" />
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400">No active MCP tokens.</p>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400">No MCP tokens.</p>
                 </div>
               ) : (
-                activeTokens.map(token => (
+                liveTokens.map(token => (
                   <div key={token.id} className="flex items-center justify-between gap-4 p-4">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">
                         {token.name}
+                        <TokenStatusBadge status={token.status} />
                       </p>
                       <TokenMeta token={token} />
                     </div>

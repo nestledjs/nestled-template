@@ -133,7 +133,7 @@ describe('ApiTokensSettings', () => {
 
   it('shows empty state when no active tokens', () => {
     renderPage()
-    expect(screen.getByText('No active personal API tokens.')).toBeInTheDocument()
+    expect(screen.getByText('No personal API tokens.')).toBeInTheDocument()
   })
 
   it('renders active tokens', () => {

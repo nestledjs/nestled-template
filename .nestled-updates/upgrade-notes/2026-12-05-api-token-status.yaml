@@ -1,0 +1,86 @@
+id: 2026-12-05-api-token-status
+title: >-
+  API tokens report whether they work (`status`), so token lists stop calling expired, superseded
+  or out-of-organization tokens active
+priority: normal
+area: api
+type: correctness
+delivery: code-patch
+applyAfter: [2026-12-04-mcp-0-4-1-read-only-foreign-keys]
+
+intent: >
+  The admin user API tokens panel (apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx)
+  counted `tokens.filter(token => !token.revoked)` as active. `ApiTokensService.validateApiToken`
+  refuses more than revoked tokens: a token past `expiresAt`, a token issued under an earlier auth
+  generation (the owner's credentials were reset or all their tokens revoked since), a token whose
+  owner is disabled, and an organization-scoped token whose owner has left that organization. Admin
+  data tokens always expire, so the panel could report working admin credentials when none were
+  left. The user's own Settings > API Tokens ("Active Tokens") and Settings > AI ("Active tokens
+  for …") lists had the same `!revoked` filter.
+
+  The API now computes the answer itself. `apiTokenStatus(token, owner)` in
+  libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts returns ACTIVE, REVOKED,
+  EXPIRED, SUPERSEDED, OWNER_INACTIVE or NOT_A_MEMBER. It is pure: the caller passes whether the
+  owner still belongs to the token's organization. `validateApiToken` refuses every token it does
+  not call ACTIVE (its separate membership check is folded in), so what a list reports and what
+  validation accepts cannot drift. The GraphQL `ApiToken` type has a new non-null
+  `status: ApiTokenStatus!` field. Every service method that returns a token (list, generate, mint,
+  rotate, revoke, admin revoke) reads the owner's `authGeneration` and `isActive` with
+  `include: WITH_OWNER` and maps the rows through `withStatuses`, which reads the memberships of all
+  organization-scoped rows in one `organizationMember.findMany`. The `ApiTokenList` SDK fragment
+  selects `status`. apps/web/app/routes/settings/_mcp-shared.tsx exports `TokenStatusBadge`
+  ("Expired", "Credentials reset", "Owner disabled", "Left organization"). The admin panel counts
+  `status === ApiTokenStatus.Active` and shows the badge; the two settings lists show every
+  unrevoked token (so it can still be revoked) with the badge, under headings that no longer say
+  "active" ("Tokens", "Tokens for …", "No personal API tokens.", "No MCP tokens.").
+
+  If the project validates tokens with rules of its own (an extra version column, a different
+  owner check), put those rules into `apiTokenStatus` rather than leaving them only in
+  `validateApiToken`; the point is one function both paths use. Regenerate api-schema.graphql and
+  the SDK with the project's usual command.
+
+why: >
+  An admin reading "2 active" for a user whose tokens had all expired or been invalidated by a
+  password reset would believe live credentials exist (or miss that a needed one has lapsed). The
+  count should mean exactly what the API will accept.
+
+affectedPaths:
+  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token.output.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/dto/index.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
+  - libs/shared/sdk/src/graphql/api-token/api-token-fragments.graphql
+  - apps/web/app/routes/settings/_mcp-shared.tsx
+  - apps/web/app/routes/settings/api-tokens.tsx
+  - apps/web/app/routes/settings/ai.tsx
+  - apps/web/tests/routes/settings/api-tokens.spec.tsx
+  - apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
+  - apps/web/tests/routes/admin/users/admin-user-api-tokens.spec.tsx
+
+skipIf:
+  - The project has no admin user API tokens panel and no ApiToken GraphQL type.
+
+verification:
+  - pnpm typecheck
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm nestled-doctor
+  - >-
+    Locally: in admin Users, a user with one live token and one expired token shows "1 active" and
+    the expired one is labelled "Expired"; after resetting that user's password every unrevoked token
+    shows "Credentials reset" and the count is 0.
+
+agentHints:
+  - >-
+    Specs that mock `data.apiToken.create/update/findMany` must now return the owner too (Prisma does
+    with `include: WITH_OWNER`); the template spec uses a small `owned(row)` helper. Exact
+    `toHaveBeenCalledWith` assertions on those calls gain `include`, and the spec's
+    `organizationMember` mock needs `findMany`.
+  - >-
+    `status` is non-null. Any project-specific resolver or field that returns an `ApiToken` (for
+    example a `User.apiTokens` relation, or a custom token mutation) must read the owner with
+    `include: WITH_OWNER` and go through the service's `withStatuses`, or it fails at runtime with
+    "Cannot return null for non-nullable field ApiToken.status". grep the API for `=> ApiToken` and
+    `=> [ApiToken]` before you finish.
