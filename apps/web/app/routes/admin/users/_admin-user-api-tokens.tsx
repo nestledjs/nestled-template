@@ -3,11 +3,13 @@ import { useMutation, useQuery } from '@apollo/client/react'
 import {
   AdminApiTokens,
   AdminRevokeApiToken,
+  ApiTokenStatus,
   type AdminApiTokensQuery,
   type AdminApiTokensQueryVariables,
   type AdminRevokeApiTokenMutation,
   type AdminRevokeApiTokenMutationVariables,
 } from '@nestled-template/shared/sdk'
+import { TokenStatusBadge } from '../../settings/_mcp-shared'
 
 function formatDate(value?: string | null): string {
   return value ? new Date(value).toLocaleDateString() : 'never'
@@ -66,7 +68,7 @@ export function AdminUserApiTokens({ userId }: Readonly<{ userId: string }>) {
   return (
     <div>
       <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
-        API Tokens ({tokens.filter(token => !token.revoked).length} active)
+        API Tokens ({tokens.filter(token => token.status === ApiTokenStatus.Active).length} active)
       </p>
       {tokens.length === 0 ? (
         <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">No API tokens.</p>
@@ -88,6 +90,7 @@ export function AdminUserApiTokens({ userId }: Readonly<{ userId: string }>) {
                 </p>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   Last used {formatDate(token.lastUsedAt)} · expires {formatDate(token.expiresAt)}
+                  <TokenStatusBadge status={token.status} />
                 </p>
               </div>
               {token.revoked ? (

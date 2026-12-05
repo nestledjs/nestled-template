@@ -300,8 +300,18 @@ type ApiToken {
   organizationId: String
   revoked: Boolean!
   scopes: [String!]!
+  status: ApiTokenStatus!
   updatedAt: DateTime!
   userId: String!
+}
+
+enum ApiTokenStatus {
+  ACTIVE
+  EXPIRED
+  NOT_A_MEMBER
+  OWNER_INACTIVE
+  REVOKED
+  SUPERSEDED
 }
 
 type AuditLog {
