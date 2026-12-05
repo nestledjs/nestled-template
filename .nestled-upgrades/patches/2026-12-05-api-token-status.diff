@@ -1,0 +1,1378 @@
+diff --git a/.nestled-updates/upgrade-notes/2026-12-05-api-token-status.yaml b/.nestled-updates/upgrade-notes/2026-12-05-api-token-status.yaml
+new file mode 100644
+index 0000000..f46e638
+--- /dev/null
++++ b/.nestled-updates/upgrade-notes/2026-12-05-api-token-status.yaml
+@@ -0,0 +1,89 @@
++id: 2026-12-05-api-token-status
++title: >-
++  API tokens report whether they work (`status`), so token lists stop calling expired, superseded
++  or out-of-organization tokens active
++priority: normal
++area: api
++type: correctness
++delivery: code-patch
++applyAfter: [2026-12-04-mcp-0-4-1-read-only-foreign-keys]
++
++intent: >
++  The admin user API tokens panel (apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx)
++  counted `tokens.filter(token => !token.revoked)` as active. `ApiTokensService.validateApiToken`
++  refuses more than revoked tokens: a token past `expiresAt`, a token issued under an earlier auth
++  generation (the owner's credentials were reset or all their tokens revoked since), a token whose
++  owner is disabled, and an organization-scoped token whose owner has left that organization. Admin
++  data tokens always expire, so the panel could report working admin credentials when none were
++  left. The user's own Settings > API Tokens ("Active Tokens") and Settings > AI ("Active tokens
++  for …") lists had the same `!revoked` filter.
++
++  The API now computes the answer itself. `apiTokenStatus(token, owner)` in
++  libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts returns ACTIVE, REVOKED,
++  EXPIRED, SUPERSEDED, OWNER_INACTIVE or NOT_A_MEMBER. It is pure: the caller passes whether the
++  owner still belongs to the token's organization. `validateApiToken` refuses every token it does
++  not call ACTIVE (its separate membership check is folded in), so what a list reports and what
++  validation accepts cannot drift. The GraphQL `ApiToken` type has a new non-null
++  `status: ApiTokenStatus!` field. Every service method that returns a token (list, generate, mint,
++  rotate, revoke, admin revoke) reads the owner's `authGeneration` and `isActive` with
++  `include: WITH_OWNER` and maps the rows through `withStatuses`, which reads the memberships of all
++  organization-scoped rows in one `organizationMember.findMany`. The `ApiTokenList` SDK fragment
++  selects `status`. apps/web/app/routes/settings/_mcp-shared.tsx exports `TokenStatusBadge`
++  ("Expired", "Credentials reset", "Owner disabled", "Left organization"). The admin panel counts
++  `status === ApiTokenStatus.Active` and shows the badge; the two settings lists show every
++  unrevoked token (so it can still be revoked) with the badge, under headings that no longer say
++  "active" ("Tokens", "Tokens for …", "No personal API tokens.", "No MCP tokens.").
++
++  If the project validates tokens with rules of its own (an extra version column, a different
++  owner check), put those rules into `apiTokenStatus` rather than leaving them only in
++  `validateApiToken`; the point is one function both paths use. Regenerate api-schema.graphql and
++  the SDK with the project's usual command.
++
++why: >
++  An admin reading "2 active" for a user whose tokens had all expired or been invalidated by a
++  password reset would believe live credentials exist (or miss that a needed one has lapsed). The
++  count should mean exactly what the API will accept.
++
++affectedPaths:
++  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
++  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
++  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token.output.ts
++  - libs/api/custom/src/lib/plugins/api-tokens/dto/index.ts
++  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
++  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
++  - libs/shared/sdk/src/graphql/api-token/api-token-fragments.graphql
++  - apps/web/app/routes/settings/_mcp-shared.tsx
++  - apps/web/app/routes/settings/api-tokens.tsx
++  - apps/web/app/routes/settings/ai.tsx
++  - apps/web/tests/routes/settings/api-tokens.spec.tsx
++  - apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
++  - apps/web/tests/routes/admin/users/admin-user-api-tokens.spec.tsx
++
++skipIf:
++  - The project has no admin user API tokens panel and no ApiToken GraphQL type.
++
++verification:
++  - pnpm typecheck
++  - pnpm exec nx test api-custom --skip-nx-cache
++  - pnpm exec nx test web --skip-nx-cache
++  - pnpm nestled-doctor
++  - >-
++    Locally: in admin Users, a user with one live token and one expired token shows "1 active" and
++    the expired one is labelled "Expired"; after resetting that user's password every unrevoked token
++    shows "Credentials reset" and the count is 0.
++
++agentHints:
++  - >-
++    Specs that mock `data.apiToken.create/update/findMany` must now return the owner too (Prisma does
++    with `include: WITH_OWNER`); the template spec uses a small `owned(row)` helper. Exact
++    `toHaveBeenCalledWith` assertions on those calls gain `include`, and the spec's
++    `organizationMember` mock needs `findMany`.
++  - >-
++    `status` is non-null. Any project-specific resolver or field that returns an `ApiToken` (for
++    example a `User.apiTokens` relation, or a custom token mutation) must set it, or it fails at
++    runtime with "Cannot return null for non-nullable field ApiToken.status". `withStatuses` and
++    `WITH_OWNER` are private to `ApiTokensService`: either return the token through a service method
++    (add a public one if needed), or compute `status` with the exported
++    `apiTokenStatus(token, owner, ownerIsMember)` after loading the owner's `authGeneration` and
++    `isActive` and, for an organization-scoped token, whether the owner is still a member. grep the API
++    for `=> ApiToken` and `=> [ApiToken]` before you finish.
+diff --git a/api-schema.graphql b/api-schema.graphql
+index 80017b1..81e2322 100644
+--- a/api-schema.graphql
++++ b/api-schema.graphql
+@@ -300,10 +300,20 @@ type ApiToken {
+   organizationId: String
+   revoked: Boolean!
+   scopes: [String!]!
++  status: ApiTokenStatus!
+   updatedAt: DateTime!
+   userId: String!
+ }
+ 
++enum ApiTokenStatus {
++  ACTIVE
++  EXPIRED
++  NOT_A_MEMBER
++  OWNER_INACTIVE
++  REVOKED
++  SUPERSEDED
++}
++
+ type AuditLog {
+   action: String!
+   changes: JSON
+diff --git a/apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx b/apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
+index 0b00da2..4e4b7dd 100644
+--- a/apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
++++ b/apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
+@@ -3,11 +3,13 @@ import { useMutation, useQuery } from '@apollo/client/react'
+ import {
+   AdminApiTokens,
+   AdminRevokeApiToken,
++  ApiTokenStatus,
+   type AdminApiTokensQuery,
+   type AdminApiTokensQueryVariables,
+   type AdminRevokeApiTokenMutation,
+   type AdminRevokeApiTokenMutationVariables,
+ } from '@nestled-template/shared/sdk'
++import { TokenStatusBadge } from '../../settings/_mcp-shared'
+ 
+ function formatDate(value?: string | null): string {
+   return value ? new Date(value).toLocaleDateString() : 'never'
+@@ -66,7 +68,7 @@ export function AdminUserApiTokens({ userId }: Readonly<{ userId: string }>) {
+   return (
+     <div>
+       <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
+-        API Tokens ({tokens.filter(token => !token.revoked).length} active)
++        API Tokens ({tokens.filter(token => token.status === ApiTokenStatus.Active).length} active)
+       </p>
+       {tokens.length === 0 ? (
+         <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">No API tokens.</p>
+@@ -88,6 +90,7 @@ export function AdminUserApiTokens({ userId }: Readonly<{ userId: string }>) {
+                 </p>
+                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                   Last used {formatDate(token.lastUsedAt)} · expires {formatDate(token.expiresAt)}
++                  <TokenStatusBadge status={token.status} />
+                 </p>
+               </div>
+               {token.revoked ? (
+diff --git a/apps/web/app/routes/settings/_mcp-shared.tsx b/apps/web/app/routes/settings/_mcp-shared.tsx
+index a2c4097..bddcd96 100644
+--- a/apps/web/app/routes/settings/_mcp-shared.tsx
++++ b/apps/web/app/routes/settings/_mcp-shared.tsx
+@@ -2,6 +2,7 @@ import { useState } from 'react'
+ import type { FormEvent } from 'react'
+ import { ClipboardIcon, XMarkIcon } from '@heroicons/react/24/outline'
+ import { CheckIcon } from '@heroicons/react/24/solid'
++import { ApiTokenStatus } from '@nestled-template/shared/sdk'
+ 
+ /** The API origin from a configured API URL, which may end in `/graphql` or `/api`. */
+ export function toApiBase(apiUrl: string | undefined): string {
+@@ -42,6 +43,28 @@ interface TokenMetaData {
+   expiresAt?: string | null
+ }
+ 
++/**
++ * Why an unrevoked token no longer works. The API computes `status` with the rules it applies when
++ * the token is presented, so read it rather than `revoked` to call a token active.
++ */
++const NOT_WORKING_LABEL: Partial<Record<ApiTokenStatus, string>> = {
++  [ApiTokenStatus.Expired]: 'Expired',
++  [ApiTokenStatus.Superseded]: 'Credentials reset',
++  [ApiTokenStatus.OwnerInactive]: 'Owner disabled',
++  [ApiTokenStatus.NotAMember]: 'Left organization',
++}
++
++/** A label on an unrevoked token the API would refuse; nothing for a working or revoked one. */
++export function TokenStatusBadge({ status }: Readonly<{ status?: ApiTokenStatus | null }>) {
++  const label = status ? NOT_WORKING_LABEL[status] : undefined
++  if (!label) return null
++  return (
++    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
++      {label}
++    </span>
++  )
++}
++
+ export function TokenMeta({ token }: Readonly<{ token: TokenMetaData }>) {
+   const createdAt = formatDate(token.createdAt)
+   const lastUsedAt = formatDate(token.lastUsedAt)
+diff --git a/apps/web/app/routes/settings/ai.tsx b/apps/web/app/routes/settings/ai.tsx
+index 794035d..167228f 100644
+--- a/apps/web/app/routes/settings/ai.tsx
++++ b/apps/web/app/routes/settings/ai.tsx
+@@ -14,7 +14,13 @@ import {
+ } from '@nestled-template/shared/sdk'
+ import { useGlobalCtx } from '@nestled-template/web'
+ import { useMutation, useReadQuery } from '@apollo/client/react'
+-import { CreateTokenModal, McpSetupCards, NewTokenDisplay, TokenMeta } from './_mcp-shared'
++import {
++  CreateTokenModal,
++  McpSetupCards,
++  NewTokenDisplay,
++  TokenMeta,
++  TokenStatusBadge,
++} from './_mcp-shared'
+ 
+ const AVAILABLE_TOOLS = [
+   { name: 'get_profile', description: 'Read the authenticated user profile' },
+@@ -53,7 +59,8 @@ export default function AiSettingsPage() {
+ 
+   const tokens = data?.listApiTokens || []
+   const orgTokens = tokens.filter(token => token.organizationId === activeOrganization?.id)
+-  const activeTokens = orgTokens.filter(token => !token.revoked)
++  // Unrevoked, so still revocable; a token the API would refuse carries a TokenStatusBadge.
++  const liveTokens = orgTokens.filter(token => !token.revoked)
+ 
+   const activeOrganizationId = activeOrganization?.id
+ 
+@@ -168,22 +175,23 @@ export default function AiSettingsPage() {
+                   MCP Tokens
+                 </h3>
+                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+-                  Active tokens for {activeOrganization.name}.
++                  Tokens for {activeOrganization.name}.
+                 </p>
+               </div>
+             </div>
+             <div className="divide-y divide-zinc-200 dark:divide-white/10">
+-              {activeTokens.length === 0 ? (
++              {liveTokens.length === 0 ? (
+                 <div className="p-8 text-center">
+                   <KeyIcon className="mx-auto mb-3 h-10 w-10 text-zinc-400" />
+-                  <p className="text-sm text-zinc-600 dark:text-zinc-400">No active MCP tokens.</p>
++                  <p className="text-sm text-zinc-600 dark:text-zinc-400">No MCP tokens.</p>
+                 </div>
+               ) : (
+-                activeTokens.map(token => (
++                liveTokens.map(token => (
+                   <div key={token.id} className="flex items-center justify-between gap-4 p-4">
+                     <div className="min-w-0 flex-1">
+                       <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">
+                         {token.name}
++                        <TokenStatusBadge status={token.status} />
+                       </p>
+                       <TokenMeta token={token} />
+                     </div>
+diff --git a/apps/web/app/routes/settings/api-tokens.tsx b/apps/web/app/routes/settings/api-tokens.tsx
+index 7b71a6e..46e8735 100644
+--- a/apps/web/app/routes/settings/api-tokens.tsx
++++ b/apps/web/app/routes/settings/api-tokens.tsx
+@@ -15,7 +15,13 @@ import {
+ import { useGlobalCtx } from '@nestled-template/web'
+ import { useMutation, useReadQuery } from '@apollo/client/react'
+ import { AdminDataTokenCard } from './_admin-data-token'
+-import { CreateTokenModal, McpSetupCards, NewTokenDisplay, TokenMeta } from './_mcp-shared'
++import {
++  CreateTokenModal,
++  McpSetupCards,
++  NewTokenDisplay,
++  TokenMeta,
++  TokenStatusBadge,
++} from './_mcp-shared'
+ 
+ const AVAILABLE_TOOLS = [
+   { name: 'get_profile', description: 'Read the authenticated user profile' },
+@@ -48,7 +54,8 @@ export default function ApiTokensSettings() {
+   )
+ 
+   const personalTokens = tokens.filter(token => !token.organizationId)
+-  const activeTokens = personalTokens.filter(token => !token.revoked)
++  // Unrevoked, so still revocable; a token the API would refuse carries a TokenStatusBadge.
++  const liveTokens = personalTokens.filter(token => !token.revoked)
+   const revokedTokens = personalTokens.filter(token => token.revoked)
+ 
+   const handleGenerate = useCallback(
+@@ -127,18 +134,16 @@ export default function ApiTokensSettings() {
+ 
+       <div className="mb-6 rounded-xl border border-zinc-200 bg-white dark:border-white/10 dark:bg-white/5">
+         <div className="border-b border-zinc-200 p-4 dark:border-white/10">
+-          <h3 className="text-base font-semibold text-zinc-900 dark:text-white">Active Tokens</h3>
++          <h3 className="text-base font-semibold text-zinc-900 dark:text-white">Tokens</h3>
+         </div>
+         <div className="divide-y divide-zinc-200 dark:divide-white/10">
+-          {activeTokens.length === 0 ? (
++          {liveTokens.length === 0 ? (
+             <div className="p-8 text-center">
+               <KeyIcon className="mx-auto mb-3 h-10 w-10 text-zinc-400" />
+-              <p className="text-sm text-zinc-600 dark:text-zinc-400">
+-                No active personal API tokens.
+-              </p>
++              <p className="text-sm text-zinc-600 dark:text-zinc-400">No personal API tokens.</p>
+             </div>
+           ) : (
+-            activeTokens.map(token => (
++            liveTokens.map(token => (
+               <div key={token.id} className="flex items-center justify-between gap-4 p-4">
+                 <div className="min-w-0 flex-1">
+                   <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">
+@@ -150,6 +155,7 @@ export default function ApiTokensSettings() {
+                           : 'Admin data: read'}
+                       </span>
+                     )}
++                    <TokenStatusBadge status={token.status} />
+                   </p>
+                   <TokenMeta token={token} />
+                 </div>
+diff --git a/apps/web/tests/routes/admin/users/admin-user-api-tokens.spec.tsx b/apps/web/tests/routes/admin/users/admin-user-api-tokens.spec.tsx
+index 6bf44ec..c73c8ac 100644
+--- a/apps/web/tests/routes/admin/users/admin-user-api-tokens.spec.tsx
++++ b/apps/web/tests/routes/admin/users/admin-user-api-tokens.spec.tsx
+@@ -21,16 +21,33 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
+ })
+ 
+ const tokens = [
+-  { id: 'tok-1', name: 'CI', revoked: false, scopes: [], lastUsedAt: null, expiresAt: null },
++  {
++    id: 'tok-1',
++    name: 'CI',
++    revoked: false,
++    status: 'ACTIVE',
++    scopes: [],
++    lastUsedAt: null,
++    expiresAt: null,
++  },
+   {
+     id: 'tok-2',
+     name: 'Admin',
+     revoked: false,
++    status: 'ACTIVE',
+     scopes: ['admin:data'],
+     lastUsedAt: null,
+     expiresAt: null,
+   },
+-  { id: 'tok-3', name: 'Old', revoked: true, scopes: [], lastUsedAt: null, expiresAt: null },
++  {
++    id: 'tok-3',
++    name: 'Old',
++    revoked: true,
++    status: 'REVOKED',
++    scopes: [],
++    lastUsedAt: null,
++    expiresAt: null,
++  },
+ ]
+ 
+ describe('AdminUserApiTokens', () => {
+@@ -52,6 +69,41 @@ describe('AdminUserApiTokens', () => {
+     expect(screen.getByText('Revoked')).toBeTruthy()
+   })
+ 
++  it('counts only tokens the API calls ACTIVE, and says why an unrevoked one no longer works', () => {
++    mockUseQuery.mockReturnValue({
++      data: {
++        adminApiTokens: [
++          ...tokens,
++          {
++            id: 'tok-4',
++            name: 'Lapsed',
++            revoked: false,
++            status: 'EXPIRED',
++            scopes: ['admin:data'],
++            lastUsedAt: null,
++            expiresAt: '2026-01-01T00:00:00.000Z',
++          },
++          {
++            id: 'tok-5',
++            name: 'Before reset',
++            revoked: false,
++            status: 'SUPERSEDED',
++            scopes: [],
++            lastUsedAt: null,
++            expiresAt: null,
++          },
++        ],
++      },
++      loading: false,
++    })
++    render(<AdminUserApiTokens userId="user-2" />)
++    expect(screen.getByText('API Tokens (2 active)')).toBeTruthy()
++    expect(screen.getByText('Expired')).toBeTruthy()
++    expect(screen.getByText('Credentials reset')).toBeTruthy()
++    // Not working, but not revoked either: revoking it still tidies it away.
++    expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(4)
++  })
++
+   it('revokes after confirmation and refetches the list', async () => {
+     mockRevoke.mockResolvedValue({})
+     render(<AdminUserApiTokens userId="user-2" />)
+diff --git a/apps/web/tests/routes/settings/api-tokens.spec.tsx b/apps/web/tests/routes/settings/api-tokens.spec.tsx
+index 9fa5350..b773c3e 100644
+--- a/apps/web/tests/routes/settings/api-tokens.spec.tsx
++++ b/apps/web/tests/routes/settings/api-tokens.spec.tsx
+@@ -133,7 +133,7 @@ describe('ApiTokensSettings', () => {
+ 
+   it('shows empty state when no active tokens', () => {
+     renderPage()
+-    expect(screen.getByText('No active personal API tokens.')).toBeInTheDocument()
++    expect(screen.getByText('No personal API tokens.')).toBeInTheDocument()
+   })
+ 
+   it('renders active tokens', () => {
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts b/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
+index 239ae75..23e8d85 100644
+--- a/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
+@@ -3,8 +3,17 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common'
+ import { ApiTokensService } from './api-tokens.service'
+ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+ import { SecurityEventsService } from '../security/security-events.service'
+-import { GenerateApiTokenInput, RotateApiTokenInput } from './dto'
++import { ApiTokenStatus, GenerateApiTokenInput, RotateApiTokenInput } from './dto'
+ import { createHash } from 'node:crypto'
++/** A token row as Prisma returns it when the service includes the owner (WITH_OWNER). */
++const INCLUDE_OWNER = { user: { select: { authGeneration: true, isActive: true } } }
++
++function owned<T>(row: T): T {
++  return row && typeof row === 'object'
++    ? ({ authGeneration: 0, ...row, user: { authGeneration: 0, isActive: true } } as T)
++    : row
++}
++
+ describe('ApiTokensService', () => {
+   // The token owner's row, as validateApiToken loads it with the token.
+   const currentOwner = { authGeneration: 0, isActive: true }
+@@ -22,6 +31,7 @@ describe('ApiTokensService', () => {
+       },
+       organizationMember: {
+         findFirst: jest.fn(),
++        findMany: jest.fn().mockResolvedValue([]),
+       },
+       user: {
+         findUnique: jest.fn().mockResolvedValue({ authGeneration: 0 }),
+@@ -47,7 +57,7 @@ describe('ApiTokensService', () => {
+   })
+   describe('Token Generation', () => {
+     it('binds a token to a resource when asked, and records it', async () => {
+-      mockData.apiToken.create.mockResolvedValue({ id: 'token-123' } as any)
++      mockData.apiToken.create.mockResolvedValue(owned({ id: 'token-123' } as any))
+ 
+       await service.generateApiToken('user-123', { name: 'MCP' } as GenerateApiTokenInput, 0, {
+         resource: 'https://api.example.com/api/mcp',
+@@ -83,11 +93,16 @@ describe('ApiTokensService', () => {
+         createdAt: new Date(),
+         updatedAt: new Date(),
+       }
+-      mockData.apiToken.create.mockResolvedValue(mockApiToken as any)
++      mockData.apiToken.create.mockResolvedValue(owned(mockApiToken as any))
+       const result = await service.generateApiToken(userId, input)
+       expect(result.token).toBeDefined()
+       expect(result.token).toHaveLength(64) // 32 bytes = 64 hex chars
+-      expect(result.apiToken).toEqual(mockApiToken)
++      // Its fixture's expiresAt (2025-12-31) has passed, so the token is reported as expired.
++      expect(result.apiToken).toEqual({
++        ...mockApiToken,
++        authGeneration: 0,
++        status: ApiTokenStatus.EXPIRED,
++      })
+       expect(mockData.apiToken.create).toHaveBeenCalledWith({
+         data: {
+           name: 'Production API Token',
+@@ -101,6 +116,7 @@ describe('ApiTokensService', () => {
+           lastUsedAt: null,
+           revoked: false,
+         },
++        include: INCLUDE_OWNER,
+       })
+       expect(mockSecurityEvents.logEvent).toHaveBeenCalledWith(userId, 'API_TOKEN_CREATED', {
+         metadata: {
+@@ -130,11 +146,18 @@ describe('ApiTokensService', () => {
+       }
+ 
+       mockData.organizationMember.findFirst.mockResolvedValue({ id: 'member-123' })
+-      mockData.apiToken.create.mockResolvedValue(mockApiToken as any)
++      mockData.organizationMember.findMany.mockResolvedValue([
++        { userId, organizationId: 'org-123' },
++      ])
++      mockData.apiToken.create.mockResolvedValue(owned(mockApiToken as any))
+ 
+       const result = await service.generateApiToken(userId, input)
+ 
+-      expect(result.apiToken).toEqual(mockApiToken)
++      expect(result.apiToken).toEqual({
++        ...mockApiToken,
++        authGeneration: 0,
++        status: ApiTokenStatus.ACTIVE,
++      })
+       expect(mockData.organizationMember.findFirst).toHaveBeenCalledWith({
+         where: { userId, organizationId: 'org-123' },
+         select: { id: true },
+@@ -170,15 +193,19 @@ describe('ApiTokensService', () => {
+       const input: GenerateApiTokenInput = {
+         name: 'Test Token',
+       }
+-      mockData.apiToken.create.mockResolvedValue({
+-        id: 'token-1',
+-        tokenHash: 'hash-1',
+-      } as any)
++      mockData.apiToken.create.mockResolvedValue(
++        owned({
++          id: 'token-1',
++          tokenHash: 'hash-1',
++        } as any),
++      )
+       const result1 = await service.generateApiToken(userId, input)
+-      mockData.apiToken.create.mockResolvedValue({
+-        id: 'token-2',
+-        tokenHash: 'hash-2',
+-      } as any)
++      mockData.apiToken.create.mockResolvedValue(
++        owned({
++          id: 'token-2',
++          tokenHash: 'hash-2',
++        } as any),
++      )
+       const result2 = await service.generateApiToken(userId, input)
+       expect(result1.token).not.toEqual(result2.token)
+     })
+@@ -187,10 +214,12 @@ describe('ApiTokensService', () => {
+       const input: GenerateApiTokenInput = {
+         name: 'Test Token',
+       }
+-      mockData.apiToken.create.mockResolvedValue({
+-        id: 'token-123',
+-        tokenHash: 'stored-hash',
+-      } as any)
++      mockData.apiToken.create.mockResolvedValue(
++        owned({
++          id: 'token-123',
++          tokenHash: 'stored-hash',
++        } as any),
++      )
+       const result = await service.generateApiToken(userId, input)
+       // tokenHash carries @graphqlOmit, so it is not in the GraphQL schema and cannot be queried.
+       // The stored value is still asserted here, since that is the property that matters.
+@@ -219,12 +248,15 @@ describe('ApiTokensService', () => {
+           createdAt: new Date(),
+         },
+       ]
+-      mockData.apiToken.findMany.mockResolvedValue(mockTokens as any)
++      mockData.apiToken.findMany.mockResolvedValue(mockTokens.map(owned) as any)
+       const result = await service.listApiTokens(userId)
+-      expect(result).toEqual(mockTokens)
++      expect(result).toEqual(
++        mockTokens.map(token => ({ ...token, authGeneration: 0, status: ApiTokenStatus.ACTIVE })),
++      )
+       expect(mockData.apiToken.findMany).toHaveBeenCalledWith({
+         where: { userId },
+         orderBy: { createdAt: 'desc' },
++        include: INCLUDE_OWNER,
+       })
+     })
+     it('should return empty array when user has no tokens', async () => {
+@@ -248,12 +280,13 @@ describe('ApiTokensService', () => {
+         revoked: true,
+       }
+       mockData.apiToken.findUnique.mockResolvedValue(mockToken as any)
+-      mockData.apiToken.update.mockResolvedValue(revokedToken as any)
++      mockData.apiToken.update.mockResolvedValue(owned(revokedToken as any))
+       const result = await service.revokeApiToken(userId, tokenId)
+       expect(result.revoked).toBe(true)
+       expect(mockData.apiToken.update).toHaveBeenCalledWith({
+         where: { id: tokenId },
+         data: { revoked: true },
++        include: INCLUDE_OWNER,
+       })
+       expect(mockSecurityEvents.logEvent).toHaveBeenCalledWith(userId, 'API_TOKEN_REVOKED', {
+         metadata: { tokenId, tokenName: 'Test Token' },
+@@ -302,8 +335,8 @@ describe('ApiTokensService', () => {
+         organizationId: null,
+         resource: 'https://api.example.com/api/mcp',
+       } as any)
+-      mockData.apiToken.create.mockResolvedValue({ id: 'new-token-456' } as any)
+-      mockData.apiToken.update.mockResolvedValue({} as any)
++      mockData.apiToken.create.mockResolvedValue(owned({ id: 'new-token-456' } as any))
++      mockData.apiToken.update.mockResolvedValue(owned({} as any))
+ 
+       await service.rotateApiToken(
+         'user-123',
+@@ -341,8 +374,8 @@ describe('ApiTokensService', () => {
+         revoked: false,
+       }
+       mockData.apiToken.findUnique.mockResolvedValue(oldToken as any)
+-      mockData.apiToken.create.mockResolvedValue(newToken as any)
+-      mockData.apiToken.update.mockResolvedValue({ ...oldToken, revoked: true } as any)
++      mockData.apiToken.create.mockResolvedValue(owned(newToken as any))
++      mockData.apiToken.update.mockResolvedValue(owned({ ...oldToken, revoked: true } as any))
+       const result = await service.rotateApiToken(userId, input)
+       expect(result.token).toBeDefined()
+       expect(result.token).toHaveLength(64)
+@@ -351,6 +384,7 @@ describe('ApiTokensService', () => {
+         data: expect.objectContaining({
+           organizationId: 'org-123',
+         }),
++        include: INCLUDE_OWNER,
+       })
+       // Old token should be revoked
+       expect(mockData.apiToken.update).toHaveBeenCalledWith({
+@@ -380,10 +414,12 @@ describe('ApiTokensService', () => {
+         revoked: false,
+       }
+       mockData.apiToken.findUnique.mockResolvedValue(oldToken as any)
+-      mockData.apiToken.create.mockResolvedValue({
+-        id: 'new-token-456',
+-        name: 'Production Token',
+-      } as any)
++      mockData.apiToken.create.mockResolvedValue(
++        owned({
++          id: 'new-token-456',
++          name: 'Production Token',
++        } as any),
++      )
+       await service.rotateApiToken(userId, input)
+       // Old token should NOT be revoked
+       expect(mockData.apiToken.update).not.toHaveBeenCalled()
+@@ -416,7 +452,7 @@ describe('ApiTokensService', () => {
+         revoked: false,
+         expiresAt: null,
+       } as any)
+-      mockData.apiToken.update.mockResolvedValue({} as any)
++      mockData.apiToken.update.mockResolvedValue(owned({} as any))
+ 
+       await expect(service.validateApiToken('a'.repeat(64))).resolves.toEqual({
+         userId: 'user-123',
+@@ -427,12 +463,13 @@ describe('ApiTokensService', () => {
+       })
+     })
+     it("records the issuing request's auth generation on a new token", async () => {
+-      mockData.apiToken.create.mockResolvedValue({ id: 'token-1' })
++      mockData.apiToken.create.mockResolvedValue(owned({ id: 'token-1' }))
+ 
+       await service.generateApiToken('user-123', { name: 'CLI' }, 4)
+ 
+       expect(mockData.apiToken.create).toHaveBeenCalledWith({
+         data: expect.objectContaining({ userId: 'user-123', authGeneration: 4 }),
++        include: INCLUDE_OWNER,
+       })
+       // Taken from the caller, not re-read.
+       expect(mockData.user.findUnique).not.toHaveBeenCalled()
+@@ -477,7 +514,7 @@ describe('ApiTokensService', () => {
+         expiresAt: new Date('2099-12-31'), // Future date
+       }
+       mockData.apiToken.findFirst.mockResolvedValue(mockApiToken as any)
+-      mockData.apiToken.update.mockResolvedValue({} as any)
++      mockData.apiToken.update.mockResolvedValue(owned({} as any))
+       const result = await service.validateApiToken(plainToken)
+       expect(result).toEqual({
+         userId: 'user-123',
+@@ -511,7 +548,7 @@ describe('ApiTokensService', () => {
+         expiresAt: null,
+       } as any)
+       mockData.organizationMember.findFirst.mockResolvedValue({ id: 'membership-123' })
+-      mockData.apiToken.update.mockResolvedValue({} as any)
++      mockData.apiToken.update.mockResolvedValue(owned({} as any))
+ 
+       await expect(service.validateApiToken(plainToken)).resolves.toEqual({
+         userId: 'user-123',
+@@ -576,7 +613,7 @@ describe('ApiTokensService', () => {
+         expiresAt: null, // No expiration
+       }
+       mockData.apiToken.findFirst.mockResolvedValue(mockApiToken as any)
+-      mockData.apiToken.update.mockResolvedValue({} as any)
++      mockData.apiToken.update.mockResolvedValue(owned({} as any))
+       const result = await service.validateApiToken(plainToken)
+       expect(result).toEqual({
+         userId: 'user-123',
+@@ -605,7 +642,7 @@ describe('ApiTokensService', () => {
+       expect(mockData.apiToken.update).not.toHaveBeenCalled()
+     })
+     it('records use of an accepted token', () => {
+-      mockData.apiToken.update.mockResolvedValue({} as any)
++      mockData.apiToken.update.mockResolvedValue(owned({} as any))
+ 
+       service.recordTokenUse('token-123')
+ 
+@@ -638,13 +675,13 @@ describe('ApiTokensService', () => {
+       let firstHash: string
+       mockData.apiToken.create.mockImplementation((args: any) => {
+         firstHash = args.data.tokenHash
+-        return Promise.resolve({ id: 'token-1', tokenHash: firstHash })
++        return Promise.resolve(owned({ id: 'token-1', tokenHash: firstHash }))
+       })
+       await service.generateApiToken(userId, input)
+       let secondHash: string
+       mockData.apiToken.create.mockImplementation((args: any) => {
+         secondHash = args.data.tokenHash
+-        return Promise.resolve({ id: 'token-2', tokenHash: secondHash })
++        return Promise.resolve(owned({ id: 'token-2', tokenHash: secondHash }))
+       })
+       await service.generateApiToken(userId, input)
+       // Different tokens should produce different hashes
+@@ -661,7 +698,7 @@ describe('ApiTokensService', () => {
+         tokenHash: expectedHash,
+         revoked: false,
+       })
+-      mockData.apiToken.update.mockResolvedValue({})
++      mockData.apiToken.update.mockResolvedValue(owned({}))
+       const result = await service.validateApiToken(testToken)
+       expect(result).toBeDefined()
+       expect(result!.tokenId).toBe('token-123')
+@@ -676,6 +713,7 @@ describe('ApiTokensService', () => {
+       mockData.apiToken.create.mockImplementation(async ({ data }: any) => ({
+         id: 'admin-token',
+         ...data,
++        user: { authGeneration: data.authGeneration, isActive: true },
+       }))
+     })
+ 
+@@ -788,7 +826,7 @@ describe('ApiTokensService', () => {
+         name: 'CI',
+         revoked: false,
+       })
+-      mockData.apiToken.update.mockResolvedValue({ id: 'token-9', revoked: true })
++      mockData.apiToken.update.mockResolvedValue(owned({ id: 'token-9', revoked: true }))
+ 
+       await expect(service.adminRevokeApiToken('admin-1', 'token-9')).resolves.toMatchObject({
+         revoked: true,
+@@ -796,6 +834,7 @@ describe('ApiTokensService', () => {
+       expect(mockData.apiToken.update).toHaveBeenCalledWith({
+         where: { id: 'token-9' },
+         data: { revoked: true },
++        include: INCLUDE_OWNER,
+       })
+       expect(mockSecurityEvents.logEvent).toHaveBeenCalledWith('user-2', 'API_TOKEN_REVOKED', {
+         metadata: { tokenId: 'token-9', tokenName: 'CI', revokedBy: 'admin-1' },
+@@ -811,3 +850,77 @@ describe('ApiTokensService', () => {
+     })
+   })
+ })
++
++describe('ApiTokensService: a listed status matches what validation accepts', () => {
++  it('lists an unrevoked token that validation refuses as not ACTIVE, and the one it accepts as ACTIVE', async () => {
++    const past = new Date(Date.now() - 60_000)
++    const rows = [
++      { id: 'expired', revoked: false, expiresAt: past, authGeneration: 1 },
++      { id: 'superseded', revoked: false, expiresAt: null, authGeneration: 0 },
++      { id: 'active', revoked: false, expiresAt: null, authGeneration: 1 },
++      {
++        id: 'left-org',
++        revoked: false,
++        expiresAt: null,
++        authGeneration: 1,
++        organizationId: 'org-gone',
++      },
++      {
++        id: 'member',
++        revoked: false,
++        expiresAt: null,
++        authGeneration: 1,
++        organizationId: 'org-kept',
++      },
++      {
++        id: 'owner-disabled',
++        revoked: false,
++        expiresAt: null,
++        authGeneration: 1,
++        user: { authGeneration: 1, isActive: false },
++      },
++    ].map(row => ({
++      organizationId: null,
++      user: { authGeneration: 1, isActive: true },
++      ...row,
++      userId: 'u1',
++      tokenHash: `hash-${row.id}`,
++      resource: null,
++      scopes: [],
++    }))
++    // The owner still belongs to org-kept and has left org-gone.
++    const data: any = {
++      apiToken: {
++        findMany: jest.fn().mockResolvedValue(rows),
++        findFirst: jest.fn(),
++        update: jest.fn().mockResolvedValue({}),
++      },
++      organizationMember: {
++        findMany: jest.fn().mockResolvedValue([{ userId: 'u1', organizationId: 'org-kept' }]),
++        findFirst: jest.fn(async ({ where }: any) =>
++          where.organizationId === 'org-kept' ? { id: 'm1' } : null,
++        ),
++      },
++    }
++    const service = new ApiTokensService(data, { logEvent: jest.fn() } as any)
++
++    const listed = await service.listApiTokens('u1')
++    expect(listed.map(token => [token.id, token.status])).toEqual([
++      ['expired', ApiTokenStatus.EXPIRED],
++      ['superseded', ApiTokenStatus.SUPERSEDED],
++      ['active', ApiTokenStatus.ACTIVE],
++      ['left-org', ApiTokenStatus.NOT_A_MEMBER],
++      ['member', ApiTokenStatus.ACTIVE],
++      ['owner-disabled', ApiTokenStatus.OWNER_INACTIVE],
++    ])
++
++    for (const row of rows) {
++      data.apiToken.findFirst.mockResolvedValueOnce(row)
++      const accepted = (await service.validateApiToken(`value-of-${row.id}`)) !== null
++      expect({ id: row.id, accepted }).toEqual({
++        id: row.id,
++        accepted: ['active', 'member'].includes(row.id),
++      })
++    }
++  })
++})
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts b/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
+index 94ccbfa..8e9b7ad 100644
+--- a/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
++++ b/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
+@@ -9,13 +9,40 @@ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access
+ import { SecurityEventsService } from '../security/security-events.service'
+ import { randomBytes, createHash } from 'node:crypto'
+ import { MCP_ADMIN_DATA_SCOPE, MCP_ADMIN_DATA_WRITE_SCOPE } from '@nestledjs/mcp'
+-import { GenerateApiTokenInput, RotateApiTokenInput, GenerateApiTokenOutput, ApiToken } from './dto'
++import {
++  GenerateApiTokenInput,
++  RotateApiTokenInput,
++  GenerateApiTokenOutput,
++  ApiToken,
++  ApiTokenStatus,
++  apiTokenStatus,
++  type ApiTokenStatusOwner,
++  type ApiTokenStatusToken,
++} from './dto'
+ 
+ /** How long an admin data token lives when the request does not say, and at most. */
+ export const ADMIN_DATA_TOKEN_DEFAULT_DAYS = 30
+ export const ADMIN_DATA_TOKEN_MAX_DAYS = 90
+ const DAY_MS = 24 * 60 * 60 * 1000
+ 
++/** Every token read that is returned to a caller also reads the owner fields its status needs. */
++const WITH_OWNER = { user: { select: { authGeneration: true, isActive: true } } } as const
++
++type TokenRowWithOwner = ApiTokenStatusToken & {
++  userId: string
++  organizationId: string | null
++  user: ApiTokenStatusOwner
++}
++
++/** A token row as the API returns it: the row, without its owner, plus its current status. */
++function toApiToken<T extends TokenRowWithOwner>(
++  row: T,
++  ownerIsMember: boolean,
++): Omit<T, 'user'> & { status: ApiTokenStatus } {
++  const { user, ...token } = row
++  return { ...token, status: apiTokenStatus(token, user, ownerIsMember) }
++}
++
+ /** What {@link ApiTokensService.mintAdminDataToken} is asked to mint. */
+ export interface MintAdminDataTokenRequest {
+   name: string
+@@ -86,6 +113,7 @@ export class ApiTokensService {
+         lastUsedAt: null,
+         revoked: false,
+       },
++      include: WITH_OWNER,
+     })
+ 
+     // Log security event
+@@ -103,7 +131,7 @@ export class ApiTokensService {
+     // Return the plaintext token (only shown once!) and the token record
+     return {
+       token: tokenValue,
+-      apiToken,
++      apiToken: await this.withStatus(apiToken),
+     }
+   }
+ 
+@@ -157,6 +185,7 @@ export class ApiTokensService {
+         lastUsedAt: null,
+         revoked: false,
+       },
++      include: WITH_OWNER,
+     })
+ 
+     await this.securityEvents.logEvent(userId, 'API_TOKEN_CREATED', {
+@@ -172,17 +201,19 @@ export class ApiTokensService {
+       `Admin data token minted for user ${userId}: ${apiToken.id} (${scopes.join(' ')}, ${days} days)`,
+     )
+ 
+-    return { token: tokenValue, apiToken }
++    return { token: tokenValue, apiToken: await this.withStatus(apiToken) }
+   }
+ 
+   /**
+    * List all API tokens for a user (without token values)
+    */
+   async listApiTokens(userId: string): Promise<ApiToken[]> {
+-    return this.data.apiToken.findMany({
++    const rows = await this.data.apiToken.findMany({
+       where: { userId },
+       orderBy: { createdAt: 'desc' },
++      include: WITH_OWNER,
+     })
++    return this.withStatuses(rows)
+   }
+ 
+   /**
+@@ -201,12 +232,13 @@ export class ApiTokensService {
+     const revokedToken = await this.data.apiToken.update({
+       where: { id: tokenId },
+       data: { revoked: true },
++      include: WITH_OWNER,
+     })
+     await this.securityEvents.logEvent(token.userId, 'API_TOKEN_REVOKED', {
+       metadata: { tokenId, tokenName: token.name, revokedBy: adminId },
+     })
+     this.logger.log(`API token ${tokenId} of user ${token.userId} revoked by admin ${adminId}`)
+-    return revokedToken
++    return this.withStatus(revokedToken)
+   }
+ 
+   /**
+@@ -230,6 +262,7 @@ export class ApiTokensService {
+     const revokedToken = await this.data.apiToken.update({
+       where: { id: tokenId },
+       data: { revoked: true },
++      include: WITH_OWNER,
+     })
+ 
+     // Log security event
+@@ -239,7 +272,7 @@ export class ApiTokensService {
+ 
+     this.logger.log(`API token revoked for user ${userId}: ${token.name}`)
+ 
+-    return revokedToken
++    return this.withStatus(revokedToken)
+   }
+ 
+   /**
+@@ -286,6 +319,7 @@ export class ApiTokensService {
+         lastUsedAt: null,
+         revoked: false,
+       },
++      include: WITH_OWNER,
+     })
+ 
+     // Revoke old token unless keepOldTokenActive is true
+@@ -311,7 +345,7 @@ export class ApiTokensService {
+ 
+     return {
+       token: newTokenValue,
+-      apiToken: newApiToken,
++      apiToken: await this.withStatus(newApiToken),
+     }
+   }
+ 
+@@ -342,26 +376,15 @@ export class ApiTokensService {
+       return null
+     }
+ 
+-    // Issued under an earlier auth generation (the owner's credentials were reset or revoked since),
+-    // or the owner's account is disabled.
+-    if (apiToken.authGeneration !== apiToken.user.authGeneration || !apiToken.user.isActive) {
+-      this.logger.warn(`API token no longer current for its owner: ${apiToken.id}`)
+-      return null
+-    }
+-
+-    // Check expiration
+-    if (apiToken.expiresAt && apiToken.expiresAt < new Date()) {
+-      this.logger.warn(`Expired API token used: ${apiToken.id}`)
+-      return null
+-    }
+-
+-    if (
+-      apiToken.organizationId &&
+-      !(await this.hasOrganizationMembership(apiToken.userId, apiToken.organizationId))
+-    ) {
+-      this.logger.warn(
+-        `Organization-scoped API token no longer has a valid membership: ${apiToken.id}`,
+-      )
++    // The same rules every returned token reports (apiTokenStatus): an older auth generation (the
++    // owner's credentials were reset or revoked since), a disabled owner, past expiry, or an
++    // organization the owner has left.
++    const ownerIsMember =
++      !apiToken.organizationId ||
++      (await this.hasOrganizationMembership(apiToken.userId, apiToken.organizationId))
++    const status = apiTokenStatus(apiToken, apiToken.user, ownerIsMember)
++    if (status !== ApiTokenStatus.ACTIVE) {
++      this.logger.warn(`API token refused (${status}): ${apiToken.id}`)
+       return null
+     }
+ 
+@@ -403,6 +426,32 @@ export class ApiTokensService {
+     }
+   }
+ 
++  /** {@link withStatuses} for one row. */
++  private async withStatus<T extends TokenRowWithOwner>(row: T) {
++    const [token] = await this.withStatuses([row])
++    return token
++  }
++
++  /**
++   * Rows as the API returns them, each with its status. Membership of every organization-scoped
++   * row is read in one query, by the same rule validateApiToken applies.
++   */
++  private async withStatuses<T extends TokenRowWithOwner>(rows: T[]) {
++    const scoped = rows.filter(row => row.organizationId)
++    const memberships = scoped.length
++      ? await this.data.organizationMember.findMany({
++          where: {
++            OR: scoped.map(row => ({ userId: row.userId, organizationId: row.organizationId! })),
++          },
++          select: { userId: true, organizationId: true },
++        })
++      : []
++    const member = new Set(memberships.map(m => `${m.userId} ${m.organizationId}`))
++    return rows.map(row =>
++      toApiToken(row, !row.organizationId || member.has(`${row.userId} ${row.organizationId}`)),
++    )
++  }
++
+   private async hasOrganizationMembership(
+     userId: string,
+     organizationId: string,
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
+new file mode 100644
+index 0000000..f0c2e01
+--- /dev/null
++++ b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
+@@ -0,0 +1,57 @@
++import { ApiTokenStatus, apiTokenStatus } from './api-token-status'
++
++describe('apiTokenStatus', () => {
++  const now = new Date('2026-06-01T12:00:00Z')
++  const token = { revoked: false, expiresAt: null as Date | null, authGeneration: 2 }
++  const owner = { authGeneration: 2, isActive: true }
++
++  it('is ACTIVE for an unrevoked, current, unexpired token of an active owner', () => {
++    expect(apiTokenStatus(token, owner, true, now)).toBe(ApiTokenStatus.ACTIVE)
++    expect(
++      apiTokenStatus({ ...token, expiresAt: new Date('2026-06-02T00:00:00Z') }, owner, true, now),
++    ).toBe(ApiTokenStatus.ACTIVE)
++  })
++
++  it('is EXPIRED once expiresAt has passed, though nothing revoked it', () => {
++    expect(
++      apiTokenStatus({ ...token, expiresAt: new Date('2026-05-31T00:00:00Z') }, owner, true, now),
++    ).toBe(ApiTokenStatus.EXPIRED)
++  })
++
++  it("is SUPERSEDED once the owner's credentials were reset or revoked (a newer auth generation)", () => {
++    expect(apiTokenStatus(token, { ...owner, authGeneration: 3 }, true, now)).toBe(
++      ApiTokenStatus.SUPERSEDED,
++    )
++  })
++
++  it('is OWNER_INACTIVE when the owner is disabled', () => {
++    expect(apiTokenStatus(token, { ...owner, isActive: false }, true, now)).toBe(
++      ApiTokenStatus.OWNER_INACTIVE,
++    )
++  })
++
++  it('is OWNER_INACTIVE, not SUPERSEDED, when disabling also bumped the auth generation', () => {
++    expect(apiTokenStatus(token, { authGeneration: 3, isActive: false }, true, now)).toBe(
++      ApiTokenStatus.OWNER_INACTIVE,
++    )
++  })
++
++  it('is NOT_A_MEMBER for an organization-scoped token whose owner left that organization', () => {
++    const scoped = { ...token, organizationId: 'org-1' }
++    expect(apiTokenStatus(scoped, owner, false, now)).toBe(ApiTokenStatus.NOT_A_MEMBER)
++    expect(apiTokenStatus(scoped, owner, true, now)).toBe(ApiTokenStatus.ACTIVE)
++    // A user-wide token has no organization to belong to.
++    expect(apiTokenStatus(token, owner, false, now)).toBe(ApiTokenStatus.ACTIVE)
++  })
++
++  it('reports REVOKED first, whatever else is true', () => {
++    expect(
++      apiTokenStatus(
++        { ...token, revoked: true, expiresAt: new Date('2020-01-01T00:00:00Z') },
++        { authGeneration: 9, isActive: false },
++        false,
++        now,
++      ),
++    ).toBe(ApiTokenStatus.REVOKED)
++  })
++})
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
+new file mode 100644
+index 0000000..abfd905
+--- /dev/null
++++ b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
+@@ -0,0 +1,62 @@
++import { registerEnumType } from '@nestjs/graphql'
++
++/**
++ * Whether a token works right now, by the same rules {@link apiTokenStatus} applies when the token
++ * is presented. A token can be unrevoked and still not work, so `revoked` alone must never be read
++ * as "active".
++ */
++export enum ApiTokenStatus {
++  /** Accepted when presented. */
++  ACTIVE = 'ACTIVE',
++  /** Revoked by its owner or an admin. */
++  REVOKED = 'REVOKED',
++  /** Past `expiresAt`. */
++  EXPIRED = 'EXPIRED',
++  /** Issued before the owner's credentials were last reset or revoked (an older auth generation). */
++  SUPERSEDED = 'SUPERSEDED',
++  /** Its owner's account is disabled. */
++  OWNER_INACTIVE = 'OWNER_INACTIVE',
++  /** Scoped to an organization its owner no longer belongs to. */
++  NOT_A_MEMBER = 'NOT_A_MEMBER',
++}
++
++registerEnumType(ApiTokenStatus, { name: 'ApiTokenStatus' })
++
++/** The token fields the status rules read. */
++export interface ApiTokenStatusToken {
++  revoked: boolean
++  expiresAt: Date | null
++  authGeneration: number
++  organizationId?: string | null
++}
++
++/** The owner fields the status rules read. */
++export interface ApiTokenStatusOwner {
++  authGeneration: number
++  isActive: boolean
++}
++
++/**
++ * The single source of truth for whether a token works. ApiTokensService.validateApiToken refuses
++ * every token this does not call ACTIVE, and every token the API returns carries the same value, so
++ * a list can never call a refused token active.
++ *
++ * Pure: organization membership is a database lookup, so the caller passes its verdict as
++ * `ownerIsMember` (whether the owner still belongs to `token.organizationId`; ignored for a
++ * user-wide token).
++ */
++export function apiTokenStatus(
++  token: ApiTokenStatusToken,
++  owner: ApiTokenStatusOwner,
++  ownerIsMember: boolean,
++  now: Date = new Date(),
++): ApiTokenStatus {
++  if (token.revoked) return ApiTokenStatus.REVOKED
++  // Before the generation check: disabling an account also bumps its auth generation, so a disabled
++  // owner's tokens would otherwise read as "credentials reset".
++  if (!owner.isActive) return ApiTokenStatus.OWNER_INACTIVE
++  if (token.authGeneration !== owner.authGeneration) return ApiTokenStatus.SUPERSEDED
++  if (token.expiresAt && token.expiresAt < now) return ApiTokenStatus.EXPIRED
++  if (token.organizationId && !ownerIsMember) return ApiTokenStatus.NOT_A_MEMBER
++  return ApiTokenStatus.ACTIVE
++}
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token.output.ts b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token.output.ts
+index b4a0a11..2f787ee 100644
+--- a/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token.output.ts
++++ b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token.output.ts
+@@ -1,4 +1,5 @@
+ import { Field, GraphQLISODateTime, ObjectType } from '@nestjs/graphql'
++import { ApiTokenStatus } from './api-token-status'
+ 
+ /**
+  * An API token as the API returns it. Hand-written because ApiToken is `@skipCrud` (generated CRUD
+@@ -31,6 +32,10 @@ export class ApiToken {
+   @Field()
+   revoked!: boolean
+ 
++  /** Whether the token is accepted right now; read this, not `revoked`, to call a token active. */
++  @Field(() => ApiTokenStatus)
++  status!: ApiTokenStatus
++
+   @Field(() => String, { nullable: true })
+   organizationId?: string | null
+ 
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/dto/index.ts b/libs/api/custom/src/lib/plugins/api-tokens/dto/index.ts
+index 11dc56d..29d5f9c 100644
+--- a/libs/api/custom/src/lib/plugins/api-tokens/dto/index.ts
++++ b/libs/api/custom/src/lib/plugins/api-tokens/dto/index.ts
+@@ -1,3 +1,4 @@
++export * from './api-token-status'
+ export * from './api-token.output'
+ export * from './generate-api-token.input'
+ export * from './generate-api-token.output'
+diff --git a/libs/shared/sdk/src/generated/graphql.ts b/libs/shared/sdk/src/generated/graphql.ts
+index 4d8ca62..d3f8aa8 100644
+--- a/libs/shared/sdk/src/generated/graphql.ts
++++ b/libs/shared/sdk/src/generated/graphql.ts
+@@ -340,10 +340,20 @@ export type ApiToken = {
+   organizationId?: Maybe<Scalars['String']['output']>
+   revoked: Scalars['Boolean']['output']
+   scopes: Array<Scalars['String']['output']>
++  status: ApiTokenStatus
+   updatedAt: Scalars['DateTime']['output']
+   userId: Scalars['String']['output']
+ }
+ 
++export enum ApiTokenStatus {
++  Active = 'ACTIVE',
++  Expired = 'EXPIRED',
++  NotAMember = 'NOT_A_MEMBER',
++  OwnerInactive = 'OWNER_INACTIVE',
++  Revoked = 'REVOKED',
++  Superseded = 'SUPERSEDED',
++}
++
+ export type AuditLog = {
+   __typename?: 'AuditLog'
+   action: Scalars['String']['output']
+@@ -8808,6 +8818,7 @@ export type ApiTokenListFragment = {
+   expiresAt?: any | null
+   lastUsedAt?: any | null
+   revoked: boolean
++  status: ApiTokenStatus
+   organizationId?: string | null
+   scopes: Array<string>
+ }
+@@ -8821,6 +8832,7 @@ export type ApiTokenDetailsFragment = {
+   expiresAt?: any | null
+   lastUsedAt?: any | null
+   revoked: boolean
++  status: ApiTokenStatus
+   organizationId?: string | null
+   scopes: Array<string>
+ }
+@@ -8837,6 +8849,7 @@ export type GeneratedApiTokenFragment = {
+     expiresAt?: any | null
+     lastUsedAt?: any | null
+     revoked: boolean
++    status: ApiTokenStatus
+     organizationId?: string | null
+     scopes: Array<string>
+   }
+@@ -8860,6 +8873,7 @@ export type GenerateApiTokenMutation = {
+       expiresAt?: any | null
+       lastUsedAt?: any | null
+       revoked: boolean
++      status: ApiTokenStatus
+       organizationId?: string | null
+       scopes: Array<string>
+     }
+@@ -8884,6 +8898,7 @@ export type RotateApiTokenMutation = {
+       expiresAt?: any | null
+       lastUsedAt?: any | null
+       revoked: boolean
++      status: ApiTokenStatus
+       organizationId?: string | null
+       scopes: Array<string>
+     }
+@@ -8905,6 +8920,7 @@ export type RevokeApiTokenMutation = {
+     expiresAt?: any | null
+     lastUsedAt?: any | null
+     revoked: boolean
++    status: ApiTokenStatus
+     organizationId?: string | null
+     scopes: Array<string>
+   }
+@@ -8928,6 +8944,7 @@ export type MintAdminDataTokenMutation = {
+       expiresAt?: any | null
+       lastUsedAt?: any | null
+       revoked: boolean
++      status: ApiTokenStatus
+       organizationId?: string | null
+       scopes: Array<string>
+     }
+@@ -8949,6 +8966,7 @@ export type AdminRevokeApiTokenMutation = {
+     expiresAt?: any | null
+     lastUsedAt?: any | null
+     revoked: boolean
++    status: ApiTokenStatus
+     organizationId?: string | null
+     scopes: Array<string>
+   }
+@@ -8967,6 +8985,7 @@ export type ListApiTokensQuery = {
+     expiresAt?: any | null
+     lastUsedAt?: any | null
+     revoked: boolean
++    status: ApiTokenStatus
+     organizationId?: string | null
+     scopes: Array<string>
+   }>
+@@ -8987,6 +9006,7 @@ export type AdminApiTokensQuery = {
+     expiresAt?: any | null
+     lastUsedAt?: any | null
+     revoked: boolean
++    status: ApiTokenStatus
+     organizationId?: string | null
+     scopes: Array<string>
+   }>
+@@ -13001,6 +13021,7 @@ export const ApiTokenListFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -13034,6 +13055,7 @@ export const ApiTokenDetailsFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -13079,6 +13101,7 @@ export const GeneratedApiTokenFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -25936,6 +25959,7 @@ export const GenerateApiToken = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -26027,6 +26051,7 @@ export const RotateApiToken = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -26118,6 +26143,7 @@ export const RevokeApiToken = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -26188,6 +26214,7 @@ export const MintAdminDataToken = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -26279,6 +26306,7 @@ export const AdminRevokeApiToken = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -26332,6 +26360,7 @@ export const ListApiTokens = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+@@ -26393,6 +26422,7 @@ export const AdminApiTokens = {
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'lastUsedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'revoked' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'scopes' } },
+         ],
+diff --git a/libs/shared/sdk/src/graphql/api-token/api-token-fragments.graphql b/libs/shared/sdk/src/graphql/api-token/api-token-fragments.graphql
+index 46644eb..28aaa0a 100644
+--- a/libs/shared/sdk/src/graphql/api-token/api-token-fragments.graphql
++++ b/libs/shared/sdk/src/graphql/api-token/api-token-fragments.graphql
+@@ -6,6 +6,7 @@ fragment ApiTokenList on ApiToken {
+   expiresAt
+   lastUsedAt
+   revoked
++  status
+   organizationId
+   scopes
+ }
