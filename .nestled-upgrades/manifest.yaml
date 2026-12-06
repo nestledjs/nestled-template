@@ -2,7 +2,7 @@ schemaVersion: 1
 generatedAt: 2026-12-06
 channels:
   canary: 2026.12.8
-  stable: 2026.12.7
+  stable: 2026.12.8
 releases:
   - id: 2026.08.0
     date: 2026-08-27
