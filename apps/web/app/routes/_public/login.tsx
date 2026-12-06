@@ -141,7 +141,7 @@ export default function LoginPage() {
     }
   }
 
-  async function handleComplete2FA(e: React.FormEvent) {
+  async function handleComplete2FA(e: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) {
     e.preventDefault()
     if (!tempToken || !twoFACode) {
       setFormError('Please enter the 6-digit code')

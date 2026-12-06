@@ -141,11 +141,11 @@ importers:
         specifier: ^6.5.0
         version: 6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2)
       '@nestledjs/data-browser':
-        specifier: ^1.0.31
-        version: 1.0.31(eff1d74b96786ca13c3a3131c745fa4a)
+        specifier: ^1.0.32
+        version: 1.0.32(889943fade30f0f812ed5c2951111d56)
       '@nestledjs/forms':
-        specifier: 0.10.0
-        version: 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+        specifier: 0.10.1
+        version: 0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
       '@nestledjs/forms-core':
         specifier: 0.10.0
         version: 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
@@ -153,8 +153,8 @@ importers:
         specifier: 4.0.0
         version: 4.0.0(03c700d57c89855975e6864551acbaa3)
       '@nestledjs/mcp':
-        specifier: 0.4.1
-        version: 0.4.1(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)
+        specifier: 0.5.0
+        version: 0.5.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)
       '@nestledjs/shared-components':
         specifier: ^1.0.21
         version: 1.0.21(@heroicons/react@2.2.0(react@19.1.0))(react-router@7.18.2(react-dom@19.1.0(react@19.1.0))(react@19.1.0))(react@19.1.0)
@@ -3536,8 +3536,8 @@ packages:
     peerDependencies:
       react: 19.1.0
 
-  '@nestledjs/data-browser@1.0.31':
-    resolution: {integrity: sha512-+tf9yxJZNA1270CKnVqtIwsXOxXQWhHKm2mEhuG+FUHZw1S4N8jrfS+NBb5c0D/+RODyyWiyM9PFzn4DHfPRvQ==}
+  '@nestledjs/data-browser@1.0.32':
+    resolution: {integrity: sha512-NZ43rq1STuGLLOVe/G/EMeY65fbJkP+5WewIimRQPAokn7uhrbUjiTv2GdshqCHhY393R4tWzqFF1LArmAkRww==}
     peerDependencies:
       '@apollo/client': 4.1.8
       '@heroicons/react': ^2.0.0
@@ -3568,8 +3568,8 @@ packages:
       '@apollo/client':
         optional: true
 
-  '@nestledjs/forms@0.10.0':
-    resolution: {integrity: sha512-TAVv9s7NwmtWVuHZeNDnY6CdvXabyJMJ5kgKOaDhNHVC3P9Qf2ZmiQKKEg6KGX3azATxISWPEqC7XTcKVdEtFg==}
+  '@nestledjs/forms@0.10.1':
+    resolution: {integrity: sha512-+i5YXLKw4tUSpdZ88TqXawRY9VnAAc53yA8ugV1X/j5kq4122K4pEXaNfgodD+4y1+3pJJZZTgx6i4/V8MUg7Q==}
     peerDependencies:
       '@apollo/client': 4.1.8
       '@mdxeditor/editor': ^3.39.1
@@ -3587,8 +3587,8 @@ packages:
   '@nestledjs/generators@4.0.0':
     resolution: {integrity: sha512-dgMgqCo9H2g27+CQE3AgWKE2hFlg4zhhJRihXCmq5XT1ZOicL52SsKjEc4U0ZgRbvxRgUbIgRHBsUUQUaFa10w==}
 
-  '@nestledjs/mcp@0.4.1':
-    resolution: {integrity: sha512-5Xo8m/yy05faXUgt1vbejGo2zC/ss0IfAkOHrrZZGr4W7Q5at+IEBoJpe2aEFRW6cnSpwnXSexRt7ByvMog2AA==}
+  '@nestledjs/mcp@0.5.0':
+    resolution: {integrity: sha512-9vp7YCeoSi7lJuKXhrUKhBE47CXQBch2wcpcdaKowsq/FFTLf45r2UoxEcezoz1D9CXcd2F1uk5luv96P7TJeQ==}
     engines: {node: '>=20'}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
@@ -18499,11 +18499,11 @@ snapshots:
     dependencies:
       react: 19.1.0
 
-  '@nestledjs/data-browser@1.0.31(eff1d74b96786ca13c3a3131c745fa4a)':
+  '@nestledjs/data-browser@1.0.32(889943fade30f0f812ed5c2951111d56)':
     dependencies:
       '@apollo/client': 4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
       '@heroicons/react': 2.2.0(react@19.1.0)
-      '@nestledjs/forms': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+      '@nestledjs/forms': 0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
       '@nestledjs/forms-core': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
       '@nestledjs/shared-components': 1.0.21(@heroicons/react@2.2.0(react@19.1.0))(react-router@7.18.2(react-dom@19.1.0(react@19.1.0))(react@19.1.0))(react@19.1.0)
       react: 19.1.0
@@ -18530,7 +18530,7 @@ snapshots:
     optionalDependencies:
       '@apollo/client': 4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
 
-  '@nestledjs/forms@0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)':
+  '@nestledjs/forms@0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)':
     dependencies:
       '@nestledjs/forms-core': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.22.0))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
       dayjs: 1.11.23
@@ -18583,7 +18583,7 @@ snapshots:
       - typescript
       - verdaccio
 
-  '@nestledjs/mcp@0.4.1(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)':
+  '@nestledjs/mcp@0.5.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(@nestjs/throttler@6.7.1(@nestjs/common@11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.8)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
       '@nestjs/common': 11.2.8(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2)

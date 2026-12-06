@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FormEvent } from 'react'
+import type { SyntheticEvent } from 'react'
 import { ShieldExclamationIcon } from '@heroicons/react/24/outline'
 import {
   ListApiTokens,
@@ -30,7 +30,7 @@ export function AdminDataTokenCard() {
     MintAdminDataTokenMutationVariables
   >(MintAdminDataToken, { errorPolicy: 'none' })
 
-  async function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
     event.preventDefault()
     setError(null)
     const trimmed = name.trim()

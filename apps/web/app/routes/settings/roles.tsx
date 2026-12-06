@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react'
+import { type SyntheticEvent, useState } from 'react'
 import {
   CheckIcon,
   LockClosedIcon,
@@ -53,7 +53,7 @@ function RoleEditor({ role, permissions, busy, onClose, onSave }: Readonly<RoleE
     () => new Set(role?.permissions?.map(permissionKey) ?? []),
   )
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: SyntheticEvent<HTMLFormElement, SubmitEvent>) => {
     event.preventDefault()
     await onSave({ name, description, permissionKeys: [...selected] })
   }
