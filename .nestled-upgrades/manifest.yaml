@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-05
+generatedAt: 2026-12-06
 channels:
-  canary: 2026.12.7
+  canary: 2026.12.8
   stable: 2026.12.7
 releases:
   - id: 2026.08.0
@@ -3759,3 +3759,109 @@ releases:
         applyAfter:
           - 2026-12-04-mcp-0-4-1-read-only-foreign-keys
         patch: patches/2026-12-05-api-token-status.diff
+  - id: 2026.12.8
+    date: 2026-12-06
+    title: Token membership order, forms 0.10.1, data-browser 1.0.32, mcp 0.5.0
+    templateCommit: 3cba22f
+    notes:
+      - id: 2026-12-06-mcp-0-5-0-redaction-words-tenant-warning
+        title: "@nestledjs/mcp 0.5.0: the superadmin data tools redact by whole words, and dry runs can warn about cross-tenant links"
+        delivery: package-release
+        intent: "In @nestledjs/mcp 0.4.x the superadmin data tools redacted every field whose name contained a secret word as a substring, so ordinary fields were hidden from reads, filters and writes: `otp` matched a boolean such as `doNotPublish`, `hash` matched `hasHelmet` (h-a-s-h once lowercased), and `token` matched counts and settings such as `apiTokensCount` and `tokenTtlHours`. 0.5.0 splits a field name into words (camelCase, acronyms, snake_case) and matches within a word, never across words; the word `token` followed by a metadata word (`count`, `ttl`, `expires`, `type`, ...) is no longer redacted, while token ids and versions stay redacted. Real secrets stay redacted (`otp`, `otpSecret`, `passwordHash`, `refreshToken`, `accessToken`, `apiKey`, `webhookSecret`, `tokenHash`, `twoFactorSecret`, `recoveryCodes` and their snake_case forms). 0.5.0 also adds an optional `policy.tenant` (`{ model, field }`, for example `{ model: 'Organization', field: 'organizationId' }`). With it set, a `data_update` or `data_update_many` dry run returns `warnings` when the change points rows at a record of another tenant. A warning only: the confirmed write still goes ahead. Without it nothing changes. Upgrade `@nestledjs/mcp` to the version below (keep the exact pin) in package.json and the lockfile; do not copy files from libs/mcp."
+        area: api
+        verification:
+          - pnpm install
+          - pnpm typecheck
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - "pnpm build:api"
+          - pnpm nestled-doctor
+          - "Locally: with an admin data token, `data_models` lists in `redactedFields` only the fields that hold secrets."
+        skipIf:
+          - The project has not adopted 2026-12-03-mcp-0-4-0-admin-data (no superadmin data tools).
+        agentHints:
+          - Compare `redactedFields` in `data_models` before and after the bump. A field 0.4 hid only because a secret word appeared inside another word is now visible; if such a field does hold a secret, add it to the project's `policy.redactFields`. Entries in `unredactFields` that only worked around the substring match can be removed (they are harmless if kept). If 0.5.0 shows a secret whose name runs words together or starts with otpauth (for example a TOTP setup URL or a lowercase run-together key name) in `data_models`, add it to `policy.redactFields`.
+          - "`policy.tenant` is optional. A project whose rows belong to a tenant model (an organization, workspace or account table) may set it in its admin data policy to get the dry-run warning."
+          - "`MCP_ADMIN_DATA_REDACTED_FIELD_PATTERN` is deprecated and no longer used by the tools; code that tested names with it should call `isMcpAdminDataRedactedFieldName` instead."
+        applyAfter:
+          - 2026-12-04-mcp-0-4-1-read-only-foreign-keys
+        packageReleases:
+          - name: "@nestledjs/mcp"
+            sourcePath: libs/mcp
+            targetVersion: 0.5.0
+            versionRange: 0.5.0
+      - id: 2026-12-06-nestled-forms-0-10-1
+        title: "@nestledjs/forms 0.10.1: email fields reject malformed addresses"
+        delivery: package-release
+        intent: "Move @nestledjs/forms from 0.10.0 to 0.10.1. The template's root package.json pins `\"@nestledjs/forms\": \"0.10.1\"`; re-resolve the lockfile with `pnpm install`. @nestledjs/forms-core and @nestledjs/forms-native stay at 0.10.0 (forms 0.10.1 still depends on forms-core 0.10.0 exactly). No application source change is required. `<Form>` renders with `noValidate`, so the browser's own `type=\"email\"` check never ran, and an email field accepted any text (\"foo\", \"a@\"). 0.10.1 gives email fields a built-in format check (the same pattern as zod 4's `z.email()`), with the message \"Please enter a valid email address\" (override it with `errorMessages.invalid_format`). An empty optional email field stays valid; an empty required one still shows the required message. A field's own `validate` or `schema` replaces the built-in check."
+        area: web
+        verification:
+          - pnpm install
+          - pnpm install --frozen-lockfile
+          - "pnpm typecheck:workspace"
+          - pnpm exec nx test web --skip-nx-cache
+          - "pnpm build:web"
+          - pnpm run nestled-doctor
+          - "In a running web app, type \"foo\" into the login email field and submit: the field shows \"Please enter a valid email address\" and nothing is sent."
+        skipIf:
+          - The project does not use @nestledjs/forms.
+          - The project already runs @nestledjs/forms 0.10.1 or later.
+        agentHints:
+          - Bump @nestledjs/forms in every manifest that declares it (root and app package.json files) to 0.10.1, keeping the project's range style. Do not move @nestledjs/forms-core or @nestledjs/forms-native for this note. @nestledjs/data-browser's peer range (^0.9.0 || ^0.10.0) already admits 0.10.1.
+          - "A field typed as email that intentionally holds something else (a username, or \"user@localhost\") will now be rejected. Change that field to a text field, or give it `validate: () => true`. Existing records with a malformed address will need fixing before the admin data browser's edit form for them can be saved."
+          - "The check does not run in one setup: a `<Form>` with a form-level `schema` where no field declares `required`, `requiredWhen`, `schema`, `validate` or `validateWithForm`. If the project has such a form with an email field, put `z.email()` in its schema."
+          - This note changes package.json and the lockfile, which can trigger an automatic deploy of every service that watches them; say in the report which services the merge restarts.
+        packageReleases:
+          - name: "@nestledjs/forms"
+            targetVersion: 0.10.1
+            versionRange: ^0.10.1
+      - id: 2026-12-06-token-membership-order
+        title: API token checks look up organization membership only when it decides the answer; form submit handlers stop using the deprecated React `FormEvent`
+        delivery: code-patch
+        intent: "Membership order. Since 2026-12-05-api-token-status, `ApiTokensService.validateApiToken` and the private `withStatuses` (which every service method that returns a token uses) looked up the owner's organization membership before calling `apiTokenStatus`, for every organization-scoped token. Membership is the last rule `apiTokenStatus` applies, so for a revoked, owner-inactive, superseded or expired token the lookup could not change the answer, but a failed lookup still failed the request: an already refused token got a 503 instead of a plain rejection, and `revokeApiToken` / `adminRevokeApiToken` returned an error after the revoke had been saved. libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts now exports `apiTokenNeedsMembership(token, owner, now)`: true only for an organization-scoped token that every other rule calls ACTIVE. `validateApiToken` looks up membership only when it returns true (otherwise it passes `ownerIsMember: true`, which the earlier rules make irrelevant). `withStatuses` still makes at most one `organizationMember.findMany` per call, and only for the rows that need it; a list or revoke with no such row makes none. One `now` is used for both the check and the status. The status order and values are unchanged (REVOKED, OWNER_INACTIVE, SUPERSEDED, EXPIRED, NOT_A_MEMBER, ACTIVE). A failed lookup for a token that does need it still fails closed: the error propagates and the token is never reported or accepted as ACTIVE. FormEvent. `@types/react` 19.2 deprecates `FormEvent` (\"FormEvent doesn't actually exist\"), and Sonar rule S1874 flags every use. The form submit handlers in apps/web/app/routes/_public/login.tsx, apps/web/app/routes/settings/roles.tsx, apps/web/app/routes/settings/_mcp-shared.tsx and apps/web/app/routes/settings/_admin-data-token.tsx, and the test forms in four apps/web/tests/routes/_public specs, now type the event as `SyntheticEvent<HTMLFormElement, SubmitEvent>` (`SubmitEvent` is the DOM type). It is not deprecated in any `@types/react` version, it type-checks against the template's pinned 19.1.0 (which has no `React.SubmitEvent`), and on 19.2 it is exactly what `React.SubmitEvent` expands to. The same change in libs/access-control/src/lib/PlatformAccessControl.tsx is package source: it reaches projects with the next `@nestledjs/access-control` release and needs no action here."
+        area: api
+        affectedPaths:
+          - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
+          - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
+          - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
+          - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
+          - apps/web/app/routes/_public/login.tsx
+          - apps/web/app/routes/settings/roles.tsx
+          - apps/web/app/routes/settings/_mcp-shared.tsx
+          - apps/web/app/routes/settings/_admin-data-token.tsx
+          - apps/web/tests/routes/_public/email-verification.spec.tsx
+          - apps/web/tests/routes/_public/forgot-password.spec.tsx
+          - apps/web/tests/routes/_public/register.spec.tsx
+          - apps/web/tests/routes/_public/reset-password.spec.tsx
+        verification:
+          - pnpm typecheck
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - pnpm exec nx test web --skip-nx-cache
+          - pnpm nestled-doctor
+          - grep -rn "FormEvent" apps libs --include='*.ts' --include='*.tsx' finds nothing outside node_modules.
+        skipIf:
+          - The project has not applied 2026-12-05-api-token-status (no `apiTokenStatus`); apply that first. The FormEvent part still applies on its own.
+        agentHints:
+          - "If the project customised token validation or added its own status rules, keep the shape: run every cheap check first and look up membership only for an organization-scoped token that would otherwise be ACTIVE (`apiTokenNeedsMembership`, or the equivalent test against the project's own rules). Do not catch a failed lookup and treat the token as a member; letting the error propagate is what keeps it fail-closed. Any project code that batches membership for a token list should filter the rows the same way before its `findMany`."
+          - The new specs build a service whose `organizationMember.findFirst` and `findMany` both reject, then assert that expired, superseded and owner-inactive organization tokens are refused without a lookup, that revoke and admin revoke still succeed, and that a list queries only the otherwise-ACTIVE organization tokens. Port them with the service changes.
+          - "Apps with their own forms: replace every `FormEvent` / `React.FormEvent` (and `FormEventHandler` on a form's `onSubmit`) with `SyntheticEvent<HTMLFormElement, SubmitEvent>` (or `SubmitEventHandler` / `React.SubmitEvent` if the project is on `@types/react` 19.2 or later). For an input's `onChange` use `ChangeEvent<...>` instead. Search with `grep -rn \"FormEvent\" apps libs`. Import `SyntheticEvent` from 'react'; `SubmitEvent` is a DOM global and needs no import."
+        applyAfter:
+          - 2026-12-05-api-token-status
+        patch: patches/2026-12-06-token-membership-order.diff
+      - id: 2026-12-08-data-browser-relation-search-and-save
+        title: The admin data browser's relation search, edit save and create page stop failing (@nestledjs/data-browser 1.0.32)
+        delivery: package-release
+        intent: Four data browser fixes, all inside the package. A relation picker searched `name` and `title` whatever the related model was, so searching a model without `title` failed with Prisma's "Unknown argument `title`"; it now searches only fields the related model has as strings. Saving an edit logged about a dozen uncaught "The operation was aborted." errors, because every render made each relation picker search again and cancel the search before it; picker options now keep their identity, and a deliberately aborted search or reload is dropped while real failures still surface. An edit page no longer keeps the last record's status banner after moving to another record. A model with a required, default-less `/// @crudReadOnly` field, which the generated create input leaves out, now gets a create page that says it can't be created there instead of a form that always fails with a raw Prisma error. Upgrade `@nestledjs/data-browser` to the version below in package.json (and any app-level package.json that declares it) and the lockfile. Do not copy files from libs/data-browser.
+        area: admin
+        verification:
+          - pnpm install
+          - pnpm typecheck
+          - pnpm exec nx test web --skip-nx-cache
+          - pnpm exec nx build web --skip-nx-cache
+          - pnpm run nestled-doctor
+        skipIf:
+          - The project has no admin data routes (no `@nestledjs/data-browser` dependency).
+        packageReleases:
+          - name: "@nestledjs/data-browser"
+            sourcePath: libs/data-browser
+            targetVersion: 1.0.32
+            versionRange: ^1.0.32

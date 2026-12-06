@@ -1,0 +1,395 @@
+diff --git a/apps/web/app/routes/_public/login.tsx b/apps/web/app/routes/_public/login.tsx
+index 93b517f..52730c7 100644
+--- a/apps/web/app/routes/_public/login.tsx
++++ b/apps/web/app/routes/_public/login.tsx
+@@ -141,7 +141,7 @@ export default function LoginPage() {
+     }
+   }
+ 
+-  async function handleComplete2FA(e: React.FormEvent) {
++  async function handleComplete2FA(e: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) {
+     e.preventDefault()
+     if (!tempToken || !twoFACode) {
+       setFormError('Please enter the 6-digit code')
+diff --git a/apps/web/app/routes/settings/_admin-data-token.tsx b/apps/web/app/routes/settings/_admin-data-token.tsx
+index dcc92b6..fa96b0e 100644
+--- a/apps/web/app/routes/settings/_admin-data-token.tsx
++++ b/apps/web/app/routes/settings/_admin-data-token.tsx
+@@ -1,5 +1,5 @@
+ import { useState } from 'react'
+-import type { FormEvent } from 'react'
++import type { SyntheticEvent } from 'react'
+ import { ShieldExclamationIcon } from '@heroicons/react/24/outline'
+ import {
+   ListApiTokens,
+@@ -30,7 +30,7 @@ export function AdminDataTokenCard() {
+     MintAdminDataTokenMutationVariables
+   >(MintAdminDataToken, { errorPolicy: 'none' })
+ 
+-  async function handleSubmit(event: FormEvent) {
++  async function handleSubmit(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
+     event.preventDefault()
+     setError(null)
+     const trimmed = name.trim()
+diff --git a/apps/web/app/routes/settings/_mcp-shared.tsx b/apps/web/app/routes/settings/_mcp-shared.tsx
+index bddcd96..2a77117 100644
+--- a/apps/web/app/routes/settings/_mcp-shared.tsx
++++ b/apps/web/app/routes/settings/_mcp-shared.tsx
+@@ -1,5 +1,5 @@
+ import { useState } from 'react'
+-import type { FormEvent } from 'react'
++import type { SyntheticEvent } from 'react'
+ import { ClipboardIcon, XMarkIcon } from '@heroicons/react/24/outline'
+ import { CheckIcon } from '@heroicons/react/24/solid'
+ import { ApiTokenStatus } from '@nestled-template/shared/sdk'
+@@ -250,7 +250,7 @@ export function CreateTokenModal({
+ }>) {
+   const [name, setName] = useState('')
+ 
+-  function handleSubmit(event: FormEvent) {
++  function handleSubmit(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
+     event.preventDefault()
+     const trimmed = name.trim()
+     if (!trimmed) return
+diff --git a/apps/web/app/routes/settings/roles.tsx b/apps/web/app/routes/settings/roles.tsx
+index ddad148..c0a9015 100644
+--- a/apps/web/app/routes/settings/roles.tsx
++++ b/apps/web/app/routes/settings/roles.tsx
+@@ -1,4 +1,4 @@
+-import { FormEvent, useState } from 'react'
++import { type SyntheticEvent, useState } from 'react'
+ import {
+   CheckIcon,
+   LockClosedIcon,
+@@ -53,7 +53,7 @@ function RoleEditor({ role, permissions, busy, onClose, onSave }: Readonly<RoleE
+     () => new Set(role?.permissions?.map(permissionKey) ?? []),
+   )
+ 
+-  const submit = async (event: FormEvent) => {
++  const submit = async (event: SyntheticEvent<HTMLFormElement, SubmitEvent>) => {
+     event.preventDefault()
+     await onSave({ name, description, permissionKeys: [...selected] })
+   }
+diff --git a/apps/web/tests/routes/_public/email-verification.spec.tsx b/apps/web/tests/routes/_public/email-verification.spec.tsx
+index 355e705..250249e 100644
+--- a/apps/web/tests/routes/_public/email-verification.spec.tsx
++++ b/apps/web/tests/routes/_public/email-verification.spec.tsx
+@@ -44,7 +44,7 @@ vi.mock('@nestled-template/shared/styles', () => ({
+ // Mock the Form component for ResendVerification
+ vi.mock('@nestledjs/forms', () => ({
+   Form: ({ id, fields, submit }: any) => {
+-    const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
++    const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) => {
+       e.preventDefault()
+       const formData = new FormData(e.currentTarget)
+       const values: Record<string, any> = {}
+diff --git a/apps/web/tests/routes/_public/forgot-password.spec.tsx b/apps/web/tests/routes/_public/forgot-password.spec.tsx
+index 8c36d2f..388ab39 100644
+--- a/apps/web/tests/routes/_public/forgot-password.spec.tsx
++++ b/apps/web/tests/routes/_public/forgot-password.spec.tsx
+@@ -42,7 +42,7 @@ vi.mock('@nestled-template/shared/styles', () => ({
+ // Mock the Form component from @nestledjs/forms
+ vi.mock('@nestledjs/forms', () => ({
+   Form: ({ id, fields, submit }: any) => {
+-    const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
++    const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) => {
+       e.preventDefault()
+       const formData = new FormData(e.currentTarget)
+       const values: Record<string, any> = {}
+diff --git a/apps/web/tests/routes/_public/register.spec.tsx b/apps/web/tests/routes/_public/register.spec.tsx
+index 159ac58..dd15ca9 100644
+--- a/apps/web/tests/routes/_public/register.spec.tsx
++++ b/apps/web/tests/routes/_public/register.spec.tsx
+@@ -42,7 +42,7 @@ vi.mock('@nestled-template/web', () => ({
+ // Mock the Form component from @nestledjs/forms
+ vi.mock('@nestledjs/forms', () => ({
+   Form: ({ id, fields, submit }: any) => {
+-    const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
++    const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) => {
+       e.preventDefault()
+       const formData = new FormData(e.currentTarget)
+       const values: Record<string, any> = {}
+diff --git a/apps/web/tests/routes/_public/reset-password.spec.tsx b/apps/web/tests/routes/_public/reset-password.spec.tsx
+index 6de7b17..1242fb4 100644
+--- a/apps/web/tests/routes/_public/reset-password.spec.tsx
++++ b/apps/web/tests/routes/_public/reset-password.spec.tsx
+@@ -32,7 +32,7 @@ vi.mock('@nestled-template/shared/styles', () => ({
+ // Mock the Form component from @nestledjs/forms
+ vi.mock('@nestledjs/forms', () => ({
+   Form: ({ id, fields, submit }: any) => {
+-    const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
++    const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) => {
+       e.preventDefault()
+       const formData = new FormData(e.currentTarget)
+       const values: Record<string, any> = {}
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts b/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
+index 23e8d85..4fd175b 100644
+--- a/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
+@@ -924,3 +924,119 @@ describe('ApiTokensService: a listed status matches what validation accepts', ()
+     }
+   })
+ })
++
++describe('ApiTokensService: membership is looked up only when it decides the status', () => {
++  const lookupDown = () => Promise.reject(new Error('database unavailable'))
++  const owner = { authGeneration: 1, isActive: true }
++  let data: any
++  let service: ApiTokensService
++
++  function orgToken(id: string, overrides: Record<string, unknown> = {}) {
++    return {
++      id,
++      name: id,
++      userId: 'u1',
++      organizationId: 'org-1',
++      revoked: false,
++      expiresAt: null as Date | null,
++      authGeneration: 1,
++      tokenHash: `hash-${id}`,
++      resource: null,
++      scopes: [],
++      user: owner,
++      ...overrides,
++    }
++  }
++
++  beforeEach(() => {
++    data = {
++      apiToken: {
++        findMany: jest.fn(),
++        findFirst: jest.fn(),
++        findUnique: jest.fn(),
++        update: jest.fn(),
++      },
++      organizationMember: {
++        findFirst: jest.fn(lookupDown),
++        findMany: jest.fn(lookupDown),
++      },
++    }
++    service = new ApiTokensService(data, { logEvent: jest.fn() } as any)
++  })
++
++  it.each([
++    ['expired', { expiresAt: new Date(Date.now() - 60_000) }],
++    ['superseded', { authGeneration: 0 }],
++    ['owner inactive', { user: { authGeneration: 1, isActive: false } }],
++  ])(
++    'validation refuses an %s organization token without the lookup, even when it would fail',
++    async (_label, overrides) => {
++      data.apiToken.findFirst.mockResolvedValue(orgToken('t1', overrides))
++
++      await expect(service.validateApiToken('value')).resolves.toBeNull()
++      expect(data.organizationMember.findFirst).not.toHaveBeenCalled()
++    },
++  )
++
++  it('fails closed when the lookup fails for a token that needs it', async () => {
++    data.apiToken.findFirst.mockResolvedValue(orgToken('t1'))
++
++    await expect(service.validateApiToken('value')).rejects.toThrow('database unavailable')
++    expect(data.organizationMember.findFirst).toHaveBeenCalledTimes(1)
++  })
++
++  it('revoking an organization token succeeds though the lookup would fail', async () => {
++    data.apiToken.findUnique.mockResolvedValue(orgToken('t1'))
++    data.apiToken.update.mockResolvedValue(orgToken('t1', { revoked: true }))
++
++    await expect(service.revokeApiToken('u1', 't1')).resolves.toMatchObject({
++      id: 't1',
++      status: ApiTokenStatus.REVOKED,
++    })
++    await expect(service.adminRevokeApiToken('admin-1', 't1')).resolves.toMatchObject({
++      status: ApiTokenStatus.REVOKED,
++    })
++    expect(data.organizationMember.findMany).not.toHaveBeenCalled()
++  })
++
++  it('lists with one membership query, for the otherwise ACTIVE organization tokens only', async () => {
++    data.organizationMember.findMany.mockResolvedValue([{ userId: 'u1', organizationId: 'org-1' }])
++    data.apiToken.findMany.mockResolvedValue([
++      orgToken('revoked', { revoked: true }),
++      orgToken('expired', { expiresAt: new Date(Date.now() - 60_000), organizationId: 'org-2' }),
++      orgToken('user-wide', { organizationId: null }),
++      orgToken('member'),
++      orgToken('left', { organizationId: 'org-3' }),
++    ])
++
++    const listed = await service.listApiTokens('u1')
++
++    expect(listed.map(token => [token.id, token.status])).toEqual([
++      ['revoked', ApiTokenStatus.REVOKED],
++      ['expired', ApiTokenStatus.EXPIRED],
++      ['user-wide', ApiTokenStatus.ACTIVE],
++      ['member', ApiTokenStatus.ACTIVE],
++      ['left', ApiTokenStatus.NOT_A_MEMBER],
++    ])
++    expect(data.organizationMember.findMany).toHaveBeenCalledTimes(1)
++    expect(data.organizationMember.findMany).toHaveBeenCalledWith({
++      where: {
++        OR: [
++          { userId: 'u1', organizationId: 'org-1' },
++          { userId: 'u1', organizationId: 'org-3' },
++        ],
++      },
++      select: { userId: true, organizationId: true },
++    })
++  })
++
++  it('a list with no token that needs it makes no membership query', async () => {
++    data.apiToken.findMany.mockResolvedValue([
++      orgToken('revoked', { revoked: true }),
++      orgToken('superseded', { authGeneration: 0 }),
++    ])
++
++    await expect(service.listApiTokens('u1')).resolves.toHaveLength(2)
++    expect(data.organizationMember.findMany).not.toHaveBeenCalled()
++  })
++})
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts b/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
+index 8e9b7ad..5faeb55 100644
+--- a/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
++++ b/libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
+@@ -15,6 +15,7 @@ import {
+   GenerateApiTokenOutput,
+   ApiToken,
+   ApiTokenStatus,
++  apiTokenNeedsMembership,
+   apiTokenStatus,
+   type ApiTokenStatusOwner,
+   type ApiTokenStatusToken,
+@@ -38,9 +39,10 @@ type TokenRowWithOwner = ApiTokenStatusToken & {
+ function toApiToken<T extends TokenRowWithOwner>(
+   row: T,
+   ownerIsMember: boolean,
++  now: Date,
+ ): Omit<T, 'user'> & { status: ApiTokenStatus } {
+   const { user, ...token } = row
+-  return { ...token, status: apiTokenStatus(token, user, ownerIsMember) }
++  return { ...token, status: apiTokenStatus(token, user, ownerIsMember, now) }
+ }
+ 
+ /** What {@link ApiTokensService.mintAdminDataToken} is asked to mint. */
+@@ -378,11 +380,15 @@ export class ApiTokensService {
+ 
+     // The same rules every returned token reports (apiTokenStatus): an older auth generation (the
+     // owner's credentials were reset or revoked since), a disabled owner, past expiry, or an
+-    // organization the owner has left.
++    // organization the owner has left. Membership is looked up only when it decides the answer, so
++    // a failed lookup cannot turn a token refused anyway into an error; it still never accepts one.
++    const now = new Date()
++    const organizationId = apiToken.organizationId
+     const ownerIsMember =
+-      !apiToken.organizationId ||
+-      (await this.hasOrganizationMembership(apiToken.userId, apiToken.organizationId))
+-    const status = apiTokenStatus(apiToken, apiToken.user, ownerIsMember)
++      !organizationId ||
++      !apiTokenNeedsMembership(apiToken, apiToken.user, now) ||
++      (await this.hasOrganizationMembership(apiToken.userId, organizationId))
++    const status = apiTokenStatus(apiToken, apiToken.user, ownerIsMember, now)
+     if (status !== ApiTokenStatus.ACTIVE) {
+       this.logger.warn(`API token refused (${status}): ${apiToken.id}`)
+       return null
+@@ -433,22 +439,29 @@ export class ApiTokensService {
+   }
+ 
+   /**
+-   * Rows as the API returns them, each with its status. Membership of every organization-scoped
+-   * row is read in one query, by the same rule validateApiToken applies.
++   * Rows as the API returns them, each with its status, by the same rule validateApiToken applies.
++   * Membership is read in one query, and only for the organization-scoped rows it decides (those
++   * otherwise ACTIVE): a revoked, expired or superseded token needs no lookup, so revoking one
++   * succeeds even when the lookup would fail.
+    */
+   private async withStatuses<T extends TokenRowWithOwner>(rows: T[]) {
+-    const scoped = rows.filter(row => row.organizationId)
+-    const memberships = scoped.length
++    const now = new Date()
++    const needsMembership = rows.filter(row => apiTokenNeedsMembership(row, row.user, now))
++    const memberships = needsMembership.length
+       ? await this.data.organizationMember.findMany({
+           where: {
+-            OR: scoped.map(row => ({ userId: row.userId, organizationId: row.organizationId! })),
++            OR: needsMembership.map(row => ({
++              userId: row.userId,
++              organizationId: row.organizationId!,
++            })),
+           },
+           select: { userId: true, organizationId: true },
+         })
+       : []
+     const member = new Set(memberships.map(m => `${m.userId} ${m.organizationId}`))
++    const checked = new Set(needsMembership)
+     return rows.map(row =>
+-      toApiToken(row, !row.organizationId || member.has(`${row.userId} ${row.organizationId}`)),
++      toApiToken(row, !checked.has(row) || member.has(`${row.userId} ${row.organizationId}`), now),
+     )
+   }
+ 
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
+index f0c2e01..151253e 100644
+--- a/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
++++ b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
+@@ -1,4 +1,4 @@
+-import { ApiTokenStatus, apiTokenStatus } from './api-token-status'
++import { ApiTokenStatus, apiTokenNeedsMembership, apiTokenStatus } from './api-token-status'
+ 
+ describe('apiTokenStatus', () => {
+   const now = new Date('2026-06-01T12:00:00Z')
+@@ -54,4 +54,22 @@ describe('apiTokenStatus', () => {
+       ),
+     ).toBe(ApiTokenStatus.REVOKED)
+   })
++
++  it('needs membership only for an organization-scoped token every other rule calls ACTIVE', () => {
++    const scoped = { ...token, organizationId: 'org-1' }
++    expect(apiTokenNeedsMembership(scoped, owner, now)).toBe(true)
++    // A user-wide token has no organization to check.
++    expect(apiTokenNeedsMembership(token, owner, now)).toBe(false)
++    // Every other rule is checked first, so membership cannot change these.
++    expect(apiTokenNeedsMembership({ ...scoped, revoked: true }, owner, now)).toBe(false)
++    expect(apiTokenNeedsMembership(scoped, { ...owner, isActive: false }, now)).toBe(false)
++    expect(apiTokenNeedsMembership(scoped, { ...owner, authGeneration: 3 }, now)).toBe(false)
++    expect(
++      apiTokenNeedsMembership(
++        { ...scoped, expiresAt: new Date('2026-05-31T00:00:00Z') },
++        owner,
++        now,
++      ),
++    ).toBe(false)
++  })
+ })
+diff --git a/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
+index abfd905..053cb61 100644
+--- a/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
++++ b/libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
+@@ -43,7 +43,7 @@ export interface ApiTokenStatusOwner {
+  *
+  * Pure: organization membership is a database lookup, so the caller passes its verdict as
+  * `ownerIsMember` (whether the owner still belongs to `token.organizationId`; ignored for a
+- * user-wide token).
++ * user-wide token). Look it up only when {@link apiTokenNeedsMembership} says the answer matters.
+  */
+ export function apiTokenStatus(
+   token: ApiTokenStatusToken,
+@@ -60,3 +60,20 @@ export function apiTokenStatus(
+   if (token.organizationId && !ownerIsMember) return ApiTokenStatus.NOT_A_MEMBER
+   return ApiTokenStatus.ACTIVE
+ }
++
++/**
++ * Whether {@link apiTokenStatus} depends on organization membership: only for an
++ * organization-scoped token that every other rule would call ACTIVE. Membership is checked last,
++ * so for any other token the lookup cannot change the status. Callers skip it then, so a failed
++ * lookup never turns a revoked, expired or superseded token into an error.
++ */
++export function apiTokenNeedsMembership(
++  token: ApiTokenStatusToken,
++  owner: ApiTokenStatusOwner,
++  now: Date = new Date(),
++): boolean {
++  return (
++    Boolean(token.organizationId) &&
++    apiTokenStatus(token, owner, true, now) === ApiTokenStatus.ACTIVE
++  )
++}
