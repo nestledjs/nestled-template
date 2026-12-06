@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FormEvent } from 'react'
+import type { SyntheticEvent } from 'react'
 import { ClipboardIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { CheckIcon } from '@heroicons/react/24/solid'
 import { ApiTokenStatus } from '@nestled-template/shared/sdk'
@@ -250,7 +250,7 @@ export function CreateTokenModal({
 }>) {
   const [name, setName] = useState('')
 
-  function handleSubmit(event: FormEvent) {
+  function handleSubmit(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
     event.preventDefault()
     const trimmed = name.trim()
     if (!trimmed) return

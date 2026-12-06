@@ -15,6 +15,7 @@ import {
   GenerateApiTokenOutput,
   ApiToken,
   ApiTokenStatus,
+  apiTokenNeedsMembership,
   apiTokenStatus,
   type ApiTokenStatusOwner,
   type ApiTokenStatusToken,
@@ -38,9 +39,10 @@ type TokenRowWithOwner = ApiTokenStatusToken & {
 function toApiToken<T extends TokenRowWithOwner>(
   row: T,
   ownerIsMember: boolean,
+  now: Date,
 ): Omit<T, 'user'> & { status: ApiTokenStatus } {
   const { user, ...token } = row
-  return { ...token, status: apiTokenStatus(token, user, ownerIsMember) }
+  return { ...token, status: apiTokenStatus(token, user, ownerIsMember, now) }
 }
 
 /** What {@link ApiTokensService.mintAdminDataToken} is asked to mint. */
@@ -378,11 +380,15 @@ export class ApiTokensService {
 
     // The same rules every returned token reports (apiTokenStatus): an older auth generation (the
     // owner's credentials were reset or revoked since), a disabled owner, past expiry, or an
-    // organization the owner has left.
+    // organization the owner has left. Membership is looked up only when it decides the answer, so
+    // a failed lookup cannot turn a token refused anyway into an error; it still never accepts one.
+    const now = new Date()
+    const organizationId = apiToken.organizationId
     const ownerIsMember =
-      !apiToken.organizationId ||
-      (await this.hasOrganizationMembership(apiToken.userId, apiToken.organizationId))
-    const status = apiTokenStatus(apiToken, apiToken.user, ownerIsMember)
+      !organizationId ||
+      !apiTokenNeedsMembership(apiToken, apiToken.user, now) ||
+      (await this.hasOrganizationMembership(apiToken.userId, organizationId))
+    const status = apiTokenStatus(apiToken, apiToken.user, ownerIsMember, now)
     if (status !== ApiTokenStatus.ACTIVE) {
       this.logger.warn(`API token refused (${status}): ${apiToken.id}`)
       return null
@@ -433,22 +439,29 @@ export class ApiTokensService {
   }
 
   /**
-   * Rows as the API returns them, each with its status. Membership of every organization-scoped
-   * row is read in one query, by the same rule validateApiToken applies.
+   * Rows as the API returns them, each with its status, by the same rule validateApiToken applies.
+   * Membership is read in one query, and only for the organization-scoped rows it decides (those
+   * otherwise ACTIVE): a revoked, expired or superseded token needs no lookup, so revoking one
+   * succeeds even when the lookup would fail.
    */
   private async withStatuses<T extends TokenRowWithOwner>(rows: T[]) {
-    const scoped = rows.filter(row => row.organizationId)
-    const memberships = scoped.length
+    const now = new Date()
+    const needsMembership = rows.filter(row => apiTokenNeedsMembership(row, row.user, now))
+    const memberships = needsMembership.length
       ? await this.data.organizationMember.findMany({
           where: {
-            OR: scoped.map(row => ({ userId: row.userId, organizationId: row.organizationId! })),
+            OR: needsMembership.map(row => ({
+              userId: row.userId,
+              organizationId: row.organizationId!,
+            })),
           },
           select: { userId: true, organizationId: true },
         })
       : []
     const member = new Set(memberships.map(m => `${m.userId} ${m.organizationId}`))
+    const checked = new Set(needsMembership)
     return rows.map(row =>
-      toApiToken(row, !row.organizationId || member.has(`${row.userId} ${row.organizationId}`)),
+      toApiToken(row, !checked.has(row) || member.has(`${row.userId} ${row.organizationId}`), now),
     )
   }
 

@@ -43,7 +43,7 @@ export interface ApiTokenStatusOwner {
  *
  * Pure: organization membership is a database lookup, so the caller passes its verdict as
  * `ownerIsMember` (whether the owner still belongs to `token.organizationId`; ignored for a
- * user-wide token).
+ * user-wide token). Look it up only when {@link apiTokenNeedsMembership} says the answer matters.
  */
 export function apiTokenStatus(
   token: ApiTokenStatusToken,
@@ -59,4 +59,21 @@ export function apiTokenStatus(
   if (token.expiresAt && token.expiresAt < now) return ApiTokenStatus.EXPIRED
   if (token.organizationId && !ownerIsMember) return ApiTokenStatus.NOT_A_MEMBER
   return ApiTokenStatus.ACTIVE
+}
+
+/**
+ * Whether {@link apiTokenStatus} depends on organization membership: only for an
+ * organization-scoped token that every other rule would call ACTIVE. Membership is checked last,
+ * so for any other token the lookup cannot change the status. Callers skip it then, so a failed
+ * lookup never turns a revoked, expired or superseded token into an error.
+ */
+export function apiTokenNeedsMembership(
+  token: ApiTokenStatusToken,
+  owner: ApiTokenStatusOwner,
+  now: Date = new Date(),
+): boolean {
+  return (
+    Boolean(token.organizationId) &&
+    apiTokenStatus(token, owner, true, now) === ApiTokenStatus.ACTIVE
+  )
 }

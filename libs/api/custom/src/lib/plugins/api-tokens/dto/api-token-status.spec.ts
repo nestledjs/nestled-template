@@ -1,4 +1,4 @@
-import { ApiTokenStatus, apiTokenStatus } from './api-token-status'
+import { ApiTokenStatus, apiTokenNeedsMembership, apiTokenStatus } from './api-token-status'
 
 describe('apiTokenStatus', () => {
   const now = new Date('2026-06-01T12:00:00Z')
@@ -53,5 +53,23 @@ describe('apiTokenStatus', () => {
         now,
       ),
     ).toBe(ApiTokenStatus.REVOKED)
+  })
+
+  it('needs membership only for an organization-scoped token every other rule calls ACTIVE', () => {
+    const scoped = { ...token, organizationId: 'org-1' }
+    expect(apiTokenNeedsMembership(scoped, owner, now)).toBe(true)
+    // A user-wide token has no organization to check.
+    expect(apiTokenNeedsMembership(token, owner, now)).toBe(false)
+    // Every other rule is checked first, so membership cannot change these.
+    expect(apiTokenNeedsMembership({ ...scoped, revoked: true }, owner, now)).toBe(false)
+    expect(apiTokenNeedsMembership(scoped, { ...owner, isActive: false }, now)).toBe(false)
+    expect(apiTokenNeedsMembership(scoped, { ...owner, authGeneration: 3 }, now)).toBe(false)
+    expect(
+      apiTokenNeedsMembership(
+        { ...scoped, expiresAt: new Date('2026-05-31T00:00:00Z') },
+        owner,
+        now,
+      ),
+    ).toBe(false)
   })
 })
