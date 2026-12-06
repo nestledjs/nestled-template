@@ -1,0 +1,95 @@
+id: 2026-12-06-token-membership-order
+title: >-
+  API token checks look up organization membership only when it decides the answer; form submit
+  handlers stop using the deprecated React `FormEvent`
+priority: normal
+area: api
+type: correctness
+delivery: code-patch
+applyAfter: [2026-12-05-api-token-status]
+
+intent: >
+  Membership order. Since 2026-12-05-api-token-status, `ApiTokensService.validateApiToken` and the
+  private `withStatuses` (which every service method that returns a token uses) looked up the
+  owner's organization membership before calling `apiTokenStatus`, for every organization-scoped
+  token. Membership is the last rule `apiTokenStatus` applies, so for a revoked, owner-inactive,
+  superseded or expired token the lookup could not change the answer, but a failed lookup still
+  failed the request: an already refused token got a 503 instead of a plain rejection, and
+  `revokeApiToken` / `adminRevokeApiToken` returned an error after the revoke had been saved.
+
+  libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts now exports
+  `apiTokenNeedsMembership(token, owner, now)`: true only for an organization-scoped token that
+  every other rule calls ACTIVE. `validateApiToken` looks up membership only when it returns true
+  (otherwise it passes `ownerIsMember: true`, which the earlier rules make irrelevant).
+  `withStatuses` still makes at most one `organizationMember.findMany` per call, and only for the
+  rows that need it; a list or revoke with no such row makes none. One `now` is used for both the
+  check and the status. The status order and values are unchanged (REVOKED, OWNER_INACTIVE,
+  SUPERSEDED, EXPIRED, NOT_A_MEMBER, ACTIVE). A failed lookup for a token that does need it still
+  fails closed: the error propagates and the token is never reported or accepted as ACTIVE.
+
+  FormEvent. `@types/react` 19.2 deprecates `FormEvent` ("FormEvent doesn't actually exist"), and
+  Sonar rule S1874 flags every use. The form submit handlers in
+  apps/web/app/routes/_public/login.tsx, apps/web/app/routes/settings/roles.tsx,
+  apps/web/app/routes/settings/_mcp-shared.tsx and apps/web/app/routes/settings/_admin-data-token.tsx,
+  and the test forms in four apps/web/tests/routes/_public specs, now type the event as
+  `SyntheticEvent<HTMLFormElement, SubmitEvent>` (`SubmitEvent` is the DOM type). It is not
+  deprecated in any `@types/react` version, it type-checks against the template's pinned 19.1.0
+  (which has no `React.SubmitEvent`), and on 19.2 it is exactly what `React.SubmitEvent` expands
+  to. The same change in libs/access-control/src/lib/PlatformAccessControl.tsx is package source:
+  it reaches projects with the next `@nestledjs/access-control` release and needs no action here.
+
+why: >
+  A token check should fail only when its answer is unknown. A transient database error while
+  presenting a revoked or expired token, or listing or revoking tokens, turned a certain answer
+  into an outage-looking error, and a revoke that had succeeded looked as if it had failed, which
+  invites a retry that then reports "already revoked". The FormEvent change clears a deprecation
+  finding that every project copying these files inherits.
+
+affectedPaths:
+  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/dto/api-token-status.spec.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.service.spec.ts
+  - apps/web/app/routes/_public/login.tsx
+  - apps/web/app/routes/settings/roles.tsx
+  - apps/web/app/routes/settings/_mcp-shared.tsx
+  - apps/web/app/routes/settings/_admin-data-token.tsx
+  - apps/web/tests/routes/_public/email-verification.spec.tsx
+  - apps/web/tests/routes/_public/forgot-password.spec.tsx
+  - apps/web/tests/routes/_public/register.spec.tsx
+  - apps/web/tests/routes/_public/reset-password.spec.tsx
+
+skipIf:
+  - >-
+    The project has not applied 2026-12-05-api-token-status (no `apiTokenStatus`); apply that first.
+    The FormEvent part still applies on its own.
+
+verification:
+  - pnpm typecheck
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm nestled-doctor
+  - >-
+    grep -rn "FormEvent" apps libs --include='*.ts' --include='*.tsx' finds nothing outside
+    node_modules.
+
+agentHints:
+  - >-
+    If the project customised token validation or added its own status rules, keep the shape: run
+    every cheap check first and look up membership only for an organization-scoped token that
+    would otherwise be ACTIVE (`apiTokenNeedsMembership`, or the equivalent test against the
+    project's own rules). Do not catch a failed lookup and treat the token as a member; letting the
+    error propagate is what keeps it fail-closed. Any project code that batches membership for a
+    token list should filter the rows the same way before its `findMany`.
+  - >-
+    The new specs build a service whose `organizationMember.findFirst` and `findMany` both reject,
+    then assert that expired, superseded and owner-inactive organization tokens are refused without
+    a lookup, that revoke and admin revoke still succeed, and that a list queries only the
+    otherwise-ACTIVE organization tokens. Port them with the service changes.
+  - >-
+    Apps with their own forms: replace every `FormEvent` / `React.FormEvent` (and
+    `FormEventHandler` on a form's `onSubmit`) with `SyntheticEvent<HTMLFormElement, SubmitEvent>`
+    (or `SubmitEventHandler` / `React.SubmitEvent` if the project is on `@types/react` 19.2 or
+    later). For an input's `onChange` use `ChangeEvent<...>` instead. Search with
+    `grep -rn "FormEvent" apps libs`. Import `SyntheticEvent` from 'react'; `SubmitEvent` is a DOM
+    global and needs no import.

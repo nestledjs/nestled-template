@@ -1,0 +1,42 @@
+id: 2026-12-08-data-browser-relation-search-and-save
+title: >-
+  The admin data browser's relation search, edit save and create page stop failing
+  (@nestledjs/data-browser 1.0.32)
+priority: high
+area: admin
+type: correctness
+delivery: package-release
+
+intent: >
+  Four data browser fixes, all inside the package. A relation picker searched `name` and `title`
+  whatever the related model was, so searching a model without `title` failed with Prisma's
+  "Unknown argument `title`"; it now searches only fields the related model has as strings. Saving
+  an edit logged about a dozen uncaught "The operation was aborted." errors, because every render
+  made each relation picker search again and cancel the search before it; picker options now keep
+  their identity, and a deliberately aborted search or reload is dropped while real failures still
+  surface. An edit page no longer keeps the last record's status banner after moving to another
+  record. A model with a required, default-less `/// @crudReadOnly` field, which the generated create
+  input leaves out, now gets a create page that says it can't be created there instead of a form that
+  always fails with a raw Prisma error. Upgrade `@nestledjs/data-browser` to the version below in
+  package.json (and any app-level package.json that declares it) and the lockfile. Do not copy files
+  from libs/data-browser.
+
+why: >
+  Relation search in the admin forms failed outright on many models, every edit save filled the
+  console with uncaught errors, and some models offered a create form that could never succeed.
+
+packageReleases:
+  - name: '@nestledjs/data-browser'
+    sourcePath: libs/data-browser
+    targetVersion: 1.0.32
+    versionRange: ^1.0.32
+
+skipIf:
+  - The project has no admin data routes (no `@nestledjs/data-browser` dependency).
+
+verification:
+  - pnpm install
+  - pnpm typecheck
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm exec nx build web --skip-nx-cache
+  - pnpm run nestled-doctor

@@ -1,0 +1,57 @@
+id: 2026-12-06-nestled-forms-0-10-1
+title: >-
+  @nestledjs/forms 0.10.1: email fields reject malformed addresses
+priority: normal
+area: web
+type: correctness
+delivery: package-release
+intent: >
+  Move @nestledjs/forms from 0.10.0 to 0.10.1. The template's root package.json pins
+  `"@nestledjs/forms": "0.10.1"`; re-resolve the lockfile with `pnpm install`. @nestledjs/forms-core
+  and @nestledjs/forms-native stay at 0.10.0 (forms 0.10.1 still depends on forms-core 0.10.0
+  exactly). No application source change is required.
+
+  `<Form>` renders with `noValidate`, so the browser's own `type="email"` check never ran, and an
+  email field accepted any text ("foo", "a@"). 0.10.1 gives email fields a built-in format check
+  (the same pattern as zod 4's `z.email()`), with the message "Please enter a valid email address"
+  (override it with `errorMessages.invalid_format`). An empty optional email field stays valid; an
+  empty required one still shows the required message. A field's own `validate` or `schema`
+  replaces the built-in check.
+why: >
+  Login, registration, invitation and profile forms accepted malformed addresses and sent them to
+  the API, which then failed later and less clearly (or stored a bad address).
+packageReleases:
+  - name: '@nestledjs/forms'
+    targetVersion: 0.10.1
+    versionRange: ^0.10.1
+skipIf:
+  - The project does not use @nestledjs/forms.
+  - The project already runs @nestledjs/forms 0.10.1 or later.
+verification:
+  - pnpm install
+  - pnpm install --frozen-lockfile
+  - pnpm typecheck:workspace
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm build:web
+  - pnpm run nestled-doctor
+  - >
+    In a running web app, type "foo" into the login email field and submit: the field shows
+    "Please enter a valid email address" and nothing is sent.
+agentHints:
+  - >
+    Bump @nestledjs/forms in every manifest that declares it (root and app package.json files) to
+    0.10.1, keeping the project's range style. Do not move @nestledjs/forms-core or
+    @nestledjs/forms-native for this note. @nestledjs/data-browser's peer range (^0.9.0 || ^0.10.0)
+    already admits 0.10.1.
+  - >
+    A field typed as email that intentionally holds something else (a username, or "user@localhost")
+    will now be rejected. Change that field to a text field, or give it `validate: () => true`.
+    Existing records with a malformed address will need fixing before the admin data browser's
+    edit form for them can be saved.
+  - >
+    The check does not run in one setup: a `<Form>` with a form-level `schema` where no field declares
+    `required`, `requiredWhen`, `schema`, `validate` or `validateWithForm`. If the project has such a
+    form with an email field, put `z.email()` in its schema.
+  - >
+    This note changes package.json and the lockfile, which can trigger an automatic deploy of every
+    service that watches them; say in the report which services the merge restarts.
