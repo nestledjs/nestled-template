@@ -1,0 +1,67 @@
+id: 2026-12-06-mcp-0-5-0-redaction-words-tenant-warning
+title: >-
+  @nestledjs/mcp 0.5.0: the superadmin data tools redact by whole words, and dry runs can warn
+  about cross-tenant links
+priority: normal
+area: api
+type: correctness
+delivery: package-release
+applyAfter: [2026-12-04-mcp-0-4-1-read-only-foreign-keys]
+
+intent: >
+  In @nestledjs/mcp 0.4.x the superadmin data tools redacted every field whose name contained a
+  secret word as a substring, so ordinary fields were hidden from reads, filters and writes: `otp`
+  matched a boolean such as `doNotPublish`, `hash` matched `hasHelmet` (h-a-s-h once lowercased),
+  and `token` matched counts and settings such as `apiTokensCount` and `tokenTtlHours`. 0.5.0
+  splits a field name into words (camelCase, acronyms, snake_case) and matches within a word, never
+  across words; the word `token` followed by a metadata word (`count`, `ttl`, `expires`, `type`,
+  ...) is no longer redacted, while token ids and versions stay redacted. Real secrets stay redacted (`otp`, `otpSecret`, `passwordHash`,
+  `refreshToken`, `accessToken`, `apiKey`, `webhookSecret`, `tokenHash`, `twoFactorSecret`,
+  `recoveryCodes` and their snake_case forms).
+
+  0.5.0 also adds an optional `policy.tenant` (`{ model, field }`, for example
+  `{ model: 'Organization', field: 'organizationId' }`). With it set, a `data_update` or
+  `data_update_many` dry run returns `warnings` when the change points rows at a record of another
+  tenant. A warning only: the confirmed write still goes ahead. Without it nothing changes.
+
+  Upgrade `@nestledjs/mcp` to the version below (keep the exact pin) in package.json and the
+  lockfile; do not copy files from libs/mcp.
+
+why: >
+  Hiding non-secret fields made the data tools unable to read or repair ordinary columns, and
+  pushed projects towards long `unredactFields` lists. A superadmin re-linking a row to another
+  tenant's record is allowed, but should see that it is happening before confirming.
+
+packageReleases:
+  - name: '@nestledjs/mcp'
+    sourcePath: libs/mcp
+    targetVersion: 0.5.0
+    versionRange: 0.5.0
+
+skipIf:
+  - The project has not adopted 2026-12-03-mcp-0-4-0-admin-data (no superadmin data tools).
+
+verification:
+  - pnpm install
+  - pnpm typecheck
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm build:api
+  - pnpm nestled-doctor
+  - >-
+    Locally: with an admin data token, `data_models` lists in `redactedFields` only the fields that
+    hold secrets.
+
+agentHints:
+  - >-
+    Compare `redactedFields` in `data_models` before and after the bump. A field 0.4 hid only
+    because a secret word appeared inside another word is now visible; if such a field does hold a
+    secret, add it to the project's `policy.redactFields`. Entries in `unredactFields` that only
+    worked around the substring match can be removed (they are harmless if kept). If 0.5.0 shows
+    a secret whose name runs words together or starts with otpauth (for example a TOTP setup URL or
+    a lowercase run-together key name) in `data_models`, add it to `policy.redactFields`.
+  - >-
+    `policy.tenant` is optional. A project whose rows belong to a tenant model (an organization,
+    workspace or account table) may set it in its admin data policy to get the dry-run warning.
+  - >-
+    `MCP_ADMIN_DATA_REDACTED_FIELD_PATTERN` is deprecated and no longer used by the tools; code that
+    tested names with it should call `isMcpAdminDataRedactedFieldName` instead.

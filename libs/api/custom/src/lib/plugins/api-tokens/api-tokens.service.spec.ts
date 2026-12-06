@@ -924,3 +924,119 @@ describe('ApiTokensService: a listed status matches what validation accepts', ()
     }
   })
 })
+
+describe('ApiTokensService: membership is looked up only when it decides the status', () => {
+  const lookupDown = () => Promise.reject(new Error('database unavailable'))
+  const owner = { authGeneration: 1, isActive: true }
+  let data: any
+  let service: ApiTokensService
+
+  function orgToken(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id,
+      name: id,
+      userId: 'u1',
+      organizationId: 'org-1',
+      revoked: false,
+      expiresAt: null as Date | null,
+      authGeneration: 1,
+      tokenHash: `hash-${id}`,
+      resource: null,
+      scopes: [],
+      user: owner,
+      ...overrides,
+    }
+  }
+
+  beforeEach(() => {
+    data = {
+      apiToken: {
+        findMany: jest.fn(),
+        findFirst: jest.fn(),
+        findUnique: jest.fn(),
+        update: jest.fn(),
+      },
+      organizationMember: {
+        findFirst: jest.fn(lookupDown),
+        findMany: jest.fn(lookupDown),
+      },
+    }
+    service = new ApiTokensService(data, { logEvent: jest.fn() } as any)
+  })
+
+  it.each([
+    ['expired', { expiresAt: new Date(Date.now() - 60_000) }],
+    ['superseded', { authGeneration: 0 }],
+    ['owner inactive', { user: { authGeneration: 1, isActive: false } }],
+  ])(
+    'validation refuses an %s organization token without the lookup, even when it would fail',
+    async (_label, overrides) => {
+      data.apiToken.findFirst.mockResolvedValue(orgToken('t1', overrides))
+
+      await expect(service.validateApiToken('value')).resolves.toBeNull()
+      expect(data.organizationMember.findFirst).not.toHaveBeenCalled()
+    },
+  )
+
+  it('fails closed when the lookup fails for a token that needs it', async () => {
+    data.apiToken.findFirst.mockResolvedValue(orgToken('t1'))
+
+    await expect(service.validateApiToken('value')).rejects.toThrow('database unavailable')
+    expect(data.organizationMember.findFirst).toHaveBeenCalledTimes(1)
+  })
+
+  it('revoking an organization token succeeds though the lookup would fail', async () => {
+    data.apiToken.findUnique.mockResolvedValue(orgToken('t1'))
+    data.apiToken.update.mockResolvedValue(orgToken('t1', { revoked: true }))
+
+    await expect(service.revokeApiToken('u1', 't1')).resolves.toMatchObject({
+      id: 't1',
+      status: ApiTokenStatus.REVOKED,
+    })
+    await expect(service.adminRevokeApiToken('admin-1', 't1')).resolves.toMatchObject({
+      status: ApiTokenStatus.REVOKED,
+    })
+    expect(data.organizationMember.findMany).not.toHaveBeenCalled()
+  })
+
+  it('lists with one membership query, for the otherwise ACTIVE organization tokens only', async () => {
+    data.organizationMember.findMany.mockResolvedValue([{ userId: 'u1', organizationId: 'org-1' }])
+    data.apiToken.findMany.mockResolvedValue([
+      orgToken('revoked', { revoked: true }),
+      orgToken('expired', { expiresAt: new Date(Date.now() - 60_000), organizationId: 'org-2' }),
+      orgToken('user-wide', { organizationId: null }),
+      orgToken('member'),
+      orgToken('left', { organizationId: 'org-3' }),
+    ])
+
+    const listed = await service.listApiTokens('u1')
+
+    expect(listed.map(token => [token.id, token.status])).toEqual([
+      ['revoked', ApiTokenStatus.REVOKED],
+      ['expired', ApiTokenStatus.EXPIRED],
+      ['user-wide', ApiTokenStatus.ACTIVE],
+      ['member', ApiTokenStatus.ACTIVE],
+      ['left', ApiTokenStatus.NOT_A_MEMBER],
+    ])
+    expect(data.organizationMember.findMany).toHaveBeenCalledTimes(1)
+    expect(data.organizationMember.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { userId: 'u1', organizationId: 'org-1' },
+          { userId: 'u1', organizationId: 'org-3' },
+        ],
+      },
+      select: { userId: true, organizationId: true },
+    })
+  })
+
+  it('a list with no token that needs it makes no membership query', async () => {
+    data.apiToken.findMany.mockResolvedValue([
+      orgToken('revoked', { revoked: true }),
+      orgToken('superseded', { authGeneration: 0 }),
+    ])
+
+    await expect(service.listApiTokens('u1')).resolves.toHaveLength(2)
+    expect(data.organizationMember.findMany).not.toHaveBeenCalled()
+  })
+})
