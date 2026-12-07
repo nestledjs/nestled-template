@@ -32,7 +32,7 @@ import { CookieOptions, Response } from 'express'
 import { PrismaClientKnownRequestError } from '@nestled-template/api/prisma'
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler'
 import { API_ERROR_CODES, forbiddenWithCode } from '@nestled-template/api/utils'
-import { UserToken } from './models'
+import { trappedSignupAnswer, UserToken } from './models'
 import { EmailService } from '@nestled-template/api/integrations'
 import {
   generateEmailVerificationToken,
@@ -393,7 +393,8 @@ export class AuthService {
     // (VERIFICATION_REQUIRED, no token). With it off a real signup is signed in, and no session can
     // be issued for an account that was never created, so the trapped answer carries the same
     // status (SIGNED_IN) and address but no token and no user: a client that inspects the token can
-    // tell, which is accepted, since the trap's job is to create nothing.
+    // tell, which is accepted, since the trap's job is to create nothing. The `user` field resolver
+    // recognises the trapped answer and resolves it to null, so the response carries no error.
     const trap = this.formTrap.check(payload)
     if (trap) {
       Logger.warn(
@@ -402,7 +403,7 @@ export class AuthService {
       await this.addBruteForceDelay()
       return this.isEmailVerificationRequired()
         ? this.verificationRequired(primaryEmail)
-        : { status: AuthStatus.SIGNED_IN, email: primaryEmail, token: null, user: null }
+        : trappedSignupAnswer(primaryEmail)
     }
 
     // Gate first: nothing below this line should run for a bot. Both the user row and the

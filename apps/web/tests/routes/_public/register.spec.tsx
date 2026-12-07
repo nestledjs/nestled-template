@@ -324,10 +324,11 @@ describe('Register Component', () => {
       })
     })
 
-    it('treats SIGNED_IN without a token (a silently refused submission) like a signup', async () => {
+    it('shows "check your email", with no error and no sign-in, for SIGNED_IN without a token (a silently refused submission)', async () => {
       const user = userEvent.setup()
       const location = stubLocation()
       try {
+        // The API's answer to a trapped submission when verification is not required.
         mockRegisterMutation.mockResolvedValue({
           data: {
             register: { status: 'SIGNED_IN', email: 'john@example.com', token: null, user: null },
@@ -343,8 +344,41 @@ describe('Register Component', () => {
         await user.type(screen.getByLabelText('Password'), 'password123')
         await user.click(screen.getByRole('button', { name: /create account/i }))
 
-        await waitFor(() => expect(location.assign).toHaveBeenCalledTimes(1))
+        expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
+        expect(screen.getByText('john@example.com')).toBeInTheDocument()
         expect(screen.queryByText('Unable to register. Please try again.')).not.toBeInTheDocument()
+        expect(location.assign).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
+    it('signs in, and goes to the dashboard, when SIGNED_IN carries a token', async () => {
+      const user = userEvent.setup()
+      const location = stubLocation()
+      try {
+        mockRegisterMutation.mockResolvedValue({
+          data: {
+            register: {
+              status: 'SIGNED_IN',
+              email: 'john@example.com',
+              token: 'auth-token-123',
+              user: { id: 'user-1' },
+            },
+          },
+        })
+
+        await renderRegister()
+
+        await user.type(screen.getByLabelText('First Name'), 'John')
+        await user.type(screen.getByLabelText('Last Name'), 'Doe')
+        await user.type(screen.getByLabelText('Organization Name'), 'Acme Corp')
+        await user.type(screen.getByLabelText('Email'), 'john@example.com')
+        await user.type(screen.getByLabelText('Password'), 'password123')
+        await user.click(screen.getByRole('button', { name: /create account/i }))
+
+        await waitFor(() => expect(location.assign).toHaveBeenCalledTimes(1))
+        expect(screen.queryByRole('heading', { name: 'Check your email' })).not.toBeInTheDocument()
       } finally {
         vi.unstubAllGlobals()
       }

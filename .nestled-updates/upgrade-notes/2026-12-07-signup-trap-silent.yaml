@@ -1,0 +1,83 @@
+id: 2026-12-07-signup-trap-silent
+title: >-
+  A register the bot traps refuse answers like a signup again when email verification is off,
+  instead of a GraphQL error on `user`
+priority: high
+area: auth
+type: correctness
+delivery: code-patch
+applyAfter: [2026-12-06-signup-hardening]
+
+intent: >
+  Defect. Since 2026-12-06-signup-hardening, `AuthService.register` refuses a submission caught by
+  the form traps (the honeypot filled, or the form token missing, forged, too young or too old)
+  without creating anything. With REQUIRE_EMAIL_VERIFICATION on, the answer is a real signup's
+  VERIFICATION_REQUIRED, and that case was fine. With it off (the default) the answer is
+  `{ status: SIGNED_IN, email, token: null, user: null }`, but the `UserToken.user` field resolver
+  in libs/api/custom/src/lib/plugins/auth/auth.resolver.ts threw "No AuthToken for resolved user"
+  for any token-less answer that was not VERIFICATION_REQUIRED or pending 2FA. The web register
+  mutation selects `user`, so every trapped submission came back as a GraphQL error: a bot could
+  tell it had been caught, and a person whose browser autofilled the honeypot saw a cryptic error.
+  The web page's "SIGNED_IN without a token" branch could never run, because the mutation uses
+  `errorPolicy: 'none'`.
+
+  Fix. libs/api/custom/src/lib/plugins/auth/models/user-token.ts now exports
+  `trappedSignupAnswer(email)`, which builds that SIGNED_IN answer and records it in a module-level
+  WeakSet, and `isTrappedSignupAnswer(answer)`. Nothing is added to the object, so the GraphQL
+  response is unchanged in shape. `register` returns `trappedSignupAnswer(primaryEmail)` for a
+  trapped submission when verification is off. The `user` field resolver returns null for a
+  trapped answer, as it already does for VERIFICATION_REQUIRED and pending 2FA, so the response
+  has `user: null` and no errors. Any other token-less answer still throws. With verification on,
+  the trapped answer is still the plain VERIFICATION_REQUIRED answer, identical to a real one.
+  `UserToken.user` was already nullable, so api-schema.graphql and the generated SDK do not change.
+
+  apps/web/app/routes/_public/register.tsx now shows the "check your email" screen, the same one a
+  signup that needs verification gets, for SIGNED_IN without a token, instead of going to the
+  dashboard. SIGNED_IN with a token still signs in and goes to the dashboard.
+
+why: >
+  The traps exist to refuse bots silently. An error on the trapped path tells a bot which
+  submissions were caught, and turns an autofilled honeypot into a failed signup with an unhelpful
+  message for a real person.
+
+affectedPaths:
+  - libs/api/custom/src/lib/plugins/auth/models/user-token.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.service.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.resolver.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts
+  - apps/web/app/routes/_public/register.tsx
+  - apps/web/tests/routes/_public/register.spec.tsx
+
+skipIf:
+  - >-
+    The project has not applied 2026-12-06-signup-hardening (no `SignupFormTrapService` check in
+    `register`); apply that first.
+
+verification:
+  - pnpm typecheck
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm nestled-doctor
+  - >-
+    With REQUIRE_EMAIL_VERIFICATION off and the form traps on, a `register` mutation that selects
+    `user` and fills `leaveBlank` returns `status: SIGNED_IN`, `token: null`, `user: null` and no
+    `errors`.
+
+agentHints:
+  - >-
+    If the project changed the trapped answer in `register` or the `user` field resolver, keep the
+    shape: mark the trapped answer out of band (the WeakSet, not a property on the object, so
+    nothing reaches the response) and let the resolver return null for it. Do not relax the
+    resolver to return null for every token-less answer; a token-less SIGNED_IN that the traps did
+    not build is still a bug and should still throw.
+  - >-
+    The web change assumes the template's register page with its `CheckYourEmail` view. A project
+    whose register page differs should give a token-less SIGNED_IN whatever neutral outcome its
+    real signups show, never an error. A project with other clients of `register` (a mobile app, a
+    partner integration) should check that they handle `user: null` with SIGNED_IN the same way.
+  - >-
+    The new service specs run every trap case (honeypot, no token, forged, too fast, expired) with
+    verification off and assert the answer is marked; the resolver specs assert that a marked
+    answer resolves `user` to null without an error and serializes like a plain token-less signup,
+    and that an unmarked token-less SIGNED_IN still throws. Port them with the code.
