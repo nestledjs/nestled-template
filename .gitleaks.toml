@@ -36,3 +36,13 @@ regexes = [
   '''this-is-a-very-long-encryption-key-that-exceeds-32-bytes''',
   '''test-encryption-key-32-bytes-''',
 ]
+
+[[allowlists]]
+description = "The same auth-spec placeholders, carried inside the upgrade feed's patches"
+condition = "AND"
+paths = ['''^\.nestled-upgrades/patches/[A-Za-z0-9.-]+\.diff$''']
+regexes = [
+  '''correct-encryption-key-32-bytes''',
+  '''this-is-a-very-long-encryption-key-that-exceeds-32-bytes''',
+  '''test-encryption-key-32-bytes-''',
+]
