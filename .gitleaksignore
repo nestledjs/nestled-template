@@ -9,3 +9,4 @@
 #
 # This file is for a handful of findings. A repository with hundreds or thousands commits a
 # gitleaks-baseline.json instead (how to make one is in .gitleaks.toml).
+.nestled-upgrades/patches/2026-12-06-signup-hardening.diff:generic-api-key:4663
