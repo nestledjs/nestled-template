@@ -1,0 +1,406 @@
+diff --git a/.gitleaks.toml b/.gitleaks.toml
+index 6480b6e..70f6ccf 100644
+--- a/.gitleaks.toml
++++ b/.gitleaks.toml
+@@ -36,3 +36,13 @@ regexes = [
+   '''this-is-a-very-long-encryption-key-that-exceeds-32-bytes''',
+   '''test-encryption-key-32-bytes-''',
+ ]
++
++[[allowlists]]
++description = "The same auth-spec placeholders, carried inside the upgrade feed's patches"
++condition = "AND"
++paths = ['''^\.nestled-upgrades/patches/[A-Za-z0-9.-]+\.diff$''']
++regexes = [
++  '''correct-encryption-key-32-bytes''',
++  '''this-is-a-very-long-encryption-key-that-exceeds-32-bytes''',
++  '''test-encryption-key-32-bytes-''',
++]
+diff --git a/.nestled-updates/upgrade-notes/2026-12-07-signup-trap-silent.yaml b/.nestled-updates/upgrade-notes/2026-12-07-signup-trap-silent.yaml
+new file mode 100644
+index 0000000..49952db
+--- /dev/null
++++ b/.nestled-updates/upgrade-notes/2026-12-07-signup-trap-silent.yaml
+@@ -0,0 +1,83 @@
++id: 2026-12-07-signup-trap-silent
++title: >-
++  A register the bot traps refuse answers like a signup again when email verification is off,
++  instead of a GraphQL error on `user`
++priority: high
++area: auth
++type: correctness
++delivery: code-patch
++applyAfter: [2026-12-06-signup-hardening]
++
++intent: >
++  Defect. Since 2026-12-06-signup-hardening, `AuthService.register` refuses a submission caught by
++  the form traps (the honeypot filled, or the form token missing, forged, too young or too old)
++  without creating anything. With REQUIRE_EMAIL_VERIFICATION on, the answer is a real signup's
++  VERIFICATION_REQUIRED, and that case was fine. With it off (the default) the answer is
++  `{ status: SIGNED_IN, email, token: null, user: null }`, but the `UserToken.user` field resolver
++  in libs/api/custom/src/lib/plugins/auth/auth.resolver.ts threw "No AuthToken for resolved user"
++  for any token-less answer that was not VERIFICATION_REQUIRED or pending 2FA. The web register
++  mutation selects `user`, so every trapped submission came back as a GraphQL error: a bot could
++  tell it had been caught, and a person whose browser autofilled the honeypot saw a cryptic error.
++  The web page's "SIGNED_IN without a token" branch could never run, because the mutation uses
++  `errorPolicy: 'none'`.
++
++  Fix. libs/api/custom/src/lib/plugins/auth/models/user-token.ts now exports
++  `trappedSignupAnswer(email)`, which builds that SIGNED_IN answer and records it in a module-level
++  WeakSet, and `isTrappedSignupAnswer(answer)`. Nothing is added to the object, so the GraphQL
++  response is unchanged in shape. `register` returns `trappedSignupAnswer(primaryEmail)` for a
++  trapped submission when verification is off. The `user` field resolver returns null for a
++  trapped answer, as it already does for VERIFICATION_REQUIRED and pending 2FA, so the response
++  has `user: null` and no errors. Any other token-less answer still throws. With verification on,
++  the trapped answer is still the plain VERIFICATION_REQUIRED answer, identical to a real one.
++  `UserToken.user` was already nullable, so api-schema.graphql and the generated SDK do not change.
++
++  apps/web/app/routes/_public/register.tsx now shows the "check your email" screen, the same one a
++  signup that needs verification gets, for SIGNED_IN without a token, instead of going to the
++  dashboard. SIGNED_IN with a token still signs in and goes to the dashboard.
++
++why: >
++  The traps exist to refuse bots silently. An error on the trapped path tells a bot which
++  submissions were caught, and turns an autofilled honeypot into a failed signup with an unhelpful
++  message for a real person.
++
++affectedPaths:
++  - libs/api/custom/src/lib/plugins/auth/models/user-token.ts
++  - libs/api/custom/src/lib/plugins/auth/auth.service.ts
++  - libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
++  - libs/api/custom/src/lib/plugins/auth/auth.resolver.ts
++  - libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts
++  - apps/web/app/routes/_public/register.tsx
++  - apps/web/tests/routes/_public/register.spec.tsx
++
++skipIf:
++  - >-
++    The project has not applied 2026-12-06-signup-hardening (no `SignupFormTrapService` check in
++    `register`); apply that first.
++
++verification:
++  - pnpm typecheck
++  - pnpm exec nx test api-custom --skip-nx-cache
++  - pnpm exec nx test web --skip-nx-cache
++  - pnpm nestled-doctor
++  - >-
++    With REQUIRE_EMAIL_VERIFICATION off and the form traps on, a `register` mutation that selects
++    `user` and fills `leaveBlank` returns `status: SIGNED_IN`, `token: null`, `user: null` and no
++    `errors`.
++
++agentHints:
++  - >-
++    If the project changed the trapped answer in `register` or the `user` field resolver, keep the
++    shape: mark the trapped answer out of band (the WeakSet, not a property on the object, so
++    nothing reaches the response) and let the resolver return null for it. Do not relax the
++    resolver to return null for every token-less answer; a token-less SIGNED_IN that the traps did
++    not build is still a bug and should still throw.
++  - >-
++    The web change assumes the template's register page with its `CheckYourEmail` view. A project
++    whose register page differs should give a token-less SIGNED_IN whatever neutral outcome its
++    real signups show, never an error. A project with other clients of `register` (a mobile app, a
++    partner integration) should check that they handle `user: null` with SIGNED_IN the same way.
++  - >-
++    The new service specs run every trap case (honeypot, no token, forged, too fast, expired) with
++    verification off and assert the answer is marked; the resolver specs assert that a marked
++    answer resolves `user` to null without an error and serializes like a plain token-less signup,
++    and that an unmarked token-less SIGNED_IN still throws. Port them with the code.
+diff --git a/apps/web/app/routes/_public/register.tsx b/apps/web/app/routes/_public/register.tsx
+index 056291c..c6cc496 100644
+--- a/apps/web/app/routes/_public/register.tsx
++++ b/apps/web/app/routes/_public/register.tsx
+@@ -203,14 +203,16 @@ export default function RegisterPage() {
+       })
+ 
+       const result = data?.register
+-      if (result?.status === AuthStatus.VerificationRequired) {
++      // SIGNED_IN without a token is the API's answer to a submission its form checks silently
++      // refused (the honeypot filled, or the form token missing or out of date) when verification
++      // is not required. No account exists to sign in to, so it gets the same neutral "check your
++      // email" screen a signup that needs verification gets, never an error.
++      const silentlyRefused = result?.status === AuthStatus.SignedIn && !result.token
++      if (result?.status === AuthStatus.VerificationRequired || silentlyRefused) {
+         setVerificationSentTo(result.email ?? registerInput.email)
+         return
+       }
+-      const token = result?.token
+-      // SIGNED_IN without a token: the API's answer to a submission it silently refused (its form
+-      // checks). Treated like a signup: the dashboard then asks for a sign-in.
+-      if (token || result?.status === AuthStatus.SignedIn) {
++      if (result?.token) {
+         // The new account is signed in: forget an organization stored for a previous user, so its
+         // requests never carry another user's `x-organization-id`, and go to the dashboard in a new
+         // document, so nothing cached for a previous user is left (see login.tsx `signedIn`).
+diff --git a/apps/web/tests/routes/_public/register.spec.tsx b/apps/web/tests/routes/_public/register.spec.tsx
+index 2445f68..0bf5cfe 100644
+--- a/apps/web/tests/routes/_public/register.spec.tsx
++++ b/apps/web/tests/routes/_public/register.spec.tsx
+@@ -324,10 +324,11 @@ describe('Register Component', () => {
+       })
+     })
+ 
+-    it('treats SIGNED_IN without a token (a silently refused submission) like a signup', async () => {
++    it('shows "check your email", with no error and no sign-in, for SIGNED_IN without a token (a silently refused submission)', async () => {
+       const user = userEvent.setup()
+       const location = stubLocation()
+       try {
++        // The API's answer to a trapped submission when verification is not required.
+         mockRegisterMutation.mockResolvedValue({
+           data: {
+             register: { status: 'SIGNED_IN', email: 'john@example.com', token: null, user: null },
+@@ -343,8 +344,41 @@ describe('Register Component', () => {
+         await user.type(screen.getByLabelText('Password'), 'password123')
+         await user.click(screen.getByRole('button', { name: /create account/i }))
+ 
+-        await waitFor(() => expect(location.assign).toHaveBeenCalledTimes(1))
++        expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
++        expect(screen.getByText('john@example.com')).toBeInTheDocument()
+         expect(screen.queryByText('Unable to register. Please try again.')).not.toBeInTheDocument()
++        expect(location.assign).not.toHaveBeenCalled()
++      } finally {
++        vi.unstubAllGlobals()
++      }
++    })
++
++    it('signs in, and goes to the dashboard, when SIGNED_IN carries a token', async () => {
++      const user = userEvent.setup()
++      const location = stubLocation()
++      try {
++        mockRegisterMutation.mockResolvedValue({
++          data: {
++            register: {
++              status: 'SIGNED_IN',
++              email: 'john@example.com',
++              token: 'auth-token-123',
++              user: { id: 'user-1' },
++            },
++          },
++        })
++
++        await renderRegister()
++
++        await user.type(screen.getByLabelText('First Name'), 'John')
++        await user.type(screen.getByLabelText('Last Name'), 'Doe')
++        await user.type(screen.getByLabelText('Organization Name'), 'Acme Corp')
++        await user.type(screen.getByLabelText('Email'), 'john@example.com')
++        await user.type(screen.getByLabelText('Password'), 'password123')
++        await user.click(screen.getByRole('button', { name: /create account/i }))
++
++        await waitFor(() => expect(location.assign).toHaveBeenCalledTimes(1))
++        expect(screen.queryByRole('heading', { name: 'Check your email' })).not.toBeInTheDocument()
+       } finally {
+         vi.unstubAllGlobals()
+       }
+diff --git a/libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts b/libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts
+index 31cfc22..737b14e 100644
+--- a/libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts
++++ b/libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts
+@@ -2,6 +2,7 @@ import { ACCESS_POLICY_KEY } from '@nestled-template/api/utils'
+ import { ConfigService } from '@nestjs/config'
+ import { AuthResolver } from './auth.resolver'
+ import { AuthStatus } from './dto'
++import { trappedSignupAnswer } from './models'
+ import { AuthService } from './auth.service'
+ import { OAuthService } from './oauth.service'
+ import { SessionService } from './session.service'
+@@ -455,6 +456,28 @@ describe('AuthResolver', () => {
+     expect(authService.getUserFromToken).toHaveBeenCalledWith('jwt-token')
+   })
+ 
++  it('resolves no user, and no error, for a register the form traps refused', () => {
++    // The web register mutation selects `user`; an error here would tell a bot it was caught and
++    // show a person whose browser autofilled the honeypot a cryptic failure.
++    const trapped = trappedSignupAnswer('ada@example.com')
++
++    expect(resolver.user(trapped)).toBeNull()
++    expect(authService.getUserFromToken).not.toHaveBeenCalled()
++    // Nothing in the answer itself says it was trapped: it serializes as a token-less signup.
++    expect(JSON.parse(JSON.stringify(trapped))).toEqual({
++      status: AuthStatus.SIGNED_IN,
++      email: 'ada@example.com',
++      token: null,
++      user: null,
++    })
++  })
++
++  it('still refuses a token-less SIGNED_IN answer that the form traps did not build', () => {
++    expect(() =>
++      resolver.user({ status: AuthStatus.SIGNED_IN, email: 'ada@example.com', token: null } as any),
++    ).toThrow('No AuthToken for resolved user')
++  })
++
+   it('delegates verification and data ownership operations', async () => {
+     await resolver.resendVerificationEmail(context, 'ada@example.com')
+     await resolver.verifyEmail({ token: 'verify-token' } as any)
+diff --git a/libs/api/custom/src/lib/plugins/auth/auth.resolver.ts b/libs/api/custom/src/lib/plugins/auth/auth.resolver.ts
+index b551bdc..6728006 100644
+--- a/libs/api/custom/src/lib/plugins/auth/auth.resolver.ts
++++ b/libs/api/custom/src/lib/plugins/auth/auth.resolver.ts
+@@ -28,7 +28,7 @@ import {
+   selectSessionToken,
+ } from '@nestled-template/api/utils'
+ import type { NestContextType } from '@nestled-template/api/utils'
+-import { UserToken } from './models'
++import { isTrappedSignupAnswer, UserToken } from './models'
+ import { User } from '@nestled-template/api/core/models'
+ import {
+   ChangeEmailInput,
+@@ -603,9 +603,14 @@ export class AuthResolver {
+   @ResolveField('user')
+   @Public()
+   user(@Parent() auth: UserToken) {
+-    // No session, no user: 2FA still pending, or the email not yet verified (register answers
+-    // VERIFICATION_REQUIRED with no token). Any other token-less answer is a bug, not a user.
+-    if ((auth?.requires2FA || auth?.status === AuthStatus.VERIFICATION_REQUIRED) && !auth?.token) {
++    // No session, no user: 2FA still pending, the email not yet verified (register answers
++    // VERIFICATION_REQUIRED with no token), or a register the form traps refused (SIGNED_IN with no
++    // token, which must look like a signup, not an error). Any other token-less answer is a bug.
++    const noSessionYet =
++      auth?.requires2FA ||
++      auth?.status === AuthStatus.VERIFICATION_REQUIRED ||
++      isTrappedSignupAnswer(auth)
++    if (noSessionYet && !auth?.token) {
+       return null
+     }
+     if (!auth?.token) {
+diff --git a/libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts b/libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+index 6ee51b9..3b30ad9 100644
+--- a/libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt'
+ import { ConfigService } from '@nestjs/config'
+ import { AuthService } from './auth.service'
+ import { AuthStatus } from './dto'
++import { isTrappedSignupAnswer } from './models'
+ import { ThrottlerStorageService } from '@nestjs/throttler'
+ import { SignupFormTrapService } from './signup-protection/signup-form-trap.service'
+ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+@@ -3224,6 +3225,8 @@ describe('AuthService signup hardening', () => {
+     const trapped = await service.register({ ...input, ...extra })
+ 
+     expect(trapped).toEqual(real)
++    // The same VERIFICATION_REQUIRED answer, taking the same path through the `user` resolver.
++    expect(isTrappedSignupAnswer(trapped)).toBe(false)
+     expect(data.user.create).not.toHaveBeenCalled()
+     expect(email.sendTemplate).not.toHaveBeenCalled()
+   })
+@@ -3371,23 +3374,33 @@ describe('AuthService signup hardening', () => {
+       delete settings['signupProtection.requireEmailVerification']
+     })
+ 
+-    it('a trapped register answers SIGNED_IN like a real one, without a session or an account', async () => {
+-      const trapped = await service.register({
+-        ...input,
+-        leaveBlank: 'https://spam.example',
+-        formToken: formTokenFrom(10),
+-      })
+-
+-      expect(trapped).toEqual({
+-        status: AuthStatus.SIGNED_IN,
+-        email: input.email.toLowerCase(),
+-        token: null,
+-        user: null,
+-      })
+-      expect(data.user.create).not.toHaveBeenCalled()
+-      expect(sessions.createSession).not.toHaveBeenCalled()
+-      expect(email.sendTemplate).not.toHaveBeenCalled()
+-    })
++    it.each([
++      [
++        'a filled honeypot',
++        () => ({ leaveBlank: 'https://spam.example', formToken: formTokenFrom(10) }),
++      ],
++      ['no form token', () => ({})],
++      ['a forged form token', () => ({ formToken: `${Date.now() - 10_000}.${'A'.repeat(43)}` })],
++      ['a form submitted too fast', () => ({ formToken: formTokenFrom(1) })],
++      ['an expired form', () => ({ formToken: formTokenFrom(7200) })],
++    ])(
++      '%s answers SIGNED_IN like a real register, without a session or an account',
++      async (_case, trapInput) => {
++        const trapped = await service.register({ ...input, ...trapInput() })
++
++        expect(trapped).toEqual({
++          status: AuthStatus.SIGNED_IN,
++          email: input.email.toLowerCase(),
++          token: null,
++          user: null,
++        })
++        // Marked for the `user` field resolver, which answers null for it instead of an error.
++        expect(isTrappedSignupAnswer(trapped)).toBe(true)
++        expect(data.user.create).not.toHaveBeenCalled()
++        expect(sessions.createSession).not.toHaveBeenCalled()
++        expect(email.sendTemplate).not.toHaveBeenCalled()
++      },
++    )
+ 
+     it('register signs in at once, creates exactly one organization, and still mails the link', async () => {
+       data.organization.create.mockResolvedValue({ id: 'org-1' })
+@@ -3406,6 +3419,7 @@ describe('AuthService signup hardening', () => {
+       } as any)
+ 
+       expect(result).toMatchObject({ token: 'jwt', status: AuthStatus.SIGNED_IN })
++      expect(isTrappedSignupAnswer(result)).toBe(false)
+       expect(data.user.create).toHaveBeenCalledTimes(1)
+       expect(data.organization.create).toHaveBeenCalledTimes(1)
+       expect(data.organization.create).toHaveBeenCalledWith({ data: { name: 'New Org' } })
+diff --git a/libs/api/custom/src/lib/plugins/auth/auth.service.ts b/libs/api/custom/src/lib/plugins/auth/auth.service.ts
+index abd9fb9..1c12b16 100644
+--- a/libs/api/custom/src/lib/plugins/auth/auth.service.ts
++++ b/libs/api/custom/src/lib/plugins/auth/auth.service.ts
+@@ -32,7 +32,7 @@ import { CookieOptions, Response } from 'express'
+ import { PrismaClientKnownRequestError } from '@nestled-template/api/prisma'
+ import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler'
+ import { API_ERROR_CODES, forbiddenWithCode } from '@nestled-template/api/utils'
+-import { UserToken } from './models'
++import { trappedSignupAnswer, UserToken } from './models'
+ import { EmailService } from '@nestled-template/api/integrations'
+ import {
+   generateEmailVerificationToken,
+@@ -393,7 +393,8 @@ export class AuthService {
+     // (VERIFICATION_REQUIRED, no token). With it off a real signup is signed in, and no session can
+     // be issued for an account that was never created, so the trapped answer carries the same
+     // status (SIGNED_IN) and address but no token and no user: a client that inspects the token can
+-    // tell, which is accepted, since the trap's job is to create nothing.
++    // tell, which is accepted, since the trap's job is to create nothing. The `user` field resolver
++    // recognises the trapped answer and resolves it to null, so the response carries no error.
+     const trap = this.formTrap.check(payload)
+     if (trap) {
+       Logger.warn(
+@@ -402,7 +403,7 @@ export class AuthService {
+       await this.addBruteForceDelay()
+       return this.isEmailVerificationRequired()
+         ? this.verificationRequired(primaryEmail)
+-        : { status: AuthStatus.SIGNED_IN, email: primaryEmail, token: null, user: null }
++        : trappedSignupAnswer(primaryEmail)
+     }
+ 
+     // Gate first: nothing below this line should run for a bot. Both the user row and the
+diff --git a/libs/api/custom/src/lib/plugins/auth/models/user-token.ts b/libs/api/custom/src/lib/plugins/auth/models/user-token.ts
+index 9f1a45d..8cbcca1 100644
+--- a/libs/api/custom/src/lib/plugins/auth/models/user-token.ts
++++ b/libs/api/custom/src/lib/plugins/auth/models/user-token.ts
+@@ -30,3 +30,24 @@ export class UserToken {
+   })
+   email?: string | null
+ }
++
++// The answers register gave to submissions its form traps refused. Kept here rather than on the
++// object, so nothing about it reaches the GraphQL response: the `user` field resolver alone reads
++// it, and answers null for these exactly as it does for a real VERIFICATION_REQUIRED.
++const trappedSignupAnswers = new WeakSet<UserToken>()
++
++/**
++ * The answer to a register submission the form traps refused with REQUIRE_EMAIL_VERIFICATION off:
++ * a real signup's status (SIGNED_IN) and address, with no session and no user, since no account
++ * was created. Its `user` field resolves to null rather than an error.
++ */
++export function trappedSignupAnswer(email: string): UserToken {
++  const answer: UserToken = { status: AuthStatus.SIGNED_IN, email, token: null, user: null }
++  trappedSignupAnswers.add(answer)
++  return answer
++}
++
++/** Whether this is an answer `trappedSignupAnswer` built. */
++export function isTrappedSignupAnswer(answer: UserToken | null | undefined): boolean {
++  return answer != null && trappedSignupAnswers.has(answer)
++}
