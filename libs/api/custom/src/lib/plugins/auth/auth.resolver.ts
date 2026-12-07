@@ -28,7 +28,7 @@ import {
   selectSessionToken,
 } from '@nestled-template/api/utils'
 import type { NestContextType } from '@nestled-template/api/utils'
-import { UserToken } from './models'
+import { isTrappedSignupAnswer, UserToken } from './models'
 import { User } from '@nestled-template/api/core/models'
 import {
   ChangeEmailInput,
@@ -603,9 +603,14 @@ export class AuthResolver {
   @ResolveField('user')
   @Public()
   user(@Parent() auth: UserToken) {
-    // No session, no user: 2FA still pending, or the email not yet verified (register answers
-    // VERIFICATION_REQUIRED with no token). Any other token-less answer is a bug, not a user.
-    if ((auth?.requires2FA || auth?.status === AuthStatus.VERIFICATION_REQUIRED) && !auth?.token) {
+    // No session, no user: 2FA still pending, the email not yet verified (register answers
+    // VERIFICATION_REQUIRED with no token), or a register the form traps refused (SIGNED_IN with no
+    // token, which must look like a signup, not an error). Any other token-less answer is a bug.
+    const noSessionYet =
+      auth?.requires2FA ||
+      auth?.status === AuthStatus.VERIFICATION_REQUIRED ||
+      isTrappedSignupAnswer(auth)
+    if (noSessionYet && !auth?.token) {
       return null
     }
     if (!auth?.token) {

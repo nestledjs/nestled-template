@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt'
 import { ConfigService } from '@nestjs/config'
 import { AuthService } from './auth.service'
 import { AuthStatus } from './dto'
+import { isTrappedSignupAnswer } from './models'
 import { ThrottlerStorageService } from '@nestjs/throttler'
 import { SignupFormTrapService } from './signup-protection/signup-form-trap.service'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
@@ -3224,6 +3225,8 @@ describe('AuthService signup hardening', () => {
     const trapped = await service.register({ ...input, ...extra })
 
     expect(trapped).toEqual(real)
+    // The same VERIFICATION_REQUIRED answer, taking the same path through the `user` resolver.
+    expect(isTrappedSignupAnswer(trapped)).toBe(false)
     expect(data.user.create).not.toHaveBeenCalled()
     expect(email.sendTemplate).not.toHaveBeenCalled()
   })
@@ -3371,23 +3374,33 @@ describe('AuthService signup hardening', () => {
       delete settings['signupProtection.requireEmailVerification']
     })
 
-    it('a trapped register answers SIGNED_IN like a real one, without a session or an account', async () => {
-      const trapped = await service.register({
-        ...input,
-        leaveBlank: 'https://spam.example',
-        formToken: formTokenFrom(10),
-      })
+    it.each([
+      [
+        'a filled honeypot',
+        () => ({ leaveBlank: 'https://spam.example', formToken: formTokenFrom(10) }),
+      ],
+      ['no form token', () => ({})],
+      ['a forged form token', () => ({ formToken: `${Date.now() - 10_000}.${'A'.repeat(43)}` })],
+      ['a form submitted too fast', () => ({ formToken: formTokenFrom(1) })],
+      ['an expired form', () => ({ formToken: formTokenFrom(7200) })],
+    ])(
+      '%s answers SIGNED_IN like a real register, without a session or an account',
+      async (_case, trapInput) => {
+        const trapped = await service.register({ ...input, ...trapInput() })
 
-      expect(trapped).toEqual({
-        status: AuthStatus.SIGNED_IN,
-        email: input.email.toLowerCase(),
-        token: null,
-        user: null,
-      })
-      expect(data.user.create).not.toHaveBeenCalled()
-      expect(sessions.createSession).not.toHaveBeenCalled()
-      expect(email.sendTemplate).not.toHaveBeenCalled()
-    })
+        expect(trapped).toEqual({
+          status: AuthStatus.SIGNED_IN,
+          email: input.email.toLowerCase(),
+          token: null,
+          user: null,
+        })
+        // Marked for the `user` field resolver, which answers null for it instead of an error.
+        expect(isTrappedSignupAnswer(trapped)).toBe(true)
+        expect(data.user.create).not.toHaveBeenCalled()
+        expect(sessions.createSession).not.toHaveBeenCalled()
+        expect(email.sendTemplate).not.toHaveBeenCalled()
+      },
+    )
 
     it('register signs in at once, creates exactly one organization, and still mails the link', async () => {
       data.organization.create.mockResolvedValue({ id: 'org-1' })
@@ -3406,6 +3419,7 @@ describe('AuthService signup hardening', () => {
       } as any)
 
       expect(result).toMatchObject({ token: 'jwt', status: AuthStatus.SIGNED_IN })
+      expect(isTrappedSignupAnswer(result)).toBe(false)
       expect(data.user.create).toHaveBeenCalledTimes(1)
       expect(data.organization.create).toHaveBeenCalledTimes(1)
       expect(data.organization.create).toHaveBeenCalledWith({ data: { name: 'New Org' } })

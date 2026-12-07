@@ -203,14 +203,16 @@ export default function RegisterPage() {
       })
 
       const result = data?.register
-      if (result?.status === AuthStatus.VerificationRequired) {
+      // SIGNED_IN without a token is the API's answer to a submission its form checks silently
+      // refused (the honeypot filled, or the form token missing or out of date) when verification
+      // is not required. No account exists to sign in to, so it gets the same neutral "check your
+      // email" screen a signup that needs verification gets, never an error.
+      const silentlyRefused = result?.status === AuthStatus.SignedIn && !result.token
+      if (result?.status === AuthStatus.VerificationRequired || silentlyRefused) {
         setVerificationSentTo(result.email ?? registerInput.email)
         return
       }
-      const token = result?.token
-      // SIGNED_IN without a token: the API's answer to a submission it silently refused (its form
-      // checks). Treated like a signup: the dashboard then asks for a sign-in.
-      if (token || result?.status === AuthStatus.SignedIn) {
+      if (result?.token) {
         // The new account is signed in: forget an organization stored for a previous user, so its
         // requests never carry another user's `x-organization-id`, and go to the dashboard in a new
         // document, so nothing cached for a previous user is left (see login.tsx `signedIn`).
