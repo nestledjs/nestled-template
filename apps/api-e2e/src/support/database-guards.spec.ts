@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   DESTINATION_OVERRIDES,
+  allowedDatabaseHosts,
+  assertSafeE2eEnvironment,
   assertDisposableTestDatabase,
   databaseProbe,
   describeDatabase,
@@ -131,21 +133,86 @@ describe('test database guards', () => {
   })
 
   it('lets an explicit opt-out through, and only the value 1', () => {
-    const url = 'postgresql://u:p@postgres:5432/app_test'
-    expect(assertDisposableTestDatabase(url, { E2E_ALLOW_NON_DISPOSABLE_DB: '1' })).toBe('allowed')
+    const url = 'postgresql://u:p@localhost:5432/app'
+    expect(assertDisposableTestDatabase(url, { ...IN_CI, E2E_ALLOW_NON_DISPOSABLE_DB: '1' })).toBe(
+      'allowed',
+    )
     expect(() =>
-      assertDisposableTestDatabase(url, { E2E_ALLOW_NON_DISPOSABLE_DB: 'true' }),
+      assertDisposableTestDatabase(url, { ...IN_CI, E2E_ALLOW_NON_DISPOSABLE_DB: 'true' }),
     ).toThrow()
   })
 
   it.each([
     'postgresql://u:p@localhost:5432/app',
-    'postgresql://u:p@db.example.com:5432/app_test',
     'postgresql://u:p@localhost:5432/app_test?schema=other',
-  ])('lets the opt-out through for %s, a choice of name, host or schema', url => {
+  ])('lets the opt-out through for %s, a choice of name or schema', url => {
     expect(assertDisposableTestDatabase(url, { ...IN_CI, E2E_ALLOW_NON_DISPOSABLE_DB: '1' })).toBe(
       'allowed',
     )
+  })
+
+  it.each([
+    'postgresql://u:p@db.example.com:5432/app_test',
+    'postgresql://u:p@postgres:5432/app_test',
+  ])('never lets the opt-out through for a remote host: %s', url => {
+    expect(() =>
+      assertDisposableTestDatabase(url, { ...IN_CI, E2E_ALLOW_NON_DISPOSABLE_DB: '1' }),
+    ).toThrow(/Refusing to run e2e setup/)
+  })
+
+  it('treats a host named in E2E_ALLOWED_DB_HOSTS as local (a CI database service)', () => {
+    const url = 'postgresql://u:p@postgres:5432/app_test'
+    const env = { ...IN_CI, E2E_ALLOWED_DB_HOSTS: ' Postgres , ci-db' }
+    expect(allowedDatabaseHosts(env).has('postgres')).toBe(true)
+    expect(assertDisposableTestDatabase(url, env)).toBe('disposable')
+  })
+
+  describe('assertSafeE2eEnvironment', () => {
+    it('refuses NODE_ENV=production', () => {
+      expect(() => assertSafeE2eEnvironment({ NODE_ENV: 'production' })).toThrow(
+        /NODE_ENV=production/,
+      )
+      expect(() => assertSafeE2eEnvironment({ NODE_ENV: ' Production ' })).toThrow()
+    })
+
+    it.each(['DATABASE_URL', 'DIRECT_URL'])(
+      'refuses a %s on a remote host, naming no password',
+      name => {
+        const env = { [name]: 'postgresql://u:secret@db.production.example.com:5432/app' }
+        expect(() => assertSafeE2eEnvironment(env)).toThrow(/Refusing to run e2e/)
+        expect(() => assertSafeE2eEnvironment(env)).not.toThrow(/secret/)
+      },
+    )
+
+    it('refuses an unparseable DATABASE_URL', () => {
+      expect(() => assertSafeE2eEnvironment({ DATABASE_URL: 'garbage' })).toThrow(/unparseable URL/)
+    })
+
+    it('ignores the opt-out flag for a remote host', () => {
+      expect(() =>
+        assertSafeE2eEnvironment({
+          DATABASE_URL: 'postgresql://u:p@db.example.com:5432/app_test',
+          E2E_ALLOW_NON_DISPOSABLE_DB: '1',
+        }),
+      ).toThrow()
+    })
+
+    it('accepts local URLs, hosts in E2E_ALLOWED_DB_HOSTS, and no URL at all', () => {
+      expect(() =>
+        assertSafeE2eEnvironment({
+          NODE_ENV: 'test',
+          DATABASE_URL: 'postgresql://prisma:prisma@localhost:5432/nestled_template_test',
+          DIRECT_URL: 'postgresql://prisma:prisma@127.0.0.1:5432/nestled_template_test',
+        }),
+      ).not.toThrow()
+      expect(() =>
+        assertSafeE2eEnvironment({
+          DATABASE_URL: 'postgresql://u:p@postgres:5432/app_test',
+          E2E_ALLOWED_DB_HOSTS: 'postgres',
+        }),
+      ).not.toThrow()
+      expect(() => assertSafeE2eEnvironment({})).not.toThrow()
+    })
   })
 
   it.each([

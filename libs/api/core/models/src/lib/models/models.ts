@@ -773,6 +773,12 @@ export class User {
   @Field(() => Boolean)
   emailValidated!: boolean
 
+  @Field(() => GraphQLISODateTime, { nullable: true })
+  accountVerifiedAt?: Date | null
+
+  @Field(() => GraphQLISODateTime, { nullable: true })
+  unusedAccountDeactivatedAt?: Date | null
+
   @Field(() => [Email], { nullable: true })
   emails?: Partial<Email>[] | null
 

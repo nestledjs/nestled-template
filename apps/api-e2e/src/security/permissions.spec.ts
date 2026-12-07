@@ -1,10 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { TestHelpers, TestUser, type AuthUser } from '../support/test-helpers'
+import { TestHelpers, TestUser } from '../support/test-helpers'
 
-// Each type names only the fields its register document selects.
-type Registered<Field extends keyof AuthUser = 'id' | 'emails' | 'firstName' | 'lastName'> = {
-  register: { token: string; user: Pick<AuthUser, Field> }
-}
 type Organization = { id: string; name: string }
 type Role = {
   id: string
@@ -53,33 +49,9 @@ describe('CRITICAL: Permission Enforcement', () => {
       firstName: 'Test',
       lastName: 'Owner',
     }
-    const registerResponse = await TestHelpers.graphql<Registered>(
-      `
-      mutation Register($input: RegisterInput!) {
-        register(input: $input) {
-          token
-          user {
-            id
-            emails {
-              email
-              primary
-            }
-            firstName
-            lastName
-          }
-        }
-      }
-    `,
-      { input: ownerData },
-    )
+    const registerResponseUser = await TestHelpers.registerUser(ownerData)
     owner = {
-      id: registerResponse.data.data.register.user.id,
-      email:
-        registerResponse.data.data.register.user.emails?.find(e => e.primary)?.email ||
-        ownerData.email,
-      firstName: registerResponse.data.data.register.user.firstName,
-      lastName: registerResponse.data.data.register.user.lastName,
-      tokens: { accessToken: registerResponse.data.data.register.token },
+      ...registerResponseUser,
       organizationId: '',
       roleId: '',
     }
@@ -151,33 +123,9 @@ describe('CRITICAL: Permission Enforcement', () => {
       firstName: 'Test',
       lastName: 'Admin',
     }
-    const adminRegResponse = await TestHelpers.graphql<Registered>(
-      `
-      mutation Register($input: RegisterInput!) {
-        register(input: $input) {
-          token
-          user {
-            id
-            emails {
-              email
-              primary
-            }
-            firstName
-            lastName
-          }
-        }
-      }
-    `,
-      { input: adminData },
-    )
+    const adminRegResponseUser = await TestHelpers.registerUser(adminData)
     admin = {
-      id: adminRegResponse.data.data.register.user.id,
-      email:
-        adminRegResponse.data.data.register.user.emails?.find(e => e.primary)?.email ||
-        adminData.email,
-      firstName: adminRegResponse.data.data.register.user.firstName,
-      lastName: adminRegResponse.data.data.register.user.lastName,
-      tokens: { accessToken: adminRegResponse.data.data.register.token },
+      ...adminRegResponseUser,
       organizationId: owner.organizationId,
       roleId: roleIds.admin,
     }
@@ -188,33 +136,9 @@ describe('CRITICAL: Permission Enforcement', () => {
       firstName: 'Test',
       lastName: 'Member',
     }
-    const memberRegResponse = await TestHelpers.graphql<Registered>(
-      `
-      mutation Register($input: RegisterInput!) {
-        register(input: $input) {
-          token
-          user {
-            id
-            emails {
-              email
-              primary
-            }
-            firstName
-            lastName
-          }
-        }
-      }
-    `,
-      { input: memberData },
-    )
+    const memberRegResponseUser = await TestHelpers.registerUser(memberData)
     member = {
-      id: memberRegResponse.data.data.register.user.id,
-      email:
-        memberRegResponse.data.data.register.user.emails?.find(e => e.primary)?.email ||
-        memberData.email,
-      firstName: memberRegResponse.data.data.register.user.firstName,
-      lastName: memberRegResponse.data.data.register.user.lastName,
-      tokens: { accessToken: memberRegResponse.data.data.register.token },
+      ...memberRegResponseUser,
       organizationId: owner.organizationId,
       roleId: roleIds.member,
     }
@@ -421,29 +345,14 @@ describe('CRITICAL: Permission Enforcement', () => {
         },
       )
       // Register the temp user
-      const tempUserReg = await TestHelpers.graphql<Registered<'id'>>(
-        `
-        mutation Register($input: RegisterInput!) {
-          register(input: $input) {
-            token
-            user {
-              id
-            }
-          }
-        }
-      `,
-        {
-          input: {
-            email: tempMemberEmail,
-            password: 'TempPass123!',
-            firstName: 'Temp',
-            lastName: 'User',
-          },
-        },
-      )
+      const tempUserRegUser = await TestHelpers.registerUser({
+        email: tempMemberEmail,
+        password: 'TempPass123!',
+        firstName: 'Temp',
+        lastName: 'User',
+      })
       const tempUser = {
-        id: tempUserReg.data.data.register.user.id,
-        tokens: { accessToken: tempUserReg.data.data.register.token },
+        ...tempUserRegUser,
       }
       // Accept invitation
       const tempToken = inviteResponse.data.data.createOrganizationInvitation
@@ -477,31 +386,9 @@ describe('CRITICAL: Permission Enforcement', () => {
         firstName: 'Temp',
         lastName: 'Owner',
       }
-      const regResponse = await TestHelpers.graphql<Registered<'id' | 'emails'>>(
-        `
-        mutation Register($input: RegisterInput!) {
-          register(input: $input) {
-            token
-            user {
-              id
-              emails {
-                email
-                primary
-              }
-            }
-          }
-        }
-      `,
-        { input: tempOwnerData },
-      )
+      const regResponseUser = await TestHelpers.registerUser(tempOwnerData)
       const tempOwner = {
-        id: regResponse.data.data.register.user.id,
-        email:
-          regResponse.data.data.register.user.emails?.find(e => e.primary)?.email ||
-          tempOwnerData.email,
-        firstName: tempOwnerData.firstName,
-        lastName: tempOwnerData.lastName,
-        tokens: { accessToken: regResponse.data.data.register.token },
+        ...regResponseUser,
       }
       // Create an organization to delete
       const createOrgResponse = await TestHelpers.authenticatedGraphql<{

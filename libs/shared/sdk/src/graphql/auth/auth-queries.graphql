@@ -4,6 +4,16 @@ query Me {
   }
 }
 
+query SignupSettings {
+  signupSettings {
+    publicSignupEnabled
+    requireEmailVerification
+    formToken
+    formMinSeconds
+    formMaxAgeSeconds
+  }
+}
+
 query AvailableOAuthProviders {
   availableOAuthProviders {
     provider

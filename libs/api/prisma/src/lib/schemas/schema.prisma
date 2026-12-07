@@ -499,69 +499,97 @@ model StoredFile {
 }
 
 model User {
-  id                        String                   @id @default(uuid())
-  createdAt                 DateTime                 @default(now())
-  updatedAt                 DateTime                 @updatedAt
-  firstName                 String?
-  lastName                  String?
+  id                            String                   @id @default(uuid())
+  createdAt                     DateTime                 @default(now())
+  updatedAt                     DateTime                 @updatedAt
+  firstName                     String?
+  lastName                      String?
   /// @crudReadOnly
-  isSuperAdmin              Boolean                  @default(false)
-  bio                       String?
-  displayName               String?                  @unique
+  isSuperAdmin                  Boolean                  @default(false)
+  bio                           String?
+  displayName                   String?                  @unique
   /// @graphqlOmit
-  password                  String?
+  password                      String?
   /// @graphqlOmit
-  passwordResetToken        String?
+  passwordResetToken            String?
   /// @graphqlOmit
-  passwordResetExpires      DateTime?
+  passwordResetExpires          DateTime?
   /// @crudReadOnly
-  emailValidated            Boolean                  @default(false)
+  emailValidated                Boolean                  @default(false)
   /// @graphqlOmit
-  validateEmailToken        String?                  @unique
+  validateEmailToken            String?                  @unique
   /// @graphqlOmit
-  validateEmailTokenExpires DateTime?
-  emails                    Email[]                  @relation("Email_belongsTo_User")
-  links                     Link[]                   @relation("Link_belongsTo_User")
-  phoneNumbers              PhoneNumber[]            @relation("PhoneNumber_belongsTo_User")
-  avatarId                  String?                  @unique
-  avatar                    StoredFile?              @relation("User_avatar", fields: [avatarId], references: [id], onDelete: SetNull)
-  images                    StoredFile[]             @relation("StoredFile_belongsTo_User")
-  organizations             OrganizationMember[]     @relation("OrganizationMember_belongsTo_User")
-  activeOrganizationId      String?
-  addresses                 Address[]                @relation("Address_belongsTo_User")
-  invitesSent               Invite[]                 @relation("Invite_sentBy_User")
+  validateEmailTokenExpires     DateTime?
+  // When the account first proved control of an email address: the signup verification link, an
+  // accepted invitation, a provider-verified sign-in, an admin, or the grandfather backfill. Unlike
+  // emailValidated, which follows whichever address is primary now, it is never cleared, so an email
+  // change does not lock a working account out. REQUIRE_EMAIL_VERIFICATION refuses sessions,
+  // API tokens and MCP calls for accounts where it is null.
   /// @crudReadOnly
-  twoFactorEnabled          Boolean                  @default(false)
+  accountVerifiedAt             DateTime?
+  // The organization a password signup asked for. Created, then cleared, the first time the
+  // account verifies its email; never set for invitation or provider signups.
   /// @graphqlOmit
-  twoFactorSecret           String?
+  signupOrganizationName        String?
+  // The 6-digit code mailed with every verification link: an HMAC of the user, the primary address
+  // it was sent to and the code, never the code itself. Single use, short-lived, and cleared after
+  // EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS wrong tries.
   /// @graphqlOmit
-  twoFactorRecoveryCodes    String[]
+  emailVerificationCodeHash     String?
+  /// @graphqlOmit
+  emailVerificationCodeExpires  DateTime?
+  /// @graphqlOmit
+  emailVerificationCodeAttempts Int                      @default(0)
+  // Set when the unused-account sweep deactivated the account and mailed its "keep my account"
+  // link. Verifying the email (the link, the code) reactivates only such an account; an admin's
+  // deactivation clears it. The sweep deletes the account only once this is old enough.
   /// @crudReadOnly
-  twoFactorMethod           TwoFactorMethod          @default(NONE)
-  activeSessions            UserSession[]
-  passwordHistory           PasswordHistory[]
-  loginAttempts             LoginAttempt[]
-  lastSuccessfulLogin       DateTime?
-  lastFailedLogin           DateTime?
-  failedLoginCount          Int                      @default(0)
-  lockedUntil               DateTime?
+  unusedAccountDeactivatedAt    DateTime?
+  // The id of the one "keep my account" link that is still unused. Cleared when it is followed.
+  /// @graphqlOmit
+  keepAccountTokenId            String?
+  emails                        Email[]                  @relation("Email_belongsTo_User")
+  links                         Link[]                   @relation("Link_belongsTo_User")
+  phoneNumbers                  PhoneNumber[]            @relation("PhoneNumber_belongsTo_User")
+  avatarId                      String?                  @unique
+  avatar                        StoredFile?              @relation("User_avatar", fields: [avatarId], references: [id], onDelete: SetNull)
+  images                        StoredFile[]             @relation("StoredFile_belongsTo_User")
+  organizations                 OrganizationMember[]     @relation("OrganizationMember_belongsTo_User")
+  activeOrganizationId          String?
+  addresses                     Address[]                @relation("Address_belongsTo_User")
+  invitesSent                   Invite[]                 @relation("Invite_sentBy_User")
+  /// @crudReadOnly
+  twoFactorEnabled              Boolean                  @default(false)
+  /// @graphqlOmit
+  twoFactorSecret               String?
+  /// @graphqlOmit
+  twoFactorRecoveryCodes        String[]
+  /// @crudReadOnly
+  twoFactorMethod               TwoFactorMethod          @default(NONE)
+  activeSessions                UserSession[]
+  passwordHistory               PasswordHistory[]
+  loginAttempts                 LoginAttempt[]
+  lastSuccessfulLogin           DateTime?
+  lastFailedLogin               DateTime?
+  failedLoginCount              Int                      @default(0)
+  lockedUntil                   DateTime?
   // Bumped whenever every credential the user holds must stop working (password reset, forced
   // reset, deactivation). Every JWT carries the value it was issued under; a mismatch is refused.
   // A database trigger (migration 20261005140000) also bumps it on any change of isActive.
   /// @graphqlOmit
-  authGeneration            Int                      @default(0)
-  AuditLog                  AuditLog[]
-  UserPreference            UserPreference[]
-  TeamMember                TeamMember[]
-  SecurityEvent             SecurityEvent[]
-  isActive                  Boolean                  @default(true)
-  deactivatedAt             DateTime?
-  termsAcceptedAt           DateTime?
-  privacyPolicyAcceptedAt   DateTime?
-  apiTokens                 ApiToken[]               @relation("User_hasMany_APITokens")
-  oAuthAccounts             OAuthAccount[]           @relation("User_hasMany_OAuthAccounts")
-  platformRoleAssignments   PlatformRoleAssignment[] @relation("PlatformRoleAssignment_user")
-  platformRolesGranted      PlatformRoleAssignment[] @relation("PlatformRoleAssignment_assignedBy")
+  authGeneration                Int                      @default(0)
+  AuditLog                      AuditLog[]
+  UserPreference                UserPreference[]
+  TeamMember                    TeamMember[]
+  SecurityEvent                 SecurityEvent[]
+  isActive                      Boolean                  @default(true)
+  deactivatedAt                 DateTime?
+  termsAcceptedAt               DateTime?
+  privacyPolicyAcceptedAt       DateTime?
+  apiTokens                     ApiToken[]               @relation("User_hasMany_APITokens")
+  oAuthAccounts                 OAuthAccount[]           @relation("User_hasMany_OAuthAccounts")
+  platformRoleAssignments       PlatformRoleAssignment[] @relation("PlatformRoleAssignment_user")
+  platformRolesGranted          PlatformRoleAssignment[] @relation("PlatformRoleAssignment_assignedBy")
 }
 
 model UserPreference {
@@ -631,6 +659,7 @@ enum FailureReason {
   INVALID_2FA
   EXPIRED_TOKEN
   TOO_MANY_ATTEMPTS
+  EMAIL_NOT_VERIFIED
 }
 
 enum ImageType {

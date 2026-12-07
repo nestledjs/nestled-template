@@ -13,6 +13,7 @@ describe('Authentication: staff email edits', () => {
     const admin = await TestHelpers.registerUser(UserFactory.create())
     sql(`UPDATE "User" SET "isSuperAdmin" = true WHERE id = :'userId';`, { userId: admin.id })
     const user = await TestHelpers.registerUser(UserFactory.create())
+    TestHelpers.unverifyPrimaryEmail(user)
     const primaryId = sql(`SELECT id FROM "Email" WHERE "userId" = :'userId' AND "primary";`, {
       userId: user.id,
     })

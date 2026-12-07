@@ -10,6 +10,7 @@ import {
   GqlAuthAdminGuard,
   type NestContextType,
   RequirePlatformPermissionUnderClassGuard,
+  RequireVerifiedEmail,
 } from '@nestled-template/api/utils'
 import { ApiTokensService } from './api-tokens.service'
 import { GenerateApiTokenOutput, MintAdminDataTokenInput, ApiToken } from './dto'
@@ -84,6 +85,7 @@ export class AdminDataTokenResolver {
 
   @Mutation(() => GenerateApiTokenOutput)
   @RequirePlatformPermissionUnderClassGuard('platform.data-browser.manage')
+  @RequireVerifiedEmail()
   async mintAdminDataToken(
     @CtxUser() user: RequestUser,
     @Context() context: NestContextType,

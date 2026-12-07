@@ -21,6 +21,23 @@ import {
   storeActiveOrganizationId,
 } from '@nestled-template/shared/apollo'
 import { useMutation } from '@apollo/client/react'
+import {
+  isAccountPausedUnusedError,
+  isEmailNotVerifiedError,
+  usePublicSignupEnabled,
+} from '../../signup-settings'
+import { EmailCodeForm } from '../../components/email-code-form'
+
+/**
+ * ACCOUNT_PAUSED_UNUSED: the password was right, the unused-account sweep paused the account, and
+ * the API has emailed a fresh keep-account link and code.
+ */
+export const ACCOUNT_PAUSED_UNUSED_MESSAGE =
+  'We paused this unused account. Enter the code we just emailed, or click the link, to keep it.'
+
+/** EMAIL_NOT_VERIFIED: the password was right, and the API has sent a fresh link (at most once every 15 minutes). */
+export const EMAIL_NOT_VERIFIED_MESSAGE =
+  'Please verify your email address before signing in. We have sent a new verification link and code to your inbox.'
 
 // A request the session middleware judged signed in goes straight on; any other verdict (signed
 // out, or unknown during an outage) renders the form. The verdict is the API's own answer, so this
@@ -66,6 +83,10 @@ export default function LoginPage() {
   const notice = signInNotice(useLocation().state)
   const [searchParams, setSearchParams] = useSearchParams()
   const [formError, setFormError] = useState<string | null>(null)
+  // The sign-in refused with EMAIL_NOT_VERIFIED or ACCOUNT_PAUSED_UNUSED: entering the emailed code
+  // verifies (and, for a paused account, reactivates) it, and the same sign-in is then sent again.
+  const [unverifiedLogin, setUnverifiedLogin] = useState<LoginInput | null>(null)
+  const publicSignupEnabled = usePublicSignupEnabled()
 
   // OAuth hand-off: a 2FA-enabled user who authenticated with Google/GitHub is redirected here
   // by the provider callback with a short-lived temp token instead of a session cookie, so the
@@ -117,6 +138,7 @@ export default function LoginPage() {
   async function processLogin(input: LoginInput) {
     console.log('Login Clicked')
     setFormError(null)
+    setUnverifiedLogin(null)
     try {
       const { data } = await loginMutation({ variables: { input } })
       const loginInfo = data?.login
@@ -137,6 +159,16 @@ export default function LoginPage() {
         setFormError('Invalid login credentials')
       }
     } catch (error) {
+      if (isAccountPausedUnusedError(error)) {
+        setFormError(ACCOUNT_PAUSED_UNUSED_MESSAGE)
+        setUnverifiedLogin(input)
+        return
+      }
+      if (isEmailNotVerifiedError(error)) {
+        setFormError(EMAIL_NOT_VERIFIED_MESSAGE)
+        setUnverifiedLogin(input)
+        return
+      }
       setFormError((error as Error)?.message || 'Something went wrong')
     }
   }
@@ -245,12 +277,14 @@ export default function LoginPage() {
   return (
     <AuthLayout title="Welcome Back" subtitle="Sign in to your account">
       <div className="space-y-6">
-        <p className="text-center text-sm text-zinc-600 dark:text-zinc-400">
-          Don't have an account?{' '}
-          <Link to="/register" className="font-semibold text-emerald-600 hover:text-emerald-500">
-            Sign up
-          </Link>
-        </p>
+        {publicSignupEnabled && (
+          <p className="text-center text-sm text-zinc-600 dark:text-zinc-400">
+            Don't have an account?{' '}
+            <Link to="/register" className="font-semibold text-emerald-600 hover:text-emerald-500">
+              Sign up
+            </Link>
+          </p>
+        )}
         {notice && (
           <div className="text-center text-sky-900 dark:text-sky-100 bg-sky-50 dark:bg-sky-400/10 border border-sky-200 dark:border-sky-400/20 rounded-lg p-3 text-sm">
             {notice}
@@ -260,6 +294,13 @@ export default function LoginPage() {
           <div className="text-center text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 rounded-lg p-3 text-sm">
             {formError}
           </div>
+        )}
+        {unverifiedLogin && (
+          <EmailCodeForm
+            mode="signed-out"
+            email={unverifiedLogin.email}
+            onVerified={() => processLogin(unverifiedLogin)}
+          />
         )}
         <Form id="login-form" theme={formTheme} fields={fields} submit={processLogin} />
 

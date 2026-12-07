@@ -6,6 +6,7 @@ import { passwordChangedTemplate } from './password-changed.template'
 import { welcomeTemplate } from './welcome.template'
 import { twofaEnabledTemplate } from './twofa-enabled.template'
 import { organizationInvitationTemplate } from './organization-invitation.template'
+import { unusedAccountNoticeTemplate } from './unused-account-notice.template'
 
 // Export individual templates
 export { emailVerificationTemplate } from './email-verification.template'
@@ -14,6 +15,7 @@ export { passwordChangedTemplate } from './password-changed.template'
 export { welcomeTemplate } from './welcome.template'
 export { twofaEnabledTemplate } from './twofa-enabled.template'
 export { organizationInvitationTemplate } from './organization-invitation.template'
+export { unusedAccountNoticeTemplate } from './unused-account-notice.template'
 
 // Export all templates as a Map for easy lookup
 export const EMAIL_TEMPLATES: Map<string, TemplateDefinition> = new Map([
@@ -23,6 +25,7 @@ export const EMAIL_TEMPLATES: Map<string, TemplateDefinition> = new Map([
   ['welcome', welcomeTemplate],
   ['twofa-enabled', twofaEnabledTemplate],
   ['organization-invitation', organizationInvitationTemplate],
+  ['unused-account-notice', unusedAccountNoticeTemplate],
 ])
 
 // Helper to get a template by ID
