@@ -1,6 +1,7 @@
 import { ACCESS_POLICY_KEY } from '@nestled-template/api/utils'
 import { ConfigService } from '@nestjs/config'
 import { AuthResolver } from './auth.resolver'
+import { AuthStatus } from './dto'
 import { AuthService } from './auth.service'
 import { OAuthService } from './oauth.service'
 import { SessionService } from './session.service'
@@ -121,6 +122,26 @@ describe('AuthResolver', () => {
     expect(authService.setCookie).not.toHaveBeenCalled()
   })
 
+  it('a register answer without a token (a trapped submission) sets no cookie and is no error', async () => {
+    const trapped = { token: null, status: 'SIGNED_IN', email: 'ada@example.com', user: null }
+    authService.register.mockResolvedValueOnce(trapped as any)
+
+    await expect(resolver.register(context, { email: 'ada@example.com' } as any)).resolves.toBe(
+      trapped,
+    )
+    expect(authService.setCookie).not.toHaveBeenCalled()
+  })
+
+  it('an invitation registration awaiting verification gets its answer and no cookie', async () => {
+    const pending = { token: null, status: 'VERIFICATION_REQUIRED', email: 'ada@example.com' }
+    authService.registerWithInvitation.mockResolvedValueOnce(pending as any)
+
+    await expect(
+      resolver.registerWithInvitation(context, { invitationToken: 'invite-token' } as any),
+    ).resolves.toBe(pending)
+    expect(authService.setCookie).not.toHaveBeenCalled()
+  })
+
   it('sets cookies after login, completed 2FA, registration, invitation registration, and emulation', async () => {
     await expect(resolver.login(context, { email: 'ada@example.com' } as any)).resolves.toBe(token)
     await expect(resolver.complete2FALogin(context, 'temp-token', '123456')).resolves.toBe(token)
@@ -202,6 +223,15 @@ describe('AuthResolver', () => {
 
     authService.register.mockResolvedValueOnce({ user } as any)
     await expect(resolver.register(context, {} as any)).rejects.toThrow('Unable to register')
+  })
+
+  it('answers a signup that needs verification with no session cookie and no user', async () => {
+    const pending = { status: AuthStatus.VERIFICATION_REQUIRED, email: 'new@example.com' }
+    authService.register.mockResolvedValueOnce(pending as any)
+
+    await expect(resolver.register(context, {} as any)).resolves.toEqual(pending)
+    expect(authService.setCookie).not.toHaveBeenCalled()
+    expect(resolver.user(pending as any)).toBeNull()
   })
 
   it('logs out by invalidating the session from a cookie or bearer token and always clears cookies', async () => {

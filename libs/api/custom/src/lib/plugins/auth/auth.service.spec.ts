@@ -3,6 +3,9 @@ import { BadRequestException, ForbiddenException, Logger, NotFoundException } fr
 import { JwtService } from '@nestjs/jwt'
 import { ConfigService } from '@nestjs/config'
 import { AuthService } from './auth.service'
+import { AuthStatus } from './dto'
+import { ThrottlerStorageService } from '@nestjs/throttler'
+import { SignupFormTrapService } from './signup-protection/signup-form-trap.service'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { EmailService } from '@nestled-template/api/integrations'
 import { SecurityEventsService } from '../security'
@@ -42,6 +45,11 @@ jest.mock('./twofa.helper', () => ({
   generateQRCode: jest.fn().mockResolvedValue('data:image/png;base64,iVBORw0KG...'),
 }))
 describe('AuthService', () => {
+  // Per-spec config values, cleared before each spec.
+  let configOverrides: Record<string, any> = {}
+  beforeEach(() => {
+    configOverrides = {}
+  })
   let service: AuthService
   let mockData: any // Use any to avoid Prisma type conflicts with Jest mocks
   let mockJwtService: jest.Mocked<JwtService>
@@ -94,6 +102,7 @@ describe('AuthService', () => {
       permission: {
         findMany: jest.fn(),
         upsert: jest.fn().mockResolvedValue({}),
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       passwordHistory: {
         create: jest.fn(),
@@ -143,8 +152,14 @@ describe('AuthService', () => {
           'app.name': 'Test App',
           'twoFactor.encryptionKey': 'test-encryption-key-32-bytes-',
           'twoFactor.issuer': 'Test App',
+          // Keys the verification code's HMAC.
+          JWT_SECRET: 'test-jwt-secret',
+          // The older specs below describe signup without required verification and without the
+          // form traps; 'signup hardening' turns them on through configOverrides.
+          'signupProtection.requireEmailVerification': false,
+          'signupProtection.formTrap': { enabled: false, minSeconds: 3, maxAgeSeconds: 3600 },
         }
-        return config[key]
+        return key in configOverrides ? configOverrides[key] : config[key]
       }),
       getOrThrow: jest.fn((key: string) => {
         const config: Record<string, any> = {
@@ -633,6 +648,7 @@ describe('AuthService', () => {
 
       expect(result).toEqual({
         requires2FA: true,
+        status: AuthStatus.TWO_FACTOR_REQUIRED,
         tempToken: 'temp-2fa-token',
         user: null,
         token: null,
@@ -887,6 +903,10 @@ describe('AuthService', () => {
         data: {
           validateEmailToken: expect.any(String),
           validateEmailTokenExpires: expect.any(Date),
+          // The 6-digit code goes out with the link, stored as a hash only.
+          emailVerificationCodeHash: expect.any(String),
+          emailVerificationCodeExpires: expect.any(Date),
+          emailVerificationCodeAttempts: 0,
         },
       })
       expect(mockEmailService.sendTemplate).not.toHaveBeenCalledWith(
@@ -2908,15 +2928,108 @@ describe('AuthService', () => {
       if (result) {
         expect(result.token).toBe('new-jwt-token')
       }
-      // The token is stored by the guarded mint, inside its transaction, and then mailed.
-      expect(mockData.$transaction).toHaveBeenCalled()
-      expect(mockData.email.findFirst).toHaveBeenCalledWith({
-        where: { userId: 'user-new', primary: true },
+      expect(result?.status).toBe(AuthStatus.SIGNED_IN)
+      // The invite token is handed to the inviter, so it proves nothing about the address: the
+      // account starts unverified and gets the verification email (link and code).
+      const created = mockData.user.create.mock.calls[0][0].data
+      expect(created.emailValidated).toBeUndefined()
+      expect(created.accountVerifiedAt).toBeUndefined()
+      expect(created.emails.create).toMatchObject({ verified: false })
+      expect(mockEmailService.sendTemplate).toHaveBeenCalledWith(
+        'invited@example.com',
+        expect.objectContaining({
+          templateId: 'email-verification',
+          variables: expect.objectContaining({
+            verificationCode: expect.stringMatching(/^\d{6}$/),
+          }),
+        }),
+      )
+    })
+    it('with REQUIRE_EMAIL_VERIFICATION on, an invitee joins but gets no session until it verifies', async () => {
+      configOverrides['signupProtection.requireEmailVerification'] = true
+      ;(require('./auth.helper').generateUsernameSlug as jest.Mock).mockReturnValue('new.user')
+      ;(require('./auth.helper').hashPassword as jest.Mock).mockReturnValue('hashed-password')
+      mockData.invite.findUnique.mockResolvedValue({
+        id: 'invite-123',
+        email: 'invited@example.com',
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 86400000),
+        organizationId: 'org-123',
+        organization: { id: 'org-123', name: 'Test Organization' },
+        role: { id: 'role-member', name: 'Member' },
+      } as any)
+      mockData.user.findUnique.mockResolvedValue(null)
+      mockData.user.create.mockResolvedValue({
+        id: 'user-new',
+        username: 'new.user',
+        emails: [{ email: 'invited@example.com', primary: true }],
+      } as any)
+      mockData.organizationMember.create.mockResolvedValue({} as any)
+      mockData.invite.update = jest.fn().mockResolvedValue({} as any)
+      mockData.email.findFirst.mockResolvedValue({ email: 'invited@example.com', primary: true })
+
+      const result = await service.registerWithInvitation(
+        {
+          invitationToken: 'valid-invite-token',
+          email: 'invited@example.com',
+          firstName: 'New',
+          lastName: 'User',
+          password: 'Password123!',
+        },
+        {} as any,
+      )
+
+      expect(result).toMatchObject({
+        status: AuthStatus.VERIFICATION_REQUIRED,
+        token: null,
+        email: 'invited@example.com',
       })
+      expect(mockSessionService.createSession).not.toHaveBeenCalled()
+      expect(mockData.organizationMember.create).toHaveBeenCalled()
       expect(mockEmailService.sendTemplate).toHaveBeenCalledWith(
         'invited@example.com',
         expect.objectContaining({ templateId: 'email-verification' }),
       )
+    })
+    it('still registers an invited user when public signup is off', async () => {
+      configOverrides['signupProtection.publicSignupEnabled'] = false
+      ;(require('./auth.helper').generateUsernameSlug as jest.Mock).mockReturnValue('new.user')
+      ;(require('./auth.helper').hashPassword as jest.Mock).mockReturnValue('hashed-password')
+      ;(require('./auth.helper').generateExpireDate as jest.Mock).mockReturnValue(new Date())
+      mockData.invite.findUnique.mockResolvedValue({
+        id: 'invite-123',
+        email: 'invited@example.com',
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 86400000),
+        organizationId: 'org-123',
+        organization: { id: 'org-123', name: 'Test Organization' },
+        role: { id: 'role-member', name: 'Member' },
+      } as any)
+      mockData.user.findUnique.mockResolvedValue(null)
+      mockData.user.create.mockResolvedValue({
+        id: 'user-new',
+        username: 'new.user',
+        emails: [{ email: 'invited@example.com', primary: true }],
+      } as any)
+      mockData.organizationMember.create.mockResolvedValue({} as any)
+      mockData.invite.update = jest.fn().mockResolvedValue({} as any)
+      mockData.role.findFirst.mockResolvedValue({ id: 'role-member' } as any)
+      mockSessionService.createSession.mockResolvedValue({ id: 'session-new' } as any)
+      mockJwtService.sign.mockReturnValue('new-jwt-token')
+
+      const result = await service.registerWithInvitation(
+        {
+          invitationToken: 'valid-invite-token',
+          email: 'invited@example.com',
+          firstName: 'New',
+          lastName: 'User',
+          password: 'Password123!',
+        },
+        {} as any,
+      )
+
+      expect(result?.token).toBe('new-jwt-token')
+      expect(mockData.organizationMember.create).toHaveBeenCalled()
     })
     it('should reject invalid invitation token', async () => {
       const payload = {
@@ -2979,6 +3092,366 @@ describe('AuthService', () => {
       }
       mockData.invite.findUnique.mockResolvedValue(mockInvite as any)
       await expect(service.registerWithInvitation(payload, {} as any)).rejects.toThrow()
+    })
+  })
+})
+
+/**
+ * Signup hardening with REQUIRE_EMAIL_VERIFICATION turned on explicitly (it is off by default) and
+ * the register form traps on. 'with no REQUIRE_EMAIL_VERIFICATION set' covers the default.
+ */
+describe('AuthService signup hardening', () => {
+  let service: AuthService
+  let data: any
+  let email: { sendTemplate: jest.Mock }
+  let jwt: { sign: jest.Mock }
+  let sessions: { createSession: jest.Mock }
+  let settings: Record<string, unknown>
+  let storage: ThrottlerStorageService
+
+  const input = {
+    email: 'New.Person@Example.com',
+    password: 'TestPassword123!',
+    firstName: 'New',
+    lastName: 'Person',
+    organizationName: 'New Org',
+  }
+
+  beforeEach(() => {
+    settings = {
+      siteUrl: 'http://localhost:4200',
+      'app.name': 'Test App',
+      JWT_SECRET: 'test-form-secret',
+      'signupProtection.requireEmailVerification': true,
+      'signupProtection.publicSignupEnabled': true,
+      'signupProtection.formTrap': { enabled: true, minSeconds: 3, maxAgeSeconds: 3600 },
+    }
+    const config = { get: jest.fn((key: string) => settings[key]) } as any
+    data = {
+      user: {
+        count: jest.fn().mockResolvedValue(1),
+        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn(),
+        create: jest.fn(async ({ data: row }: any) => ({
+          id: 'user-new',
+          isSuperAdmin: false,
+          firstName: row.firstName,
+          ...row,
+        })),
+        update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      email: {
+        findFirst: jest.fn().mockResolvedValue({ email: 'new.person@example.com', primary: true }),
+      },
+      passwordHistory: { create: jest.fn() },
+      organization: { create: jest.fn() },
+      organizationMember: { create: jest.fn(), findFirst: jest.fn() },
+      loginAttempt: { create: jest.fn().mockResolvedValue({}) },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+      $transaction: jest.fn(async (fn: any) => fn(data)),
+    }
+    email = { sendTemplate: jest.fn().mockResolvedValue(undefined) }
+    jwt = { sign: jest.fn().mockReturnValue('jwt') }
+    sessions = { createSession: jest.fn().mockResolvedValue('session-1') }
+    storage = new ThrottlerStorageService()
+    const turnstile = { verify: jest.fn().mockResolvedValue(true), enabled: false }
+    const hygiene = { assertUsableForSignup: jest.fn().mockResolvedValue(undefined) }
+    service = new AuthService(
+      data,
+      jwt as any,
+      email as any,
+      config,
+      { logEvent: jest.fn(), logEmailVerificationRequested: jest.fn() } as any,
+      sessions as any,
+      turnstile as any,
+      hygiene as any,
+      {} as any,
+      new SignupFormTrapService(config),
+      storage,
+    )
+    ;(hashPassword as jest.Mock).mockReturnValue('hashed-password')
+    ;(require('./auth.helper').generateUsernameSlug as jest.Mock).mockReturnValue('new-person')
+    ;(require('./auth.helper').generateExpireDate as jest.Mock).mockReturnValue(new Date())
+    jest.spyOn(service as any, 'addBruteForceDelay').mockResolvedValue(undefined)
+    jest.spyOn(service as any, 'assertSignupAllowed').mockResolvedValue(undefined)
+  })
+
+  afterEach(() => storage.onApplicationShutdown())
+
+  /** A form token issued `secondsAgo` seconds ago. */
+  function formTokenFrom(secondsAgo: number): string {
+    const trap = new SignupFormTrapService({ get: (key: string) => settings[key] } as any)
+    return trap.issueToken(Date.now() - secondsAgo * 1000)
+  }
+
+  it('a signup needing verification gets no session and no organization', async () => {
+    const result = await service.register({ ...input, formToken: formTokenFrom(10) })
+
+    expect(result).toEqual({
+      token: null,
+      user: null,
+      status: AuthStatus.VERIFICATION_REQUIRED,
+      email: 'new.person@example.com',
+    })
+    expect(data.user.create).toHaveBeenCalledTimes(1)
+    expect(data.user.create.mock.calls[0][0].data.signupOrganizationName).toBe('New Org')
+    expect(data.organization.create).not.toHaveBeenCalled()
+    expect(data.organizationMember.create).not.toHaveBeenCalled()
+    expect(sessions.createSession).not.toHaveBeenCalled()
+    expect(jwt.sign).not.toHaveBeenCalled()
+    expect(email.sendTemplate).toHaveBeenCalledWith(
+      'new.person@example.com',
+      expect.objectContaining({ templateId: 'email-verification' }),
+    )
+  })
+
+  it.each([
+    [
+      'a filled honeypot',
+      () => ({ leaveBlank: 'https://spam.example', formToken: formTokenFrom(10) }),
+    ],
+    ['no form token', () => ({})],
+    ['a forged form token', () => ({ formToken: `${Date.now() - 10_000}.${'A'.repeat(43)}` })],
+    ['a form submitted too fast', () => ({ formToken: formTokenFrom(1) })],
+    ['an expired form', () => ({ formToken: formTokenFrom(7200) })],
+  ])('%s gets the same answer as a real signup and creates nothing', async (_case, trapInput) => {
+    const extra = trapInput()
+    const real = await service.register({ ...input, formToken: formTokenFrom(10) })
+    data.user.create.mockClear()
+    email.sendTemplate.mockClear()
+
+    const trapped = await service.register({ ...input, ...extra })
+
+    expect(trapped).toEqual(real)
+    expect(data.user.create).not.toHaveBeenCalled()
+    expect(email.sendTemplate).not.toHaveBeenCalled()
+  })
+
+  it('PUBLIC_SIGNUP_ENABLED=false refuses register with SIGNUP_DISABLED and issues no form token', async () => {
+    settings['signupProtection.publicSignupEnabled'] = false
+
+    const refusal = await service.register({ ...input, formToken: formTokenFrom(10) }).catch(e => e)
+
+    expect(refusal.getStatus()).toBe(403)
+    expect(refusal.getResponse()).toMatchObject({ code: 'SIGNUP_DISABLED' })
+    expect(data.user.create).not.toHaveBeenCalled()
+    expect(service.signupSettings()).toEqual({
+      publicSignupEnabled: false,
+      requireEmailVerification: true,
+      formToken: null,
+      formMinSeconds: 3,
+      formMaxAgeSeconds: 3600,
+    })
+  })
+
+  it('signupSettings issues a signed form token while signup is open', () => {
+    expect(service.signupSettings()).toEqual({
+      publicSignupEnabled: true,
+      requireEmailVerification: true,
+      formToken: expect.stringMatching(/^\d+\.[\w-]{43}$/),
+      formMinSeconds: 3,
+      formMaxAgeSeconds: 3600,
+    })
+  })
+
+  it('a correct password on an unverified account is refused with EMAIL_NOT_VERIFIED, resending at most once per window', async () => {
+    const unverified = {
+      id: 'user-u',
+      password: 'hashed-password',
+      isActive: true,
+      lockedUntil: null,
+      failedLoginCount: 0,
+      twoFactorEnabled: false,
+      accountVerifiedAt: null,
+      emails: [{ email: 'new.person@example.com', primary: true, verified: false }],
+    }
+    ;(validatePassword as jest.Mock).mockReturnValue(true)
+    data.user.findFirst.mockResolvedValue(unverified)
+    data.user.findUnique.mockResolvedValue(unverified)
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const refusal = await service
+        .login({ email: 'new.person@example.com', password: 'TestPassword123!' }, {} as any)
+        .catch(e => e)
+      expect(refusal.getStatus()).toBe(403)
+      expect(refusal.getResponse()).toMatchObject({ code: 'EMAIL_NOT_VERIFIED' })
+    }
+
+    expect(sessions.createSession).not.toHaveBeenCalled()
+    expect(email.sendTemplate).toHaveBeenCalledTimes(1)
+    expect(data.loginAttempt.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ success: false, reason: 'EMAIL_NOT_VERIFIED' }),
+      }),
+    )
+  })
+
+  describe('an account the unused-account sweep paused', () => {
+    const pausedAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
+    const paused = {
+      id: 'user-p',
+      password: 'hashed-password',
+      isActive: false,
+      unusedAccountDeactivatedAt: pausedAt,
+      createdAt: new Date(Date.now() - 9 * 24 * 60 * 60 * 1000),
+      lockedUntil: null,
+      failedLoginCount: 0,
+      twoFactorEnabled: false,
+      accountVerifiedAt: null,
+      emails: [{ email: 'paused@example.com', primary: true, verified: false }],
+    }
+    let notice: jest.SpyInstance
+
+    beforeEach(() => {
+      data.user.findFirst.mockResolvedValue(paused)
+      data.user.findUnique.mockResolvedValue(paused)
+      notice = jest.spyOn(service, 'sendUnusedAccountNotice').mockResolvedValue(true)
+    })
+
+    it('a correct password is refused with ACCOUNT_PAUSED_UNUSED and re-sends the keep email, throttled', async () => {
+      ;(validatePassword as jest.Mock).mockReturnValue(true)
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const refusal = await service
+          .login({ email: 'paused@example.com', password: 'TestPassword123!' }, {} as any)
+          .catch(e => e)
+        expect(refusal.getStatus()).toBe(403)
+        expect(refusal.getResponse()).toMatchObject({ code: 'ACCOUNT_PAUSED_UNUSED' })
+        expect(refusal.message).toMatch(/paused this unused account/)
+        expect(refusal.message).not.toMatch(/support|disabled/i)
+      }
+
+      expect(sessions.createSession).not.toHaveBeenCalled()
+      expect(notice).toHaveBeenCalledTimes(1)
+      // The deletion date the sweep set: 30 days after signup, as the notice was 2 days ago.
+      const [, deleteOn] = notice.mock.calls[0]
+      expect(notice.mock.calls[0][0]).toBe('user-p')
+      expect((deleteOn as Date).getTime()).toBe(paused.createdAt.getTime() + 30 * 86_400_000)
+    })
+
+    it('a wrong password reveals nothing: the generic answer, and no email', async () => {
+      ;(validatePassword as jest.Mock).mockReturnValue(false)
+      data.user.update.mockResolvedValue({ failedLoginCount: 1 })
+
+      const refusal = await service
+        .login({ email: 'paused@example.com', password: 'wrong' }, {} as any)
+        .catch(e => e)
+
+      expect(refusal.message).not.toMatch(/paused|disabled/i)
+      expect(refusal.getResponse()).not.toMatchObject({ code: 'ACCOUNT_PAUSED_UNUSED' })
+      expect(notice).not.toHaveBeenCalled()
+      expect(sessions.createSession).not.toHaveBeenCalled()
+    })
+
+    it('an admin deactivation (no sweep marker) is still "disabled"', async () => {
+      data.user.findFirst.mockResolvedValue({ ...paused, unusedAccountDeactivatedAt: null })
+
+      await expect(
+        service.login({ email: 'paused@example.com', password: 'TestPassword123!' }, {} as any),
+      ).rejects.toThrow('Account has been disabled')
+      expect(notice).not.toHaveBeenCalled()
+    })
+  })
+
+  it('signs in an unverified account when verification is not required', async () => {
+    settings['signupProtection.requireEmailVerification'] = false
+    expect(service.emailVerificationRefusal({ accountVerifiedAt: null })).toBeNull()
+    settings['signupProtection.requireEmailVerification'] = true
+    expect(service.emailVerificationRefusal({ accountVerifiedAt: null })).not.toBeNull()
+    expect(service.emailVerificationRefusal({ accountVerifiedAt: new Date() })).toBeNull()
+    // An emulating admin acts as themselves.
+    expect(
+      service.emailVerificationRefusal({ accountVerifiedAt: null, isEmulating: true }),
+    ).toBeNull()
+  })
+
+  describe('with no REQUIRE_EMAIL_VERIFICATION set (the default)', () => {
+    beforeEach(() => {
+      delete settings['signupProtection.requireEmailVerification']
+    })
+
+    it('a trapped register answers SIGNED_IN like a real one, without a session or an account', async () => {
+      const trapped = await service.register({
+        ...input,
+        leaveBlank: 'https://spam.example',
+        formToken: formTokenFrom(10),
+      })
+
+      expect(trapped).toEqual({
+        status: AuthStatus.SIGNED_IN,
+        email: input.email.toLowerCase(),
+        token: null,
+        user: null,
+      })
+      expect(data.user.create).not.toHaveBeenCalled()
+      expect(sessions.createSession).not.toHaveBeenCalled()
+      expect(email.sendTemplate).not.toHaveBeenCalled()
+    })
+
+    it('register signs in at once, creates exactly one organization, and still mails the link', async () => {
+      data.organization.create.mockResolvedValue({ id: 'org-1' })
+      data.organizationMember.findFirst.mockResolvedValue(null)
+      data.permission = {
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findMany: jest.fn().mockResolvedValue([]),
+      }
+      data.role = {
+        create: jest.fn().mockResolvedValue({}),
+        findFirst: jest.fn().mockResolvedValue({ id: 'role-owner' }),
+      }
+
+      const result = await service.register({ ...input, formToken: formTokenFrom(10) }, {
+        ipAddress: '203.0.113.7',
+      } as any)
+
+      expect(result).toMatchObject({ token: 'jwt', status: AuthStatus.SIGNED_IN })
+      expect(data.user.create).toHaveBeenCalledTimes(1)
+      expect(data.organization.create).toHaveBeenCalledTimes(1)
+      expect(data.organization.create).toHaveBeenCalledWith({ data: { name: 'New Org' } })
+      expect(data.organizationMember.create).toHaveBeenCalledTimes(1)
+      expect(data.organizationMember.create).toHaveBeenCalledWith({
+        data: { userId: 'user-new', organizationId: 'org-1', roleId: 'role-owner' },
+      })
+      expect(sessions.createSession).toHaveBeenCalledTimes(1)
+      expect(email.sendTemplate).toHaveBeenCalledWith(
+        'new.person@example.com',
+        expect.objectContaining({ templateId: 'email-verification' }),
+      )
+      expect(service.signupSettings().requireEmailVerification).toBe(false)
+    })
+
+    it('login signs in an account that has not verified its email', async () => {
+      const unverified = {
+        id: 'user-u',
+        password: 'hashed-password',
+        isActive: true,
+        lockedUntil: null,
+        failedLoginCount: 0,
+        twoFactorEnabled: false,
+        accountVerifiedAt: null,
+        emails: [{ email: 'new.person@example.com', primary: true, verified: false }],
+      }
+      ;(validatePassword as jest.Mock).mockReturnValue(true)
+      data.user.findFirst.mockResolvedValue(unverified)
+      data.user.findUnique.mockResolvedValue(unverified)
+
+      const result = await service.login(
+        { email: 'new.person@example.com', password: 'TestPassword123!' },
+        { ipAddress: '203.0.113.7' } as any,
+      )
+
+      expect(result).toMatchObject({ token: 'jwt', status: AuthStatus.SIGNED_IN })
+      expect(sessions.createSession).toHaveBeenCalledTimes(1)
+      expect(email.sendTemplate).not.toHaveBeenCalled()
+      expect(data.loginAttempt.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ success: true }) }),
+      )
+    })
+
+    it('the verification guard lets an unverified account through', () => {
+      expect(service.isEmailVerificationRequired()).toBe(false)
+      expect(service.emailVerificationRefusal({ accountVerifiedAt: null })).toBeNull()
     })
   })
 })

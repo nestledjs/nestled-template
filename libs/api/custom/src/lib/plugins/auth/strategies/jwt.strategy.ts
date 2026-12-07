@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt'
 import { sessionCookieName } from '@nestled-template/api/config'
 import { User } from '@nestled-template/api/core/models'
 import {
+  ALLOW_UNVERIFIED_EMAIL_OPTION,
   API_ERROR_CODES,
   forbiddenWithCode,
   requestCookieValues,
@@ -117,17 +118,18 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!(await this.auth.isTokenCurrent(payload, user))) {
       throw new UnauthorizedException('Session has been invalidated.')
     }
+    // Not awaited: an hourly bookkeeping write, which logs its own failures.
+    void this.auth.recordSessionActivity(payload)
 
     // Attach emulation metadata to user object if present in JWT
-    if (payload.isEmulating && payload.originalAdminId) {
-      return {
-        ...user,
-        isEmulating: true,
-        originalAdminId: payload.originalAdminId,
-      } as User
-    }
+    const sessionUser =
+      payload.isEmulating && payload.originalAdminId
+        ? ({ ...user, isEmulating: true, originalAdminId: payload.originalAdminId } as User)
+        : user
 
-    return user
+    // Verification is checked when this call succeeds (see authenticateAsync), not here: only that
+    // call knows whether its own operation is open to an unverified account.
+    return sessionUser
   }
 
   /**
@@ -142,21 +144,55 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   /**
    * API tokens are opaque 64-character hex strings, not JWTs. Check them before
    * passport-jwt attempts to parse the bearer value as a JWT.
+   *
+   * Either way, an account that has not verified its email is refused (REQUIRE_EMAIL_VERIFICATION)
+   * unless the guard said THIS operation is open to it (`@AllowUnverifiedEmail()`, passed as an
+   * authenticate option). The allowance is a local of this call, never stored on the request:
+   * every field of one GraphQL request shares the request, so a stored allowance would let
+   * `mutation { resendMyVerificationEmail otherMutation }` run the second field too. Passport gives
+   * each call its own strategy object with its own `success`, so wrapping `success` here checks
+   * this call and nothing else. Refusing in the strategy rather than in each guard keeps every
+   * guard built on `jwt` closed by default, including one written later that knows nothing about
+   * verification.
    */
   async authenticateAsync(req: Request, options?: object): Promise<void> {
+    const allowUnverified =
+      (options as Record<string, unknown> | undefined)?.[ALLOW_UNVERIFIED_EMAIL_OPTION] === true
+    const succeed = this.success.bind(this)
+    this.success = (...args: Parameters<typeof succeed>) => {
+      const refusal = this.verificationRefusal(args[0] as User, allowUnverified)
+      // An error, not a fail: a 403 the client sees with its code.
+      if (refusal) return this.error(refusal)
+      return succeed(...args)
+    }
+
     const token = this.extractToken(req)
 
     if (token && API_TOKEN_PATTERN.test(token)) {
-      return this.authenticateApiToken(req as ApiTokenRequest, token)
+      return this.authenticateApiToken(req as ApiTokenRequest, token, allowUnverified)
     }
 
     return super.authenticate(req, options)
   }
 
   /**
+   * The verification refusal for `user` in this call, or null: none when the call's guard opened
+   * the operation to unverified accounts, and none for a verified account or when verification is
+   * not required.
+   */
+  private verificationRefusal(user: User, allowUnverified: boolean): Error | null {
+    if (allowUnverified) return null
+    return this.auth.emailVerificationRefusal(user)
+  }
+
+  /**
    * The API-token path: turns `checkApiToken`'s verdict into passport's success, fail or error.
    */
-  private async authenticateApiToken(req: ApiTokenRequest, token: string): Promise<void> {
+  private async authenticateApiToken(
+    req: ApiTokenRequest,
+    token: string,
+    allowUnverified: boolean,
+  ): Promise<void> {
     let verdict: ApiTokenVerdict
     try {
       verdict = await this.checkApiToken(req, token)
@@ -183,6 +219,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     const { user, result } = verdict
+    // Checked before anything is attached or counted (success checks it again, harmlessly).
+    const refusal = this.verificationRefusal(user, allowUnverified)
+    if (refusal) {
+      // Refused, like a deactivated owner, without counting as a use of the token.
+      this.logger.warn(`API token ${result.tokenId} belongs to an unverified account; refused`)
+      return this.error(refusal)
+    }
     req[API_TOKEN_USER_KEY] = user
     req.apiTokenId = result.tokenId
     req.apiTokenOrganizationId = result.organizationId

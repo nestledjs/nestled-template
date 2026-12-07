@@ -1,9 +1,17 @@
-import { Injectable, NestMiddleware, Logger, ServiceUnavailableException } from '@nestjs/common'
+import {
+  Injectable,
+  NestMiddleware,
+  Logger,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common'
+import { ConfigService } from '@nestjs/config'
 import { Request, Response, NextFunction } from 'express'
 import { ApiTokensService } from '../plugins/api-tokens/api-tokens.service'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { PublicUrlService } from '@nestled-template/api/config'
 import { isSameResource, requestMcpResource } from '@nestledjs/mcp'
+import { isAwaitingEmailVerification } from '../shared/account-verification'
 
 type ApiTokenRequest = Request & {
   user?: unknown
@@ -23,7 +31,13 @@ export class ApiTokenAuthMiddleware implements NestMiddleware {
     private readonly apiTokensService: ApiTokensService,
     private readonly data: ApiCoreDataAccessService,
     private readonly publicUrl: PublicUrlService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
+
+  /** REQUIRE_EMAIL_VERIFICATION, read the way AuthService reads it: off unless turned on. */
+  private emailVerificationRequired(): boolean {
+    return this.config?.get<boolean>('signupProtection.requireEmailVerification') ?? false
+  }
 
   async use(req: Request, res: Response, next: NextFunction) {
     // Check for Authorization header with Bearer token
@@ -100,6 +114,11 @@ export class ApiTokenAuthMiddleware implements NestMiddleware {
       // The same rule JwtStrategy applies to sessions and API tokens: a deactivated account
       // is refused, and its token does not count as used.
       this.logger.warn(`API token ${result.tokenId} belongs to a deactivated user; refused`)
+    } else if (this.emailVerificationRequired() && isAwaitingEmailVerification(user)) {
+      // Also JwtStrategy's rule: an account that has not verified its email gets no API access,
+      // MCP included. A token it was issued before verification was required stops working until
+      // the account verifies; nothing is attached, so the MCP endpoint answers 401.
+      this.logger.warn(`API token ${result.tokenId} belongs to an unverified account; refused`)
     } else {
       const apiTokenReq = req as ApiTokenRequest
       apiTokenReq.user = user

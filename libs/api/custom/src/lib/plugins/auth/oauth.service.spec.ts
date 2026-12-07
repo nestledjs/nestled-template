@@ -202,12 +202,14 @@ describe('OAuthService', () => {
       mockData.oAuthAccount.findUnique.mockResolvedValue(null)
       mockData.oAuthAccount.create.mockResolvedValue({
         id: 'oauth-123',
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         userId,
       })
       // Mock Google token verification by spying on the method
       jest.spyOn(service, 'verifyGoogleToken').mockResolvedValue({
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -237,12 +239,14 @@ describe('OAuthService', () => {
       mockData.oAuthAccount.findUnique.mockResolvedValue(null)
       mockData.oAuthAccount.create.mockResolvedValue({
         id: 'oauth-456',
+        emailVerified: true,
         provider: OAuthProvider.GITHUB,
         providerUserId: 'github-user-id',
         userId,
       })
       // Mock GitHub code verification
       jest.spyOn(service, 'verifyGitHubCode').mockResolvedValue({
+        emailVerified: true,
         provider: OAuthProvider.GITHUB,
         providerUserId: 'github-user-id',
         email: 'user@example.com',
@@ -257,11 +261,13 @@ describe('OAuthService', () => {
       const token = 'google-token'
       mockData.oAuthAccount.findUnique.mockResolvedValue({
         id: 'oauth-123',
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         userId: 'user-123', // Same user
       })
       jest.spyOn(service, 'verifyGoogleToken').mockResolvedValue({
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -278,11 +284,13 @@ describe('OAuthService', () => {
       const token = 'google-token'
       mockData.oAuthAccount.findUnique.mockResolvedValue({
         id: 'oauth-123',
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         userId: 'different-user-456', // Different user
       })
       jest.spyOn(service, 'verifyGoogleToken').mockResolvedValue({
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -315,6 +323,7 @@ describe('OAuthService', () => {
         oAuthAccounts: [
           {
             id: 'oauth-123',
+            emailVerified: true,
             provider: OAuthProvider.GOOGLE,
             providerUserId: 'google-user-id',
             userId,
@@ -349,6 +358,7 @@ describe('OAuthService', () => {
         oAuthAccounts: [
           {
             id: 'oauth-123',
+            emailVerified: true,
             provider: OAuthProvider.GOOGLE,
             providerUserId: 'google-user-id',
             userId,
@@ -386,12 +396,14 @@ describe('OAuthService', () => {
         oAuthAccounts: [
           {
             id: 'oauth-google',
+            emailVerified: true,
             provider: OAuthProvider.GOOGLE,
             providerUserId: 'google-user-id',
             userId,
           },
           {
             id: 'oauth-github',
+            emailVerified: true,
             provider: OAuthProvider.GITHUB,
             providerUserId: 'github-user-id',
             userId,
@@ -409,6 +421,7 @@ describe('OAuthService', () => {
   describe('Find or Create User from OAuth', () => {
     it('should return existing user when OAuth account exists', async () => {
       const profile = {
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -416,6 +429,7 @@ describe('OAuthService', () => {
       }
       const mockOAuthAccount = {
         id: 'oauth-123',
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         userId: 'user-123',
@@ -440,6 +454,7 @@ describe('OAuthService', () => {
     })
     it('should link OAuth to existing user with matching email', async () => {
       const profile = {
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -455,6 +470,7 @@ describe('OAuthService', () => {
       mockData.user.findFirst.mockResolvedValue(existingUser as any)
       mockData.oAuthAccount.create.mockResolvedValue({
         id: 'oauth-new',
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         userId: 'user-123',
@@ -483,6 +499,7 @@ describe('OAuthService', () => {
     })
     it('should create new user when no existing user found', async () => {
       const profile = {
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'newuser@example.com',
@@ -508,6 +525,7 @@ describe('OAuthService', () => {
         data: {
           displayName: 'New User',
           emailValidated: true,
+          accountVerifiedAt: expect.any(Date),
           emails: {
             create: {
               email: 'newuser@example.com',
@@ -528,6 +546,7 @@ describe('OAuthService', () => {
     })
     it('should generate unique display name when name conflicts exist', async () => {
       const profile = {
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -554,6 +573,7 @@ describe('OAuthService', () => {
     })
     it('should use email prefix as display name when name not provided', async () => {
       const profile = {
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'testuser@example.com',
@@ -577,6 +597,7 @@ describe('OAuthService', () => {
     })
     it('should add user to organization when organizationId provided', async () => {
       const profile = {
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -616,6 +637,7 @@ describe('OAuthService', () => {
     })
     it('should not add to organization when Member role not found', async () => {
       const profile = {
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -677,6 +699,7 @@ describe('OAuthService', () => {
           getPayload: () => ({
             sub: 'google-user-id',
             email: 'user@example.com',
+            email_verified: true,
             name: 'Test User',
             picture: 'https://example.com/pic.jpg',
           }),
@@ -685,6 +708,7 @@ describe('OAuthService', () => {
       ;(service as any).googleClient = mockGoogleClient
       const result = await service.verifyGoogleToken('valid-token')
       expect(result).toEqual({
+        emailVerified: true,
         provider: OAuthProvider.GOOGLE,
         providerUserId: 'google-user-id',
         email: 'user@example.com',
@@ -762,6 +786,7 @@ describe('OAuthService', () => {
         })
       const result = await service.verifyGitHubCode('valid-code')
       expect(result).toEqual({
+        emailVerified: true,
         provider: OAuthProvider.GITHUB,
         providerUserId: '12345',
         email: 'primary@example.com',
@@ -819,25 +844,67 @@ describe('OAuthService', () => {
         'GitHub account must have a verified email address',
       )
     })
-    it('should use email from main profile when available', async () => {
+    it('uses the public profile address, verified only when the emails endpoint says so', async () => {
       const mockGitHubApp = {
         createToken: jest.fn().mockResolvedValue({
           authentication: { token: 'github-token' },
         }),
       }
       ;(service as any).githubApp = mockGitHubApp
-      ;(globalThis.fetch as jest.Mock).mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          id: 12345,
-          email: 'main@example.com',
-          login: 'testuser',
-          name: 'Test User',
-        }),
-      })
+      ;(globalThis.fetch as jest.Mock)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            id: 12345,
+            email: 'main@example.com',
+            login: 'testuser',
+            name: 'Test User',
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => [
+            { email: 'primary@example.com', primary: true, verified: true },
+            { email: 'main@example.com', primary: false, verified: true },
+          ],
+        })
       const result = await service.verifyGitHubCode('valid-code')
       expect(result.email).toBe('main@example.com')
-      expect(globalThis.fetch).toHaveBeenCalledTimes(1) // Should not fetch emails endpoint
+      expect(result.emailVerified).toBe(true)
+      // The profile says nothing about verification: the emails endpoint is always read.
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2)
+    })
+    it('treats the public profile address as unverified when the emails endpoint fails', async () => {
+      const mockGitHubApp = {
+        createToken: jest.fn().mockResolvedValue({
+          authentication: { token: 'github-token' },
+        }),
+      }
+      ;(service as any).githubApp = mockGitHubApp
+      ;(globalThis.fetch as jest.Mock)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ id: 12345, email: 'main@example.com', login: 'testuser' }),
+        })
+        .mockResolvedValueOnce({ ok: false, status: 403 })
+      const result = await service.verifyGitHubCode('valid-code')
+      expect(result).toMatchObject({ email: 'main@example.com', emailVerified: false })
+    })
+    it('marks an unverified first address as unverified', async () => {
+      const mockGitHubApp = {
+        createToken: jest.fn().mockResolvedValue({
+          authentication: { token: 'github-token' },
+        }),
+      }
+      ;(service as any).githubApp = mockGitHubApp
+      ;(globalThis.fetch as jest.Mock)
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 12345, login: 'testuser' }) })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => [{ email: 'only@example.com', primary: false, verified: false }],
+        })
+      const result = await service.verifyGitHubCode('valid-code')
+      expect(result).toMatchObject({ email: 'only@example.com', emailVerified: false })
     })
   })
 })

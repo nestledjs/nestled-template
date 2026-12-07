@@ -6,7 +6,13 @@ export const emailVerificationTemplate: TemplateDefinition = {
   description: 'Email sent to users to verify their email address',
   subject: 'Verify your email address - {{appName}}',
   requiredVariables: ['userName', 'verificationUrl', 'appName'],
-  optionalVariables: ['companyName', 'supportEmail', 'expirationHours'],
+  optionalVariables: [
+    'companyName',
+    'supportEmail',
+    'expirationHours',
+    'verificationCode',
+    'codeExpirationMinutes',
+  ],
 
   htmlTemplate: `
     <!DOCTYPE html>
@@ -42,6 +48,14 @@ export const emailVerificationTemplate: TemplateDefinition = {
             {{verificationUrl}}
           </p>
 
+          {{#if verificationCode}}
+          <p>Or enter this code where we asked for it:</p>
+          <p style="text-align: center; font-size: 28px; font-weight: 700; letter-spacing: 6px; font-family: ui-monospace, Menlo, monospace;">{{verificationCode}}</p>
+          {{#if codeExpirationMinutes}}
+          <p style="text-align: center; color: #6b7280; font-size: 14px;">The code works for {{codeExpirationMinutes}} minutes.</p>
+          {{/if}}
+          {{/if}}
+
           {{#if expirationHours}}
           <div class="warning">
             <strong>Note:</strong> This verification link will expire in {{expirationHours}} hours for security reasons.
@@ -70,6 +84,13 @@ Thank you for signing up for {{appName}}!
 To complete your registration and access all features, please verify your email address by visiting this link:
 
 {{verificationUrl}}
+
+{{#if verificationCode}}
+Or enter this code where we asked for it: {{verificationCode}}
+{{#if codeExpirationMinutes}}
+The code works for {{codeExpirationMinutes}} minutes.
+{{/if}}
+{{/if}}
 
 {{#if expirationHours}}
 Note: This verification link will expire in {{expirationHours}} hours for security reasons.

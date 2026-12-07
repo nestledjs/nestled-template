@@ -1,10 +1,11 @@
 import { Controller, Get, Query, Res, BadRequestException, Req } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { Request, Response } from 'express'
-import { OAuthService, type OAuthUserProfile } from './oauth.service'
+import { OAuthService, OAuthSignInRefused, type OAuthUserProfile } from './oauth.service'
 import { AuthService } from './auth.service'
 import { SessionService } from './session.service'
 import { Public } from '@nestled-template/api/utils'
+import { isAwaitingEmailVerification } from '../../shared/account-verification'
 
 // NOTE: the app sets a global prefix of `api` (see apps/api/src/main.ts). This controller must
 // therefore be mounted at `auth` (NOT `api/auth`) so its routes register at `/api/auth/...` —
@@ -89,12 +90,23 @@ export class OAuthController {
 
       const profile = await resolveProfile()
 
-      // Find or create user
-      const user = await this.oauthService.findOrCreateUserFromOAuth(profile)
+      // Find or create user. A new account passes the signup checks, keyed by the same client
+      // address the signup rate limit uses (req.ip, see GqlThrottlerGuard).
+      const user = await this.oauthService.findOrCreateUserFromOAuth(profile, undefined, {
+        ipAddress: req.ip ?? req.socket?.remoteAddress,
+      })
 
       // A disabled account cannot sign in by any route, password or provider.
       if (user.isActive === false) {
         return errorRedirect('account_disabled')
+      }
+
+      // A new account whose address the provider did not verify verifies it by email first, like
+      // a password signup: no session until then. The link goes out again on each attempt (at most
+      // once per window).
+      if (this.authService.isEmailVerificationRequired() && isAwaitingEmailVerification(user)) {
+        await this.authService.resendVerificationForSignInAttempt(user)
+        return errorRedirect('email_not_verified')
       }
 
       // A verified OAuth identity is only the FIRST factor. Users who enabled 2FA must still be
@@ -124,6 +136,9 @@ export class OAuthController {
       // Redirect to frontend
       return res.redirect(`${siteUrl}/auth/oauth-success`)
     } catch (err) {
+      if (err instanceof OAuthSignInRefused) {
+        return errorRedirect(err.reason)
+      }
       console.error(`${provider} OAuth error:`, err)
       return errorRedirect('authentication_failed')
     }

@@ -1,6 +1,11 @@
 import { Resolver, Query, Mutation, Args } from '@nestjs/graphql'
 import { UseGuards } from '@nestjs/common'
-import { Authenticated, CtxUser, GqlAuthGuard } from '@nestled-template/api/utils'
+import {
+  Authenticated,
+  CtxUser,
+  GqlAuthGuard,
+  RequireVerifiedEmail,
+} from '@nestled-template/api/utils'
 import { User } from '@nestled-template/api/core/models'
 import { ApiTokensService } from './api-tokens.service'
 import { GenerateApiTokenInput, RotateApiTokenInput, GenerateApiTokenOutput, ApiToken } from './dto'
@@ -17,6 +22,7 @@ export class ApiTokensResolver {
   @Mutation(() => GenerateApiTokenOutput)
   @UseGuards(GqlAuthGuard)
   @Authenticated()
+  @RequireVerifiedEmail()
   async generateApiToken(
     @CtxUser() user: User,
     @Args('input') input: GenerateApiTokenInput,
@@ -41,6 +47,7 @@ export class ApiTokensResolver {
   @Mutation(() => GenerateApiTokenOutput)
   @UseGuards(GqlAuthGuard)
   @Authenticated()
+  @RequireVerifiedEmail()
   async rotateApiToken(
     @CtxUser() user: User,
     @Args('input') input: RotateApiTokenInput,

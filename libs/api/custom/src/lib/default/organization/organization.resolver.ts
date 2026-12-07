@@ -8,6 +8,7 @@ import {
   GqlOrganizationScopedGuard,
   Public,
   RequireOrganizationPermission,
+  RequireVerifiedEmail,
 } from '@nestled-template/api/utils'
 import {
   Organization,
@@ -81,6 +82,7 @@ export class OrganizationResolver {
   @RequireOrganizationPermission(['member:invite'], {
     organizationIdPath: 'input.organizationId',
   })
+  @RequireVerifiedEmail()
   async addOrganizationMember(
     @CtxUser() user: User,
     @Args('input') input: AddOrganizationMemberInput,
@@ -116,6 +118,7 @@ export class OrganizationResolver {
   @RequireOrganizationPermission(['member:invite'], {
     organizationIdPath: 'input.organizationId',
   })
+  @RequireVerifiedEmail()
   async createOrganizationInvitation(
     @CtxUser() user: User,
     @Args('input') input: CreateInvitationInput,
@@ -126,6 +129,7 @@ export class OrganizationResolver {
   @Mutation(() => Boolean)
   @UseGuards(GqlAuthGuard)
   @Authenticated()
+  @RequireVerifiedEmail()
   async resendOrganizationInvitation(
     @CtxUser() user: User,
     @Args('input') input: ResendInvitationInput,

@@ -212,12 +212,31 @@ describe('TemplateMcpHost', () => {
       await expect(host.isUserActive('user-1')).resolves.toBe(true)
       expect(data.user.findUnique).toHaveBeenCalledWith({
         where: { id: 'user-1' },
-        select: { isActive: true },
+        select: { isActive: true, accountVerifiedAt: true },
       })
       data.user.findUnique.mockResolvedValueOnce({ isActive: false })
       await expect(host.isUserActive('user-1')).resolves.toBe(false)
       data.user.findUnique.mockResolvedValueOnce(null)
       await expect(host.isUserActive('user-1')).resolves.toBe(false)
+    })
+
+    it('issues no token to an unverified account only while VERIFY_BEFORE_SENSITIVE_ACTIONS is on', async () => {
+      const unverified = { isActive: true, accountVerifiedAt: null }
+      data.user.findUnique.mockResolvedValue(unverified)
+      await expect(host.isUserActive('user-1')).resolves.toBe(true)
+
+      const gated = new TemplateMcpHost(
+        data as any,
+        { generateApiToken: jest.fn() } as any,
+        { verify: jest.fn() } as any,
+        {
+          get: (key: string) =>
+            key === 'signupProtection.verifyBeforeSensitiveActions' ? true : undefined,
+        } as any,
+      )
+      await expect(gated.isUserActive('user-1')).resolves.toBe(false)
+      data.user.findUnique.mockResolvedValue({ isActive: true, accountVerifiedAt: new Date() })
+      await expect(gated.isUserActive('user-1')).resolves.toBe(true)
     })
 
     it('lists the user organizations, oldest membership first', async () => {

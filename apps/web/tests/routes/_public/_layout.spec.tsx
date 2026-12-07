@@ -33,6 +33,12 @@ vi.mock('@nestled-template/web', () => ({
   useGlobalCtx: () => mockUseGlobalCtx(),
 }))
 
+// PUBLIC_SIGNUP_ENABLED, as the API reports it.
+const mockPublicSignupEnabled = vi.fn(() => true)
+vi.mock('../../../app/signup-settings', () => ({
+  usePublicSignupEnabled: () => mockPublicSignupEnabled(),
+}))
+
 describe('Public Layout (_public/_layout)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -146,6 +152,17 @@ describe('Public Layout (_public/_layout)', () => {
       expect(blogLink).toHaveAttribute('href', '/blog')
       expect(signUpLink).toHaveAttribute('href', '/register')
     })
+  })
+
+  it('hides the Sign Up link when public signup is off', async () => {
+    mockPublicSignupEnabled.mockReturnValue(false)
+    renderPublicLayout()
+
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Features' })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('link', { name: 'Sign Up' })).not.toBeInTheDocument()
+    mockPublicSignupEnabled.mockReturnValue(true)
   })
 
   describe('Authentication Status', () => {

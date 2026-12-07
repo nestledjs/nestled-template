@@ -7,12 +7,14 @@ import { isViteCacheError, isNetworkError } from '@nestled-template/shared/utils
 import { ViteCacheError } from '@nestledjs/shared-components'
 import {
   APOLLO_ACCESS_FORBIDDEN_EVENT,
+  APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT,
   APOLLO_ORGANIZATION_REQUIRED_EVENT,
   APOLLO_SERVICE_UNAVAILABLE_EVENT,
   storeActiveOrganizationId,
 } from '@nestled-template/shared/apollo'
 import { AccessDenied } from './access-denied'
 import { OrganizationRequired } from './organization-required'
+import { VerifyEmailForAction } from './verify-email-for-action'
 import { retryDelayMs, useApiAvailability, useRefetchFailedQueries } from './api-availability'
 import { ApiUnavailableScreen } from './api-unavailable'
 import { SessionRevalidator, type AppSessionVerdict, type SessionUser } from './session'
@@ -73,6 +75,9 @@ export function App() {
   // A query refused with ORGANIZATION_CONTEXT_REQUIRED: signed in, no active organization. Cleared
   // on navigation like `accessForbidden`; choosing an organization reloads the page.
   const [organizationRequired, setOrganizationRequired] = useState(false)
+  // An operation refused with EMAIL_VERIFICATION_REQUIRED_FOR_ACTION: a prompt over the page (verify,
+  // then retry), not a screen in its place. Closed by the prompt, or by navigating away.
+  const [emailVerificationRequired, setEmailVerificationRequired] = useState(false)
   // Keyed on the whole navigation, not the pathname. A route that changes only its query string
   // -- switching the active organization, say -- is a new request that may well be permitted, and
   // keying on pathname alone leaves the access-denied screen up over it with no way to clear it.
@@ -83,6 +88,7 @@ export function App() {
     setAccessForbiddenKey(location.key)
     setAccessForbidden(false)
     setOrganizationRequired(false)
+    setEmailVerificationRequired(false)
   }
 
   useQuietSessionRecovery(session)
@@ -108,6 +114,7 @@ export function App() {
     const handleServiceUnavailable = () => reportConnectivityError()
     const handleAccessForbidden = () => setAccessForbidden(true)
     const handleOrganizationRequired = () => setOrganizationRequired(true)
+    const handleEmailVerificationRequired = () => setEmailVerificationRequired(true)
 
     const handleGlobalError = (event: ErrorEvent) => {
       const error = event.error
@@ -136,6 +143,10 @@ export function App() {
     globalThis.addEventListener(APOLLO_SERVICE_UNAVAILABLE_EVENT, handleServiceUnavailable)
     globalThis.addEventListener(APOLLO_ACCESS_FORBIDDEN_EVENT, handleAccessForbidden)
     globalThis.addEventListener(APOLLO_ORGANIZATION_REQUIRED_EVENT, handleOrganizationRequired)
+    globalThis.addEventListener(
+      APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT,
+      handleEmailVerificationRequired,
+    )
     globalThis.addEventListener('error', handleGlobalError)
     globalThis.addEventListener('unhandledrejection', handleUnhandledRejection)
 
@@ -143,6 +154,10 @@ export function App() {
       globalThis.removeEventListener(APOLLO_SERVICE_UNAVAILABLE_EVENT, handleServiceUnavailable)
       globalThis.removeEventListener(APOLLO_ACCESS_FORBIDDEN_EVENT, handleAccessForbidden)
       globalThis.removeEventListener(APOLLO_ORGANIZATION_REQUIRED_EVENT, handleOrganizationRequired)
+      globalThis.removeEventListener(
+        APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT,
+        handleEmailVerificationRequired,
+      )
       globalThis.removeEventListener('error', handleGlobalError)
       globalThis.removeEventListener('unhandledrejection', handleUnhandledRejection)
     }
@@ -166,6 +181,12 @@ export function App() {
     <GlobalContextProvider key={user?.id ?? 'nouser'} user={user}>
       <SessionRevalidator />
       {content}
+      {emailVerificationRequired && user && (
+        <VerifyEmailForAction
+          email={user.emails?.find(entry => entry.primary)?.email ?? undefined}
+          onClose={() => setEmailVerificationRequired(false)}
+        />
+      )}
     </GlobalContextProvider>
   )
 }

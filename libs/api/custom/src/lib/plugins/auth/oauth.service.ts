@@ -1,10 +1,14 @@
 import {
+  Inject,
   Injectable,
+  Logger,
+  Optional,
   UnauthorizedException,
   BadRequestException,
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common'
+import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler'
 import { ConfigService } from '@nestjs/config'
 import { OAuth2Client } from 'google-auth-library'
 import { OAuthApp } from '@octokit/oauth-app'
@@ -12,14 +16,43 @@ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access
 import { API_ERROR_CODES, forbiddenWithCode } from '@nestled-template/api/utils'
 import { OAuthProvider } from './dto'
 import { recordAuditLog } from '../../shared/audit-log'
+import { EmailHygieneService } from './signup-protection'
 
 export interface OAuthUserProfile {
   provider: OAuthProvider
   providerUserId: string
   email: string
+  /** The provider says the address is verified (Google's `email_verified`, GitHub's `verified`). */
+  emailVerified: boolean
   name?: string
   picture?: string
 }
+
+/** Where a provider sign-in came from, for the signup checks on a new account. */
+export interface OAuthSignInContext {
+  ipAddress?: string
+}
+
+/**
+ * A provider sign-in refused for a reason the user can act on. `reason` goes to the web's OAuth
+ * error page as its `error` parameter.
+ */
+export class OAuthSignInRefused extends Error {
+  constructor(
+    readonly reason:
+      | 'email_not_verified'
+      | 'account_not_verified'
+      | 'signup_disabled'
+      | 'email_not_accepted'
+      | 'too_many_attempts',
+    message: string,
+  ) {
+    super(message)
+    this.name = 'OAuthSignInRefused'
+  }
+}
+
+type ThrottleSettings = { enabled: boolean; ttlSeconds: number; limit: number }
 
 /**
  * The provider refused the token or code it was given. A 403 `OAUTH_PROVIDER_REJECTED`, never a 401:
@@ -36,9 +69,15 @@ export class OAuthService {
   private googleClient: OAuth2Client | null = null
   private githubApp: OAuthApp | null = null
 
+  private readonly logger = new Logger(OAuthService.name)
+
   constructor(
     private readonly config: ConfigService,
     private readonly data: ApiCoreDataAccessService,
+    @Optional() private readonly emailHygiene?: EmailHygieneService,
+    @Optional()
+    @Inject(ThrottlerStorage)
+    private readonly throttlerStorage: ThrottlerStorage = new ThrottlerStorageService(),
   ) {
     this.initializeProviders()
   }
@@ -117,6 +156,9 @@ export class OAuthService {
         provider: OAuthProvider.GOOGLE,
         providerUserId: payload.sub,
         email: payload.email,
+        // Only an explicit true: Google omits the claim, or sends false, for an address it has not
+        // verified (a Workspace account can set any address).
+        emailVerified: payload.email_verified === true,
         name: payload.name,
         picture: payload.picture,
       }
@@ -160,35 +202,20 @@ export class OAuthService {
         login: string
       }
 
-      // GitHub might not return email in main profile, fetch from emails endpoint if needed
-      let email = githubUser.email
-      if (!email) {
-        const emailResponse = await fetch('https://api.github.com/user/emails', {
-          headers: {
-            Authorization: `Bearer ${authentication.token}`,
-            Accept: 'application/json',
-          },
-        })
+      // The profile's `email` is the public one, which says nothing about verification. The emails
+      // endpoint (the `user:email` scope) does: it is the only source of `verified`.
+      const emails = await this.fetchGitHubEmails(authentication.token)
+      const chosen = chooseGitHubEmail(githubUser.email, emails)
 
-        if (emailResponse.ok) {
-          const emails = (await emailResponse.json()) as Array<{
-            email: string
-            primary: boolean
-            verified: boolean
-          }>
-          const primaryEmail = emails.find(e => e.primary && e.verified)
-          email = primaryEmail?.email || emails[0]?.email
-        }
-      }
-
-      if (!email) {
+      if (!chosen) {
         throw providerRejected('GitHub account must have a verified email address')
       }
 
       return {
         provider: OAuthProvider.GITHUB,
         providerUserId: githubUser.id.toString(),
-        email,
+        email: chosen.email,
+        emailVerified: chosen.verified,
         name: githubUser.name || githubUser.login,
         picture: githubUser.avatar_url,
       }
@@ -198,6 +225,19 @@ export class OAuthService {
       }
       throw providerRejected('Invalid GitHub authorization code')
     }
+  }
+
+  /** The account's addresses as GitHub reports them, or none when the request fails. */
+  private async fetchGitHubEmails(accessToken: string): Promise<GitHubEmail[]> {
+    const response = await fetch('https://api.github.com/user/emails', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+    })
+    if (!response.ok) return []
+    const emails: unknown = await response.json()
+    return Array.isArray(emails) ? (emails as GitHubEmail[]) : []
   }
 
   /**
@@ -295,8 +335,21 @@ export class OAuthService {
   /**
    * Find or create user from OAuth profile
    * Used during OAuth login flow
+   *
+   * - A known provider account signs in its user.
+   * - An address that matches an existing account links to it only when the provider verified the
+   *   address, and (with REQUIRE_EMAIL_VERIFICATION) only when that account has verified an email
+   *   itself: otherwise whoever registered the address first, without proving it, would gain the
+   *   provider sign-in, or the provider user would gain their account.
+   * - A new account passes the signup checks a password signup does (public signup open, email
+   *   hygiene, the per-IP signup limit); the provider's redirect stands in for the captcha. It
+   *   starts out verified only when the provider verified the address.
    */
-  async findOrCreateUserFromOAuth(profile: OAuthUserProfile, organizationId?: string) {
+  async findOrCreateUserFromOAuth(
+    profile: OAuthUserProfile,
+    organizationId?: string,
+    signIn: OAuthSignInContext = {},
+  ) {
     // Check if OAuth account already exists
     const oAuthAccount = await this.data.oAuthAccount.findUnique({
       where: {
@@ -329,34 +382,11 @@ export class OAuthService {
       },
     })
 
-    // If user doesn't exist, create new user
-    if (!user) {
-      // Generate unique display name from email
-      const baseDisplayName = profile.name || profile.email.split('@')[0]
-      let displayName = baseDisplayName
-      let counter = 1
-
-      // Ensure display name is unique
-      while (await this.data.user.findUnique({ where: { displayName } })) {
-        displayName = `${baseDisplayName}${counter}`
-        counter++
-      }
-
-      user = await this.data.user.create({
-        data: {
-          displayName,
-          emailValidated: true, // OAuth emails are pre-verified
-          emails: {
-            create: {
-              email: profile.email,
-              primary: true,
-              verified: true,
-              emailType: 'PERSONAL',
-            },
-          },
-          // No password for OAuth-only users
-        },
-      })
+    if (user) {
+      this.assertMayLinkExistingAccount(profile, user)
+    } else {
+      await this.assertProviderSignupAllowed(profile, signIn)
+      user = await this.createUserFromProfile(profile)
 
       // Create organization membership if organizationId provided
       if (organizationId) {
@@ -391,4 +421,116 @@ export class OAuthService {
 
     return user
   }
+
+  private emailVerificationRequired(): boolean {
+    return this.config.get<boolean>('signupProtection.requireEmailVerification') ?? false
+  }
+
+  /** See findOrCreateUserFromOAuth: when an address match may sign in to an existing account. */
+  private assertMayLinkExistingAccount(
+    profile: OAuthUserProfile,
+    user: { id: string; accountVerifiedAt?: Date | null },
+  ): void {
+    if (!profile.emailVerified) {
+      throw new OAuthSignInRefused(
+        'email_not_verified',
+        `The ${profile.provider} account has not verified this email address`,
+      )
+    }
+    if (this.emailVerificationRequired() && user.accountVerifiedAt === null) {
+      throw new OAuthSignInRefused(
+        'account_not_verified',
+        'An account with this email exists but has not been verified yet',
+      )
+    }
+  }
+
+  /** The signup checks for a new account made by a provider sign-in. */
+  private async assertProviderSignupAllowed(
+    profile: OAuthUserProfile,
+    signIn: OAuthSignInContext,
+  ): Promise<void> {
+    if (this.config.get<boolean>('signupProtection.publicSignupEnabled') === false) {
+      throw new OAuthSignInRefused('signup_disabled', 'Public signup is closed')
+    }
+
+    const throttle = this.config.get<ThrottleSettings>('signupProtection.throttle')
+    if (throttle?.enabled) {
+      const ttl = throttle.ttlSeconds * 1000
+      const { isBlocked } = await this.throttlerStorage.increment(
+        `oauth-signup:${signIn.ipAddress ?? 'unknown'}`,
+        ttl,
+        throttle.limit,
+        ttl,
+        'signup',
+      )
+      if (isBlocked) {
+        throw new OAuthSignInRefused('too_many_attempts', 'Too many signups from this address')
+      }
+    }
+
+    try {
+      await this.emailHygiene?.assertUsableForSignup(profile.email.trim().toLowerCase())
+    } catch (error) {
+      this.logger.warn(
+        `Provider signup refused by the email checks: ${error instanceof Error ? error.message : 'unknown error'}`,
+      )
+      throw new OAuthSignInRefused(
+        'email_not_accepted',
+        error instanceof Error ? error.message : 'This email address is not accepted',
+      )
+    }
+  }
+
+  private async createUserFromProfile(profile: OAuthUserProfile) {
+    // Generate unique display name from email
+    const baseDisplayName = profile.name || profile.email.split('@')[0]
+    let displayName = baseDisplayName
+    let counter = 1
+
+    // Ensure display name is unique
+    while (await this.data.user.findUnique({ where: { displayName } })) {
+      displayName = `${baseDisplayName}${counter}`
+      counter++
+    }
+
+    const verified = profile.emailVerified
+    return this.data.user.create({
+      data: {
+        displayName,
+        // Verified only on the provider's word; otherwise the account verifies by email like any
+        // other signup before it gets a session.
+        emailValidated: verified,
+        ...(verified && { accountVerifiedAt: new Date() }),
+        emails: {
+          create: {
+            email: profile.email,
+            primary: true,
+            verified,
+            emailType: 'PERSONAL',
+          },
+        },
+        // No password for OAuth-only users
+      },
+    })
+  }
+}
+
+type GitHubEmail = { email: string; primary: boolean; verified: boolean }
+
+/**
+ * The address a GitHub sign-in uses, and whether GitHub verified it: the profile's public address
+ * when it is in the list, else the primary verified one, else the first listed. With no list, the
+ * public address, unverified.
+ */
+export function chooseGitHubEmail(
+  profileEmail: string | null | undefined,
+  emails: GitHubEmail[],
+): { email: string; verified: boolean } | null {
+  const lower = profileEmail?.toLowerCase()
+  const listed = lower ? emails.find(entry => entry.email.toLowerCase() === lower) : undefined
+  const chosen =
+    listed ?? emails.find(entry => entry.primary && entry.verified) ?? emails[0] ?? undefined
+  if (chosen) return { email: chosen.email, verified: chosen.verified === true }
+  return profileEmail ? { email: profileEmail, verified: false } : null
 }

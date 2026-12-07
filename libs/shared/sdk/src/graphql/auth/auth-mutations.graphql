@@ -44,6 +44,20 @@ mutation ResendMyVerificationEmail {
   resendMyVerificationEmail
 }
 
+mutation VerifyEmailCode($input: VerifyEmailCodeInput!) {
+  verifyEmailCode(input: $input)
+}
+
+mutation VerifyMyEmailCode($code: String!) {
+  verifyMyEmailCode(code: $code) {
+    ...AuthUserDetails
+  }
+}
+
+mutation KeepAccount($token: String!) {
+  keepAccount(token: $token)
+}
+
 mutation EmulateUser($input: EmulateUserInput!) {
   emulateUser(input: $input) {
     ...UserTokenDetails

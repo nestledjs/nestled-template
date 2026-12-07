@@ -93,3 +93,20 @@ describe('ConfigService', () => {
     })
   })
 })
+
+describe('ConfigService signup hardening settings', () => {
+  it('exposes the signup protection and cleanup settings', () => {
+    const signupProtection = { publicSignupEnabled: false, requireEmailVerification: true }
+    const unverifiedAccountCleanup = {
+      enabled: false,
+      deactivateDays: 7,
+      deleteDays: 30,
+      excludedEmailDomains: ['agents.example.com'],
+    }
+    const service = new ConfigService(
+      createNestConfig({ signupProtection, unverifiedAccountCleanup }) as never,
+    )
+    expect(service.signupProtection).toBe(signupProtection)
+    expect(service.unverifiedAccountCleanup).toBe(unverifiedAccountCleanup)
+  })
+})

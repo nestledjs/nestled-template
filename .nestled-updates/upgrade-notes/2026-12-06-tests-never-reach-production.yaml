@@ -1,0 +1,74 @@
+id: 2026-12-06-tests-never-reach-production
+title: Test runs refuse a production environment or a remote database
+priority: high
+area: infra
+type: security
+delivery: code-patch
+
+intent: >
+  Three layers, each enough on its own.
+
+  1. apps/api-e2e/src/support/global-setup.ts calls `assertSafeE2eEnvironment(process.env)`
+  (database-guards.ts) before it sets NODE_ENV=test or touches anything: it refuses a run started
+  with NODE_ENV=production, and a DATABASE_URL or DIRECT_URL whose host is not localhost, 127.0.0.1,
+  ::1 or a host named in the new E2E_ALLOWED_DB_HOSTS (comma-separated; a CI job's database
+  service name). There is no other opt-out.
+
+  2. `nonDisposableReason` (the existing check on TEST_DATABASE_URL before reset/migrate/seed) now
+  accepts E2E_ALLOWED_DB_HOSTS as local, and a non-local host is no longer overridable with
+  E2E_ALLOW_NON_DISPOSABLE_DB=1; that flag still covers a local database whose name does not end in
+  _test.
+
+  3. libs/api/core/data-access: `assertTestDatabaseIsLocal` (test-database-guard.ts) runs where
+  ApiCoreDataAccessService builds its connection. Under NODE_ENV=test it refuses a DATABASE_URL on
+  any host but this machine or E2E_ALLOWED_DB_HOSTS. Every test process that talks to the database
+  through the service passes here: the API the e2e suite starts, a unit test that builds the real
+  service, a script run under test.
+
+  The API the e2e suite starts also gets EMAIL_PROVIDER=mock, so a developer's .env with working
+  SMTP credentials never sends the suite's mail. The template has no CRM or marketing client to
+  stub; an app that has one must stub it under NODE_ENV=test (see the agent hints).
+
+why: >
+  A test run wrote to a production database: the e2e setup only checked TEST_DATABASE_URL, while a
+  process in the run inherited the ordinary DATABASE_URL from a production environment, and an
+  opt-out flag could wave a remote host through. A test run also reached a live third-party CRM
+  account through a client that was not stubbed in tests.
+
+affectedPaths:
+  - apps/api-e2e/src/support/global-setup.ts
+  - apps/api-e2e/src/support/database-guards.ts
+  - apps/api-e2e/src/support/database-guards.spec.ts
+  - libs/api/core/data-access/src/lib/test-database-guard.ts
+  - libs/api/core/data-access/src/lib/test-database-guard.spec.ts
+  - libs/api/core/data-access/src/lib/api-core-data-access.service.ts
+  - libs/api/core/data-access/src/index.ts
+  - .env.example
+
+verification:
+  - pnpm exec nx test api-core-data-access --skip-nx-cache
+  - pnpm exec nx run api-e2e:test-support --skip-nx-cache
+  - pnpm test:e2e
+  - >-
+    DATABASE_URL=postgresql://u:p@db.example.com:5432/x pnpm test:e2e aborts before setup with
+    "Refusing to run e2e".
+
+agentHints:
+  - >-
+    Check what CI uses before merging: a job whose database is a service container reached as
+    localhost needs nothing; one that reaches it by service name (`postgres`) needs
+    E2E_ALLOWED_DB_HOSTS=postgres in the job's env. Never list a shared or production host.
+  - >-
+    Find the root cause in the app, not only the guard: how did the run see production settings?
+    Look for a `railway run` / `doppler run` wrapper around test commands, a `.env` that holds
+    production URLs and is loaded by dotenv in tests, a test script that reads DATABASE_URL instead
+    of TEST_DATABASE_URL, and any script or seed that builds its own PrismaClient (those do not pass
+    through ApiCoreDataAccessService; add `assertTestDatabaseIsLocal` there).
+  - >-
+    Any third-party client that writes to an outside system (CRM, marketing, messaging, analytics):
+    under NODE_ENV=test, replace it with a stub that records calls and never makes a request, at the
+    provider or module level, unless an explicit test-account key is configured. Add a spec that
+    the stub is chosen under NODE_ENV=test.
+  - >-
+    A developer who deliberately points tests at a remote throwaway database now adds its host to
+    E2E_ALLOWED_DB_HOSTS for that run.

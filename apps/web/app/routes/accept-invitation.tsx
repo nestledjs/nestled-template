@@ -11,9 +11,11 @@ import {
 import {
   GetInvitationDetails,
   AcceptOrganizationInvitation,
+  AuthStatus,
   Login,
   RegisterWithInvitation,
 } from '@nestled-template/shared/sdk'
+import { EmailCodeForm } from '../components/email-code-form'
 import { TWO_FACTOR_INVITATION } from '../session/sign-in-notice'
 import { LEAVING_GRACE_MS } from '../session/session-user-guard'
 import { useGlobalCtx } from '@nestled-template/web'
@@ -140,6 +142,10 @@ export default function AcceptInvitation() {
   const [activeTab, setActiveTab] = useState<Tab>('signup')
   const [formError, setFormError] = useState<string | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
+  // REQUIRE_EMAIL_VERIFICATION: the new account joined the organization but has no session until it
+  // verifies its email (the invitation link does not prove the address).
+  const [verifyEmailFor, setVerifyEmailFor] = useState<string | null>(null)
+  const [invitedVerified, setInvitedVerified] = useState(false)
 
   const token = searchParams.get('token')
 
@@ -321,7 +327,11 @@ export default function AcceptInvitation() {
           input: buildRegisterWithInvitationInput(token, invitationDetails.email, input),
         },
       })
-      if (result.data?.registerWithInvitation?.user?.id) {
+      const registered = result.data?.registerWithInvitation
+      if (registered?.status === AuthStatus.VerificationRequired) {
+        setVerifyEmailFor(registered.email ?? invitationDetails.email)
+        setIsProcessing(false)
+      } else if (registered?.user?.id) {
         // The new account is signed in: forget an organization stored for a previous user.
         storeActiveOrganizationId(null)
         // Registration successful, redirect to members area
@@ -334,6 +344,36 @@ export default function AcceptInvitation() {
       setFormError(getInvitationErrorMessage(error, 'Failed to create account. Please try again.'))
       setIsProcessing(false)
     }
+  }
+
+  if (verifyEmailFor) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-zinc-50 to-zinc-100 dark:from-zinc-900 dark:to-zinc-950 p-4">
+        <div className="w-full max-w-md space-y-6 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-white/5 p-8 text-center shadow-xl">
+          <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">
+            {invitedVerified ? 'Email verified' : 'Check your email'}
+          </h1>
+          {invitedVerified ? (
+            <a href="/login" className="font-semibold text-emerald-600 hover:text-emerald-500">
+              Sign in
+            </a>
+          ) : (
+            <>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                Your account is created. We sent a verification link and a code to{' '}
+                <span className="font-semibold">{verifyEmailFor}</span>: open the link, or enter the
+                code below, then sign in.
+              </p>
+              <EmailCodeForm
+                mode="signed-out"
+                email={verifyEmailFor}
+                onVerified={() => setInvitedVerified(true)}
+              />
+            </>
+          )}
+        </div>
+      </div>
+    )
   }
 
   // Show loading state

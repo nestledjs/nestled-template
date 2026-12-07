@@ -29,6 +29,17 @@ describe('OAuth error page', () => {
       expect(resolveErrorMessage('authentication_failed')).toContain('could not complete')
     })
 
+    it.each([
+      ['email_not_verified', 'verify your email'],
+      ['account_not_verified', 'has not been verified'],
+      ['signup_disabled', 'invitation only'],
+      ['email_not_accepted', 'cannot be used'],
+      ['too_many_attempts', 'Too many'],
+      ['account_disabled', 'deactivated'],
+    ])('explains the sign-in refusal %s', (code, expected) => {
+      expect(resolveErrorMessage(code)).toContain(expected)
+    })
+
     it('falls back to a generic message when no code is present', () => {
       expect(resolveErrorMessage(null)).toContain('Something went wrong')
     })

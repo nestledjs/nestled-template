@@ -5,6 +5,8 @@ fragment UserTokenDetails on UserToken {
   }
   requires2FA
   tempToken
+  status
+  email
 }
 
 fragment AuthUserDetails on User {
@@ -15,6 +17,7 @@ fragment AuthUserDetails on User {
   bio
   isSuperAdmin
   emailValidated
+  emailVerificationPending
   twoFactorEnabled
   createdAt
   updatedAt

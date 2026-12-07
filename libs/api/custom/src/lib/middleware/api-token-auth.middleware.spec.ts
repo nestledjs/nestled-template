@@ -148,6 +148,59 @@ describe('ApiTokenAuthMiddleware', () => {
     expect(apiTokensService.recordTokenUse).not.toHaveBeenCalled()
   })
 
+  describe('REQUIRE_EMAIL_VERIFICATION', () => {
+    const withVerification = (required: boolean | undefined) => {
+      const publicUrl = new PublicUrlService({ get: () => undefined } as never)
+      const config = {
+        get: (key: string) =>
+          key === 'signupProtection.requireEmailVerification' ? required : undefined,
+      }
+      middleware = new ApiTokenAuthMiddleware(
+        apiTokensService as any,
+        data as any,
+        publicUrl,
+        config as any,
+      )
+    }
+
+    it("refuses an unverified owner's token (MCP included), attaching nothing", async () => {
+      withVerification(true)
+      data.user.findUnique.mockResolvedValue({ ...user, accountVerifiedAt: null })
+
+      const { req, next } = await run(`Bearer ${token}`)
+
+      expect(req.user).toBeUndefined()
+      expect(apiTokensService.recordTokenUse).not.toHaveBeenCalled()
+      expect(next).toHaveBeenCalledTimes(1)
+    })
+
+    it('accepts a verified owner', async () => {
+      withVerification(true)
+      const verified = { ...user, accountVerifiedAt: new Date() }
+      data.user.findUnique.mockResolvedValue(verified)
+
+      const { req } = await run(`Bearer ${token}`)
+
+      expect(req.user).toBe(verified)
+    })
+
+    it.each([
+      ['turned off', false],
+      ['not set (the default)', undefined],
+    ])(
+      'accepts an unverified owner (MCP included) when verification is %s',
+      async (_case, required) => {
+        withVerification(required)
+        const unverified = { ...user, accountVerifiedAt: null }
+        data.user.findUnique.mockResolvedValue(unverified)
+
+        const { req } = await run(`Bearer ${token}`)
+
+        expect(req.user).toBe(unverified)
+      },
+    )
+  })
+
   it('accepts an active user explicitly marked active', async () => {
     const active = { ...user, isActive: true }
     data.user.findUnique.mockResolvedValue(active)

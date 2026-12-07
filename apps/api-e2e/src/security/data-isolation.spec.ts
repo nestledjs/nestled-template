@@ -1,10 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { TestHelpers, TestUser, type AuthUser } from '../support/test-helpers'
+import { TestHelpers, TestUser } from '../support/test-helpers'
 
-// Only the fields the register documents below select.
-type Registered = {
-  register: { token: string; user: Pick<AuthUser, 'id' | 'emails' | 'firstName' | 'lastName'> }
-}
 type Organization = { id: string; name: string }
 type Member = { id: string; userId: string }
 type Preference = { id: string; key: string; value: string }
@@ -44,55 +40,15 @@ describe('CRITICAL: Multi-Tenant Data Isolation', () => {
       firstName: 'User',
       lastName: 'Two',
     }
-    // Register users
-    const registerMutation = `
-      mutation Register($input: RegisterInput!) {
-        register(input: $input) {
-          token
-          user {
-            id
-            firstName
-            lastName
-            emails {
-              email
-              primary
-            }
-          }
-        }
-      }
-    `
-    const response1 = await TestHelpers.graphql<Registered>(registerMutation, {
-      input: user1Data,
-    })
-    const response2 = await TestHelpers.graphql<Registered>(registerMutation, {
-      input: user2Data,
-    })
-    if (response1.data.errors) {
-      console.error('Registration 1 failed:', response1.data.errors)
-      throw new Error(`Failed to register user 1: ${JSON.stringify(response1.data.errors)}`)
-    }
-    if (response2.data.errors) {
-      console.error('Registration 2 failed:', response2.data.errors)
-      throw new Error(`Failed to register user 2: ${JSON.stringify(response2.data.errors)}`)
-    }
-    const user1Email =
-      response1.data.data.register.user.emails?.find(e => e.primary)?.email || user1Data.email
-    const user2Email =
-      response2.data.data.register.user.emails?.find(e => e.primary)?.email || user2Data.email
+    // Register users (each verifies its email, then signs in)
+    const registered1 = await TestHelpers.registerUser(user1Data)
+    const registered2 = await TestHelpers.registerUser(user2Data)
     org1User = {
-      id: response1.data.data.register.user.id,
-      email: user1Email,
-      firstName: response1.data.data.register.user.firstName,
-      lastName: response1.data.data.register.user.lastName,
-      tokens: { accessToken: response1.data.data.register.token },
+      ...registered1,
       organizationId: '', // Will be populated by creating/fetching user's orgs
     }
     org2User = {
-      id: response2.data.data.register.user.id,
-      email: user2Email,
-      firstName: response2.data.data.register.user.firstName,
-      lastName: response2.data.data.register.user.lastName,
-      tokens: { accessToken: response2.data.data.register.token },
+      ...registered2,
       organizationId: '', // Will be populated by creating/fetching user's orgs
     }
     // Create organizations for each user
@@ -336,33 +292,9 @@ describe('CRITICAL: Multi-Tenant Data Isolation', () => {
         lastName: 'Org',
         organizationName: 'Initial Org',
       }
-      const registerResponse = await TestHelpers.graphql<{
-        register: { token: string; user: Pick<AuthUser, 'id' | 'emails'> }
-      }>(
-        `
-        mutation Register($input: RegisterInput!) {
-          register(input: $input) {
-            token
-            user {
-              id
-              emails {
-                email
-                primary
-              }
-            }
-          }
-        }
-      `,
-        { input: invitedUserData },
-      )
+      const registerResponseUser = await TestHelpers.registerUser(invitedUserData)
       const multiOrgUser = {
-        id: registerResponse.data.data.register.user.id,
-        email:
-          registerResponse.data.data.register.user.emails?.find(e => e.primary)?.email ||
-          invitedUserData.email,
-        firstName: invitedUserData.firstName,
-        lastName: invitedUserData.lastName,
-        tokens: { accessToken: registerResponse.data.data.register.token },
+        ...registerResponseUser,
       }
       // Get Member role ID from org1
       const rolesResponse = await TestHelpers.authenticatedGraphql<{
