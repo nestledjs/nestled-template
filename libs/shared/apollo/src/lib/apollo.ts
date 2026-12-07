@@ -147,6 +147,19 @@ export const APOLLO_ORGANIZATION_REQUIRED_EVENT = 'apollo-organization-required'
 export const APOLLO_SERVICE_UNAVAILABLE_EVENT = 'apollo-service-unavailable'
 
 /**
+ * The API's refusal of an operation that needs a verified email (`@RequireVerifiedEmail()`, when
+ * VERIFY_BEFORE_SENSITIVE_ACTIONS is on): the account works, it only has to verify first.
+ */
+export const EMAIL_VERIFICATION_REQUIRED_FOR_ACTION_CODE = 'EMAIL_VERIFICATION_REQUIRED_FOR_ACTION'
+
+/**
+ * Dispatched on `window` when any operation, a mutation included, is refused with
+ * `EMAIL_VERIFICATION_REQUIRED_FOR_ACTION`. The web app answers it with a "verify your email to do
+ * this" prompt (resend and code entry); it is never access denied and never a logout.
+ */
+export const APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT = 'apollo-email-verification-required'
+
+/**
  * Get the session cookie name from environment variable.
  * Works in both server (process.env) and client (import.meta.env) contexts.
  */
@@ -266,11 +279,13 @@ export function isOrganizationContextRequiredError(error: unknown): boolean {
 /**
  * A permission refusal, shown as access denied: `FORBIDDEN`, or any other code the API gave a 403
  * (`forbiddenWithCode` keeps the code and the 403 in `originalError.statusCode`), except
- * `ORGANIZATION_CONTEXT_REQUIRED`, which has its own screen. None of them is ever a logout.
+ * `ORGANIZATION_CONTEXT_REQUIRED` and `EMAIL_VERIFICATION_REQUIRED_FOR_ACTION`, which have their own
+ * screens. None of them is ever a logout.
  */
 function isForbiddenError(extensions?: { code?: unknown; originalError?: unknown }): boolean {
   if (extensions?.code === 'FORBIDDEN') return true
   if (extensions?.code === ORGANIZATION_CONTEXT_REQUIRED_CODE) return false
+  if (extensions?.code === EMAIL_VERIFICATION_REQUIRED_FOR_ACTION_CODE) return false
   const originalError = extensions?.originalError as { statusCode?: unknown } | null | undefined
   return originalError?.statusCode === 403
 }
@@ -290,6 +305,15 @@ function handleOrganizationRequired(operation: ApolloLink.Operation): void {
 
   globalThis.dispatchEvent(
     new CustomEvent(APOLLO_ORGANIZATION_REQUIRED_EVENT, {
+      detail: { operation: operation.operationName },
+    }),
+  )
+}
+
+function handleEmailVerificationRequired(operation: ApolloLink.Operation): void {
+  if (globalThis.window === undefined) return
+  globalThis.dispatchEvent(
+    new CustomEvent(APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT, {
       detail: { operation: operation.operationName },
     }),
   )
@@ -379,6 +403,8 @@ function reportGraphQLError(
     handleAuthenticationError(operation)
   } else if (extensions?.code === ORGANIZATION_CONTEXT_REQUIRED_CODE) {
     handleOrganizationRequired(operation)
+  } else if (extensions?.code === EMAIL_VERIFICATION_REQUIRED_FOR_ACTION_CODE) {
+    handleEmailVerificationRequired(operation)
   } else if (isForbiddenError(extensions)) {
     handleAuthorizationError(operation)
   }

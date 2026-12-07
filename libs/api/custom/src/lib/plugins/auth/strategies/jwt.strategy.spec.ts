@@ -20,18 +20,22 @@ function extractJwt(strategy: JwtStrategy, request: Request): string | null {
   )._jwtFromRequest(request)
 }
 
+/** Passport's per-call `success`, as the spec installs it (the strategy wraps it per call). */
+let success: jest.Mock
+
 describe('JwtStrategy API token authentication', () => {
   const token = 'a'.repeat(64)
-  let auth: { validateUser: jest.Mock }
+  let auth: { validateUser: jest.Mock; emailVerificationRefusal?: jest.Mock }
   let apiTokensService: { validateApiToken: jest.Mock; recordTokenUse: jest.Mock }
   let strategy: JwtStrategy
 
   beforeEach(() => {
     process.env['JWT_SECRET'] = 'test-secret'
-    auth = { validateUser: jest.fn() }
+    auth = { emailVerificationRefusal: jest.fn().mockReturnValue(null), validateUser: jest.fn() }
     apiTokensService = { validateApiToken: jest.fn(), recordTokenUse: jest.fn() }
     strategy = new JwtStrategy(auth as never, apiTokensService as never)
-    ;(strategy as any).success = jest.fn()
+    success = jest.fn()
+    ;(strategy as any).success = success
     ;(strategy as any).fail = jest.fn()
     ;(strategy as any).error = jest.fn()
   })
@@ -73,7 +77,7 @@ describe('JwtStrategy API token authentication', () => {
     expect(auth.validateUser).toHaveBeenCalledWith('user-1')
     expect(req.apiTokenId).toBe('api-token-1')
     expect(req.apiTokenOrganizationId).toBe('org-1')
-    expect((strategy as any).success).toHaveBeenCalledWith(user)
+    expect(success).toHaveBeenCalledWith(user)
     expect(apiTokensService.recordTokenUse).toHaveBeenCalledWith('api-token-1')
   })
 
@@ -104,7 +108,7 @@ describe('JwtStrategy API token authentication', () => {
     await strategy.authenticateAsync(req)
 
     expect(auth.validateUser).not.toHaveBeenCalled()
-    expect((strategy as any).success).not.toHaveBeenCalled()
+    expect(success).not.toHaveBeenCalled()
     expect(forbiddenCode()).toBe('API_TOKEN_RESOURCE_MISMATCH')
     // Refused here (GraphQL and the rest of the API), so not counted as use of the token.
     expect(apiTokensService.recordTokenUse).not.toHaveBeenCalled()
@@ -123,7 +127,7 @@ describe('JwtStrategy API token authentication', () => {
 
     await strategy.authenticateAsync(req)
 
-    expect((strategy as any).success).toHaveBeenCalledWith(user)
+    expect(success).toHaveBeenCalledWith(user)
     expect(apiTokensService.recordTokenUse).toHaveBeenCalledWith('api-token-1')
   })
 
@@ -145,7 +149,7 @@ describe('JwtStrategy API token authentication', () => {
 
     await strategy.authenticateAsync(req)
 
-    expect((strategy as any).success).toHaveBeenCalledWith(user)
+    expect(success).toHaveBeenCalledWith(user)
     expect(req.headers['x-organization-id']).toBe('org-1')
   })
 
@@ -163,7 +167,7 @@ describe('JwtStrategy API token authentication', () => {
     await strategy.authenticateAsync(req)
 
     expect(auth.validateUser).not.toHaveBeenCalled()
-    expect((strategy as any).success).not.toHaveBeenCalled()
+    expect(success).not.toHaveBeenCalled()
     expect(forbiddenCode()).toBe('API_TOKEN_ORGANIZATION_MISMATCH')
   })
 
@@ -200,7 +204,7 @@ describe('JwtStrategy API token authentication', () => {
 
     // A consumer reading the header naively must not receive an array.
     expect(req.headers['x-organization-id']).toBe('org-1')
-    expect((strategy as any).success).toHaveBeenCalledWith(user)
+    expect(success).toHaveBeenCalledWith(user)
   })
 
   it("defaults an absent header to the token's organization rather than the user's active one", async () => {
@@ -217,7 +221,7 @@ describe('JwtStrategy API token authentication', () => {
     await strategy.authenticateAsync(req)
 
     expect(req.headers['x-organization-id']).toBe('org-1')
-    expect((strategy as any).success).toHaveBeenCalledWith(user)
+    expect(success).toHaveBeenCalledWith(user)
   })
 
   it('leaves the header alone for an unscoped token', async () => {
@@ -237,7 +241,7 @@ describe('JwtStrategy API token authentication', () => {
 
     expect(req.headers['x-organization-id']).toBe('org-7')
     expect(req.apiTokenOrganizationId).toBeNull()
-    expect((strategy as any).success).toHaveBeenCalledWith(user)
+    expect(success).toHaveBeenCalledWith(user)
   })
 
   it('chooses the newest JWT when domain and host-only cookies coexist', () => {
@@ -305,15 +309,22 @@ describe('JwtStrategy API token authentication', () => {
 })
 
 describe('JwtStrategy session token validation', () => {
-  let auth: { validateUser: jest.Mock; isTokenCurrent: jest.Mock }
+  let auth: {
+    validateUser: jest.Mock
+    emailVerificationRefusal?: jest.Mock
+    isTokenCurrent: jest.Mock
+    recordSessionActivity?: jest.Mock
+  }
   let strategy: JwtStrategy
   const req = { headers: {} } as Request
 
   beforeEach(() => {
     process.env['JWT_SECRET'] = 'test-secret'
     auth = {
+      emailVerificationRefusal: jest.fn().mockReturnValue(null),
       validateUser: jest.fn().mockResolvedValue({ id: 'user-1', authGeneration: 1 }),
       isTokenCurrent: jest.fn().mockResolvedValue(true),
+      recordSessionActivity: jest.fn().mockResolvedValue(undefined),
     }
     strategy = new JwtStrategy(auth as never, { validateApiToken: jest.fn() } as never)
   })
@@ -329,6 +340,8 @@ describe('JwtStrategy session token validation', () => {
       id: 'user-1',
       authGeneration: 1,
     })
+    // The session counts as used (the unused-account sweep looks at it).
+    expect(auth.recordSessionActivity).toHaveBeenCalledWith(payload)
   })
 
   // `createTemp2FAToken` signs the hand-off between the password step and the code step with the
@@ -388,7 +401,12 @@ describe('JwtStrategy session token validation', () => {
 })
 
 describe('JwtStrategy inactive accounts', () => {
-  let auth: { validateUser: jest.Mock; isTokenCurrent: jest.Mock }
+  let auth: {
+    validateUser: jest.Mock
+    emailVerificationRefusal?: jest.Mock
+    isTokenCurrent: jest.Mock
+    recordSessionActivity?: jest.Mock
+  }
   let apiTokensService: { validateApiToken: jest.Mock; recordTokenUse: jest.Mock }
   let strategy: JwtStrategy
 
@@ -399,10 +417,12 @@ describe('JwtStrategy inactive accounts', () => {
         .fn()
         .mockResolvedValue({ id: 'user-1', authGeneration: 0, isActive: false }),
       isTokenCurrent: jest.fn().mockResolvedValue(true),
+      recordSessionActivity: jest.fn().mockResolvedValue(undefined),
     }
     apiTokensService = { validateApiToken: jest.fn(), recordTokenUse: jest.fn() }
     strategy = new JwtStrategy(auth as never, apiTokensService as never)
-    ;(strategy as any).success = jest.fn()
+    success = jest.fn()
+    ;(strategy as any).success = success
     ;(strategy as any).fail = jest.fn()
   })
 
@@ -423,7 +443,7 @@ describe('JwtStrategy inactive accounts', () => {
       headers: { authorization: `Bearer ${'a'.repeat(64)}` },
     } as any)
 
-    expect((strategy as any).success).not.toHaveBeenCalled()
+    expect(success).not.toHaveBeenCalled()
     expect((strategy as any).fail).toHaveBeenCalledWith(
       { message: 'User not found for API token' },
       401,
@@ -438,7 +458,12 @@ describe('JwtStrategy inactive accounts', () => {
 describe('JwtStrategy API token internal failures', () => {
   const token = 'b'.repeat(64)
   const req = () => ({ headers: { authorization: `Bearer ${token}` } }) as never
-  let auth: { validateUser: jest.Mock; isTokenCurrent: jest.Mock }
+  let auth: {
+    validateUser: jest.Mock
+    emailVerificationRefusal?: jest.Mock
+    isTokenCurrent: jest.Mock
+    recordSessionActivity?: jest.Mock
+  }
   let apiTokensService: { validateApiToken: jest.Mock; recordTokenUse: jest.Mock }
   let strategy: JwtStrategy
   let outcome: { success: jest.Mock; fail: jest.Mock; error: jest.Mock }
@@ -446,8 +471,10 @@ describe('JwtStrategy API token internal failures', () => {
   beforeEach(() => {
     process.env['JWT_SECRET'] = 'test-secret'
     auth = {
+      emailVerificationRefusal: jest.fn().mockReturnValue(null),
       validateUser: jest.fn().mockResolvedValue({ id: 'user-1', authGeneration: 1 }),
       isTokenCurrent: jest.fn().mockResolvedValue(true),
+      recordSessionActivity: jest.fn().mockResolvedValue(undefined),
     }
     apiTokensService = { validateApiToken: jest.fn(), recordTokenUse: jest.fn() }
     strategy = new JwtStrategy(auth as never, apiTokensService as never)

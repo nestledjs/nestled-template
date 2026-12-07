@@ -3,9 +3,11 @@ import React from 'react'
 import { WebUiFooter, WebUiHeader } from '@nestled-template/web-ui'
 import { useGlobalCtx } from '@nestled-template/web'
 import type { RootLoaderData } from '../../root'
+import { usePublicSignupEnabled } from '../../signup-settings'
 
 export default function PublicLayout() {
   const { user } = useGlobalCtx()
+  const publicSignupEnabled = usePublicSignupEnabled()
   // The header follows the server's verdict: signed in with the user, signed out without one, and,
   // while the verdict is `unknown` (a session cookie the API could not confirm), neutral: no
   // account menu and no "Log in" (owner decision D2). App recovers it quietly.
@@ -25,7 +27,7 @@ export default function PublicLayout() {
           { name: 'Features', href: '/features' },
           { name: 'Pricing', href: '/pricing' },
           { name: 'Blog', href: '/blog' },
-          { name: 'Sign Up', href: '/register' },
+          ...(publicSignupEnabled ? [{ name: 'Sign Up', href: '/register' }] : []),
         ]}
         isAuthenticated={isAuthenticated}
         sessionUnknown={sessionUnknown}

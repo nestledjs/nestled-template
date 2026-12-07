@@ -13,11 +13,15 @@ import {
 } from '@nestjs/graphql'
 import { Logger, UnauthorizedException, UseGuards } from '@nestjs/common'
 import { GraphQLResolveInfo } from 'graphql/type'
+import { SkipThrottle } from '@nestjs/throttler'
 import {
+  AllowUnverifiedEmail,
   Authenticated,
   CtxUser,
   GqlAuthGuard,
   GqlThrottlerGuard,
+  GqlUserThrottlerGuard,
+  LoginThrottle,
   Public,
   RequirePlatformPermission,
   requestCookieValues,
@@ -39,6 +43,7 @@ import {
   ResetPasswordInput,
   Setup2FAOutput,
   VerifyEmailInput,
+  VerifyEmailCodeInput,
   Verify2FAInput,
   OAuthProviderInfo,
   LinkOAuthInput,
@@ -48,6 +53,8 @@ import {
   ExportUserDataOutput,
   TransferOwnershipInput,
   UpdateMyProfileInput,
+  SignupSettings,
+  AuthStatus,
 } from './dto'
 import { ConfigService } from '@nestjs/config'
 import { normalizeEmail } from './auth.helper'
@@ -74,9 +81,12 @@ export class AuthResolver {
     private readonly config: ConfigService,
   ) {}
 
+  // Open to an account that has not verified its email: the app shell reads it to show the
+  // "verify your email" screen instead of the app.
   @Query(() => User, { nullable: true })
   @UseGuards(GqlAuthGuard)
   @Authenticated()
+  @AllowUnverifiedEmail()
   async me(@CtxUser() user: User, @Info() _info: GraphQLResolveInfo) {
     const validatedUser = await this.service.validateUser(user.id)
     // An authenticated caller always gets a user or a 401, never null. The guard has already
@@ -114,7 +124,12 @@ export class AuthResolver {
     return this.service.updateMyProfile(user.id, input)
   }
 
+  // Rate limited per client IP (LOGIN_THROTTLE_LIMIT per LOGIN_THROTTLE_TTL), separately from the
+  // per-account lockout, and not against the signup limit. See GqlThrottlerGuard on TRUST_PROXY_HOPS.
   @Mutation(() => UserToken, { nullable: true })
+  @UseGuards(GqlThrottlerGuard)
+  @SkipThrottle({ signup: true })
+  @LoginThrottle()
   @Public()
   async login(
     @Context() context: NestContextType,
@@ -211,6 +226,9 @@ export class AuthResolver {
 
   // Unauthenticated and sends mail on every call, so it is rate limited per client IP. See
   // GqlThrottlerGuard for why this depends on TRUST_PROXY_HOPS being set correctly.
+  //
+  // With REQUIRE_EMAIL_VERIFICATION on, the answer is `status: VERIFICATION_REQUIRED` with no token
+  // and no cookie: the account has no session until its email is verified.
   @Mutation(() => UserToken, { nullable: true })
   @UseGuards(GqlThrottlerGuard)
   @Public()
@@ -219,11 +237,28 @@ export class AuthResolver {
     const sessionInfo = this.sessionService.extractSessionInfo(context.req)
 
     const userToken = await this.service.register(input, sessionInfo)
-    if (!userToken?.token) {
+    // REQUIRE_EMAIL_VERIFICATION: no session until the email is verified, so no cookie. A trapped
+    // submission answers SIGNED_IN without a token (see AuthService.register): no cookie either, and
+    // no error, which would tell the bot it was caught.
+    if (
+      userToken.status === AuthStatus.VERIFICATION_REQUIRED ||
+      (!userToken.token && !userToken.user)
+    ) {
+      return userToken
+    }
+    if (!userToken.token) {
       throw new Error('Unable to register')
     }
     this.service.setCookie(context.res, userToken.token)
     return userToken
+  }
+
+  // What the public register form needs before it is shown: whether signup is open, and the signed
+  // form token register checks the minimum time-to-submit against.
+  @Query(() => SignupSettings)
+  @Public()
+  signupSettings(): SignupSettings {
+    return this.service.signupSettings()
   }
 
   @Mutation(() => UserToken, { nullable: true })
@@ -236,16 +271,19 @@ export class AuthResolver {
     const sessionInfo = this.sessionService.extractSessionInfo(context.req)
 
     const userToken = await this.service.registerWithInvitation(input, sessionInfo)
-    if (!userToken?.token) {
+    if (!userToken) {
       throw new Error('Unable to register with invitation')
     }
-    this.service.setCookie(context.res, userToken.token)
+    // VERIFICATION_REQUIRED (REQUIRE_EMAIL_VERIFICATION): no token, so no cookie.
+    if (userToken.token) this.service.setCookie(context.res, userToken.token)
     return userToken
   }
 
-  // Unauthenticated and mails an attacker-chosen address, exactly like register — same gate.
+  // Unauthenticated and mails an attacker-chosen address, exactly like register — same gate, plus
+  // the login limit (whichever is stricter applies).
   @Mutation(() => Boolean, { nullable: true })
   @UseGuards(GqlThrottlerGuard)
+  @LoginThrottle()
   @Public()
   forgotPassword(
     @Context() context: NestContextType,
@@ -283,11 +321,14 @@ export class AuthResolver {
     return this.service.resendVerificationEmail(email, captchaToken, sessionInfo)
   }
 
-  // Resend to the signed-in user's own primary address. No captcha and no rate limit: the caller
-  // is authenticated and cannot choose the recipient, so it is not a mail-bombing primitive.
+  // Resend to the signed-in user's own primary address. No captcha: the caller is authenticated
+  // and cannot choose the recipient. It is open to an unverified account (the "verify your email"
+  // screen uses it), and an account created before verification was required may carry someone
+  // else's address, so it is rate limited per account (the signup limit, keyed by user).
   @Mutation(() => Boolean)
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(GqlAuthGuard, GqlUserThrottlerGuard)
   @Authenticated()
+  @AllowUnverifiedEmail()
   resendMyVerificationEmail(@CtxUser() user: User) {
     return this.service.resendMyVerificationEmail(user.id)
   }
@@ -296,6 +337,38 @@ export class AuthResolver {
   @Public()
   verifyEmail(@Args('input') input: VerifyEmailInput) {
     return this.service.verifyEmail(input.token)
+  }
+
+  // The 6-digit code from the verification email, signed out: same effect as the link. Limited per
+  // client IP here (the login limit) and per address and account in the service; every failure
+  // gets one answer, so it reveals nothing about which addresses have accounts.
+  @Mutation(() => Boolean)
+  @UseGuards(GqlThrottlerGuard)
+  @SkipThrottle({ signup: true })
+  @LoginThrottle()
+  @Public()
+  verifyEmailCode(@Args('input') input: VerifyEmailCodeInput): Promise<boolean> {
+    return this.service.verifyEmailCode(input.email, input.code)
+  }
+
+  // The same code for the signed-in account's own address (the "verify your email" screen and
+  // prompt). Open to an unverified account; limited per account.
+  @Mutation(() => User)
+  @UseGuards(GqlAuthGuard, GqlUserThrottlerGuard)
+  @SkipThrottle({ signup: true })
+  @LoginThrottle()
+  @Authenticated()
+  @AllowUnverifiedEmail()
+  verifyMyEmailCode(@CtxUser() user: User, @Args('code') code: string) {
+    return this.service.verifyMyEmailCode(user.id, code)
+  }
+
+  // The "keep my account" link from the unused-account sweep's notice: verifies the email and
+  // reactivates the account. Signed, single use, idempotent; signs no one in.
+  @Mutation(() => Boolean)
+  @Public()
+  keepAccount(@Args('token') token: string): Promise<boolean> {
+    return this.service.keepAccount(token)
   }
 
   @Mutation(() => UserToken, { nullable: true })
@@ -530,11 +603,11 @@ export class AuthResolver {
   @ResolveField('user')
   @Public()
   user(@Parent() auth: UserToken) {
-    // If 2FA is required, user field should be null until 2FA is completed
-    if (auth?.requires2FA && !auth?.token) {
+    // No session, no user: 2FA still pending, or the email not yet verified (register answers
+    // VERIFICATION_REQUIRED with no token). Any other token-less answer is a bug, not a user.
+    if ((auth?.requires2FA || auth?.status === AuthStatus.VERIFICATION_REQUIRED) && !auth?.token) {
       return null
     }
-
     if (!auth?.token) {
       throw new Error('No AuthToken for resolved user')
     }

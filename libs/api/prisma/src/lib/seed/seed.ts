@@ -142,6 +142,8 @@ async function seedInitialUsers(): Promise<void> {
           },
           password: hashSync(user.password, 10),
           isSuperAdmin: user.email === 'admin@example.com',
+          // Operator-created accounts: usable without a verification link (REQUIRE_EMAIL_VERIFICATION).
+          accountVerifiedAt: new Date(),
         },
       })
       console.log(`✓ User ${user.displayName} seeded`)

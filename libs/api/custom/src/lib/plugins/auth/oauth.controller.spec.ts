@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config'
 import { Request, Response } from 'express'
 import { OAuthController } from './oauth.controller'
-import { OAuthService } from './oauth.service'
+import { OAuthService, OAuthSignInRefused } from './oauth.service'
 import { AuthService } from './auth.service'
 import { SessionService } from './session.service'
 
@@ -27,7 +27,16 @@ describe('OAuthController', () => {
       | 'findOrCreateUserFromOAuth'
     >
   >
-  let authService: jest.Mocked<Pick<AuthService, 'signUser' | 'setCookie' | 'createTemp2FAToken'>>
+  let authService: jest.Mocked<
+    Pick<
+      AuthService,
+      | 'signUser'
+      | 'setCookie'
+      | 'createTemp2FAToken'
+      | 'isEmailVerificationRequired'
+      | 'resendVerificationForSignInAttempt'
+    >
+  >
   let sessionService: jest.Mocked<Pick<SessionService, 'extractSessionInfo'>>
   let res: jest.Mocked<Pick<Response, 'redirect'>>
   let req: Request
@@ -49,6 +58,8 @@ describe('OAuthController', () => {
       signUser: jest.fn().mockResolvedValue({ token: 'session-jwt', user: { id: 'u-1' } }),
       setCookie: jest.fn(),
       createTemp2FAToken: jest.fn().mockReturnValue('temp-2fa-jwt'),
+      isEmailVerificationRequired: jest.fn().mockReturnValue(true),
+      resendVerificationForSignInAttempt: jest.fn().mockResolvedValue(undefined),
     } as any
 
     sessionService = { extractSessionInfo: jest.fn().mockReturnValue({ ip: '127.0.0.1' }) } as any
@@ -85,6 +96,8 @@ describe('OAuthController', () => {
 
       expect(oauthService.findOrCreateUserFromOAuth).toHaveBeenCalledWith(
         expect.objectContaining({ provider }),
+        undefined,
+        expect.objectContaining({ ipAddress: undefined }),
       )
     })
 
@@ -121,6 +134,47 @@ describe('OAuthController', () => {
       const target = new URL(res.redirect.mock.calls[0][0] as unknown as string)
       expect(target.pathname).toBe('/auth/oauth-error')
       expect(target.searchParams.get('error')).toBe('account_disabled')
+    })
+
+    it('sends a verification link instead of a session when the provider did not verify the address', async () => {
+      const user = { id: 'u-1', twoFactorEnabled: false, accountVerifiedAt: null }
+      oauthService.findOrCreateUserFromOAuth.mockResolvedValue(user as never)
+
+      await invoke(controller, res as unknown as Response, req)
+
+      expect(authService.signUser).not.toHaveBeenCalled()
+      expect(authService.setCookie).not.toHaveBeenCalled()
+      expect(authService.createTemp2FAToken).not.toHaveBeenCalled()
+      expect(authService.resendVerificationForSignInAttempt).toHaveBeenCalledWith(user)
+      const target = new URL(res.redirect.mock.calls[0][0] as unknown as string)
+      expect(target.pathname).toBe('/auth/oauth-error')
+      expect(target.searchParams.get('error')).toBe('email_not_verified')
+    })
+
+    it('signs in an unverified account when verification is not required', async () => {
+      authService.isEmailVerificationRequired.mockReturnValue(false)
+      oauthService.findOrCreateUserFromOAuth.mockResolvedValue({
+        id: 'u-1',
+        twoFactorEnabled: false,
+        accountVerifiedAt: null,
+      } as never)
+
+      await invoke(controller, res as unknown as Response, req)
+
+      expect(authService.setCookie).toHaveBeenCalledWith(res, 'session-jwt')
+    })
+
+    it('redirects with the reason when the signup checks refuse the sign-in', async () => {
+      oauthService.findOrCreateUserFromOAuth.mockRejectedValue(
+        new OAuthSignInRefused('email_not_accepted', 'disposable address'),
+      )
+
+      await invoke(controller, res as unknown as Response, req)
+
+      expect(authService.setCookie).not.toHaveBeenCalled()
+      expect(res.redirect).toHaveBeenCalledWith(
+        `${SITE_URL}/auth/oauth-error?provider=${provider}&error=email_not_accepted`,
+      )
     })
 
     it('challenges for 2FA instead of issuing a session when the user has 2FA enabled', async () => {

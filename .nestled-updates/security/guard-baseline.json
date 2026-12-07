@@ -114,7 +114,11 @@
     "user": [],
     "exportUserData": ["GqlAuthGuard"],
     "deleteUserAccount": ["GqlAuthGuard"],
-    "transferOrganizationOwnership": ["GqlAuthGuard"]
+    "transferOrganizationOwnership": ["GqlAuthGuard"],
+    "signupSettings": [],
+    "verifyEmailCode": ["GqlThrottlerGuard"],
+    "verifyMyEmailCode": ["GqlAuthGuard", "GqlUserThrottlerGuard"],
+    "keepAccount": []
   },
   "libs/api/custom/src/lib/plugins/auth/oauth.controller.ts": {
     "googleCallback": [],
@@ -124,7 +128,8 @@
   },
   "libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts": {
     "isEmulating": ["GqlAuthGuard"],
-    "originalAdminId": ["GqlAuthGuard"]
+    "originalAdminId": ["GqlAuthGuard"],
+    "emailVerificationPending": []
   },
   "libs/api/custom/src/lib/plugins/billing/billing.resolver.ts": {
     "syncStripeProducts": ["AccessPolicyGuard", "GqlAuthAdminGuard"],

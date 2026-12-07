@@ -8,6 +8,8 @@ fragment __AdminUserSummary on User {
   bio
   displayName
   emailValidated
+  accountVerifiedAt
+  unusedAccountDeactivatedAt
   avatarId
   activeOrganizationId
   twoFactorEnabled
