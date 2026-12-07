@@ -30,3 +30,24 @@ export class UserToken {
   })
   email?: string | null
 }
+
+// The answers register gave to submissions its form traps refused. Kept here rather than on the
+// object, so nothing about it reaches the GraphQL response: the `user` field resolver alone reads
+// it, and answers null for these exactly as it does for a real VERIFICATION_REQUIRED.
+const trappedSignupAnswers = new WeakSet<UserToken>()
+
+/**
+ * The answer to a register submission the form traps refused with REQUIRE_EMAIL_VERIFICATION off:
+ * a real signup's status (SIGNED_IN) and address, with no session and no user, since no account
+ * was created. Its `user` field resolves to null rather than an error.
+ */
+export function trappedSignupAnswer(email: string): UserToken {
+  const answer: UserToken = { status: AuthStatus.SIGNED_IN, email, token: null, user: null }
+  trappedSignupAnswers.add(answer)
+  return answer
+}
+
+/** Whether this is an answer `trappedSignupAnswer` built. */
+export function isTrappedSignupAnswer(answer: UserToken | null | undefined): boolean {
+  return answer != null && trappedSignupAnswers.has(answer)
+}

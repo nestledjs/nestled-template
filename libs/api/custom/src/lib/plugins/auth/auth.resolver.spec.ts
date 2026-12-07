@@ -2,6 +2,7 @@ import { ACCESS_POLICY_KEY } from '@nestled-template/api/utils'
 import { ConfigService } from '@nestjs/config'
 import { AuthResolver } from './auth.resolver'
 import { AuthStatus } from './dto'
+import { trappedSignupAnswer } from './models'
 import { AuthService } from './auth.service'
 import { OAuthService } from './oauth.service'
 import { SessionService } from './session.service'
@@ -453,6 +454,28 @@ describe('AuthResolver', () => {
     await expect(resolver.user({ token: 'jwt-token' } as any)).resolves.toBe(user)
 
     expect(authService.getUserFromToken).toHaveBeenCalledWith('jwt-token')
+  })
+
+  it('resolves no user, and no error, for a register the form traps refused', () => {
+    // The web register mutation selects `user`; an error here would tell a bot it was caught and
+    // show a person whose browser autofilled the honeypot a cryptic failure.
+    const trapped = trappedSignupAnswer('ada@example.com')
+
+    expect(resolver.user(trapped)).toBeNull()
+    expect(authService.getUserFromToken).not.toHaveBeenCalled()
+    // Nothing in the answer itself says it was trapped: it serializes as a token-less signup.
+    expect(JSON.parse(JSON.stringify(trapped))).toEqual({
+      status: AuthStatus.SIGNED_IN,
+      email: 'ada@example.com',
+      token: null,
+      user: null,
+    })
+  })
+
+  it('still refuses a token-less SIGNED_IN answer that the form traps did not build', () => {
+    expect(() =>
+      resolver.user({ status: AuthStatus.SIGNED_IN, email: 'ada@example.com', token: null } as any),
+    ).toThrow('No AuthToken for resolved user')
   })
 
   it('delegates verification and data ownership operations', async () => {
