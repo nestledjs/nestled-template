@@ -223,6 +223,7 @@ type AdminUserDetails {
   SecurityEvent: [SecurityEvent!]
   TeamMember: [TeamMember!]
   UserPreference: [UserPreference!]
+  accountVerifiedAt: DateTime
   activeOrganizationId: String
   activeSessions: [AdminUserSession!]!
   addresses: [Address!]
@@ -233,6 +234,7 @@ type AdminUserDetails {
   deactivatedAt: DateTime
   displayName: String
   emailValidated: Boolean!
+  emailVerificationPending: Boolean!
   emails: [Email!]
   failedLoginCount: Int!
   firstName: String
@@ -256,6 +258,7 @@ type AdminUserDetails {
   termsAcceptedAt: DateTime
   twoFactorEnabled: Boolean!
   twoFactorMethod: TwoFactorMethod!
+  unusedAccountDeactivatedAt: DateTime
   updatedAt: DateTime!
 }
 
@@ -381,6 +384,15 @@ input AuditLogListRelationFilterInput2 {
   every: AuditLogFilterInput3
   none: AuditLogFilterInput3
   some: AuditLogFilterInput3
+}
+
+"""
+What an auth mutation did: signed in, needs the second factor, or needs email verification
+"""
+enum AuthStatus {
+  SIGNED_IN
+  TWO_FACTOR_REQUIRED
+  VERIFICATION_REQUIRED
 }
 
 input BooleanFilterInput {
@@ -979,6 +991,7 @@ type ExportUserDataOutput {
 enum FailureReason {
   ACCOUNT_DISABLED
   ACCOUNT_LOCKED
+  EMAIL_NOT_VERIFIED
   EXPIRED_TOKEN
   INVALID_2FA
   INVALID_EMAIL
@@ -1599,6 +1612,7 @@ input ListUserInput {
   SecurityEventIds: [String!]
   TeamMemberIds: [String!]
   UserPreferenceIds: [String!]
+  accountVerifiedAt: DateTime
   activeOrganizationId: String
   addressesIds: [String!]
   avatarId: String
@@ -1635,6 +1649,7 @@ input ListUserInput {
   termsAcceptedAt: DateTime
   twoFactorEnabled: Boolean
   twoFactorMethod: TwoFactorMethod
+  unusedAccountDeactivatedAt: DateTime
   updatedAt: DateTime
 }
 
@@ -1810,6 +1825,7 @@ type Mutation {
   generateApiToken(input: GenerateApiTokenInput!): GenerateApiTokenOutput!
   invalidateAllSessions: Float!
   invalidateSession(sessionId: String!): Boolean!
+  keepAccount(token: String!): Boolean!
   linkOAuthAccount(input: LinkOAuthInput!): Boolean!
   login(input: LoginInput!): UserToken
   logout: Boolean
@@ -1878,6 +1894,8 @@ type Mutation {
   verify2FACode(input: Verify2FAInput!): Boolean!
   verifyEmail(input: VerifyEmailInput!): User!
   verifyEmailChange(token: String!): User!
+  verifyEmailCode(input: VerifyEmailCodeInput!): Boolean!
+  verifyMyEmailCode(code: String!): User!
 }
 
 type OAuthAccount {
@@ -2479,6 +2497,7 @@ type Query {
   securityEventsByType(eventType: SecurityEventType!, limit: Float): [SecurityEvent!]!
   securityEventsCount(input: ListSecurityEventInput): CorePaging
   securitySummary: SecuritySummary!
+  signupSettings: SignupSettings!
   storedFile(storedFileId: String!): StoredFile
   storedFiles(input: ListStoredFileInput): [StoredFile!]
   storedFilesCount(input: ListStoredFileInput): CorePaging
@@ -2510,7 +2529,13 @@ input RegisterInput {
   captchaToken: String
   email: String!
   firstName: String
+  formToken: String
   lastName: String
+
+  """
+  Leave empty. Present so automated form fillers can be told apart from people.
+  """
+  leaveBlank: String
   organizationName: String
   password: String!
   phone: String
@@ -2760,6 +2785,33 @@ type Setup2FAOutput {
   otpauthUrl: String!
   qrCode: String!
   secret: String!
+}
+
+type SignupSettings {
+  """
+  Seconds formToken stays valid. A client fetches a new one before then. Null when it does not expire.
+  """
+  formMaxAgeSeconds: Int
+
+  """
+  Seconds formToken must age before register accepts it. A client waits this long after fetching it.
+  """
+  formMinSeconds: Int!
+
+  """
+  Signed form token for register(input.formToken). Submit it no sooner than a few seconds after fetching it. Null when public signup is off.
+  """
+  formToken: String
+
+  """
+  Whether anyone may register (PUBLIC_SIGNUP_ENABLED). Invitations always work.
+  """
+  publicSignupEnabled: Boolean!
+
+  """
+  Whether a new account must verify its email before it can sign in (REQUIRE_EMAIL_VERIFICATION)
+  """
+  requireEmailVerification: Boolean!
 }
 
 input StaffUpdateEmailInput {
@@ -3627,6 +3679,7 @@ type User {
   SecurityEvent: [SecurityEvent!]
   TeamMember: [TeamMember!]
   UserPreference: [UserPreference!]
+  accountVerifiedAt: DateTime
   activeOrganizationId: String
   addresses: [Address!]
   avatar: StoredFile
@@ -3636,6 +3689,7 @@ type User {
   deactivatedAt: DateTime
   displayName: String
   emailValidated: Boolean!
+  emailVerificationPending: Boolean!
   emails: [Email!]
   failedLoginCount: Int!
   firstName: String
@@ -3659,6 +3713,7 @@ type User {
   termsAcceptedAt: DateTime
   twoFactorEnabled: Boolean!
   twoFactorMethod: TwoFactorMethod!
+  unusedAccountDeactivatedAt: DateTime
   updatedAt: DateTime!
 }
 
@@ -3674,6 +3729,7 @@ input UserFilterInput {
   SecurityEvent: SecurityEventListRelationFilterInput
   TeamMember: TeamMemberListRelationFilterInput
   UserPreference: UserPreferenceListRelationFilterInput
+  accountVerifiedAt: DateTimeFilterInput
   activeOrganizationId: StringFilterInput
   addresses: AddressListRelationFilterInput
   avatar: StoredFileRelationFilterInput
@@ -3704,6 +3760,7 @@ input UserFilterInput {
   termsAcceptedAt: DateTimeFilterInput
   twoFactorEnabled: BooleanFilterInput
   twoFactorMethod: TwoFactorMethodFilterInput
+  unusedAccountDeactivatedAt: DateTimeFilterInput
   updatedAt: DateTimeFilterInput
 }
 
@@ -3715,6 +3772,7 @@ input UserFilterInput2 {
   SecurityEvent: SecurityEventListRelationFilterInput2
   TeamMember: TeamMemberListRelationFilterInput2
   UserPreference: UserPreferenceListRelationFilterInput2
+  accountVerifiedAt: DateTimeFilterInput
   activeOrganizationId: StringFilterInput
   addresses: AddressListRelationFilterInput2
   avatar: StoredFileRelationFilterInput2
@@ -3745,10 +3803,12 @@ input UserFilterInput2 {
   termsAcceptedAt: DateTimeFilterInput
   twoFactorEnabled: BooleanFilterInput
   twoFactorMethod: TwoFactorMethodFilterInput
+  unusedAccountDeactivatedAt: DateTimeFilterInput
   updatedAt: DateTimeFilterInput
 }
 
 input UserFilterInput3 {
+  accountVerifiedAt: DateTimeFilterInput
   activeOrganizationId: StringFilterInput
   avatarId: StringFilterInput
   bio: StringFilterInput
@@ -3769,6 +3829,7 @@ input UserFilterInput3 {
   termsAcceptedAt: DateTimeFilterInput
   twoFactorEnabled: BooleanFilterInput
   twoFactorMethod: TwoFactorMethodFilterInput
+  unusedAccountDeactivatedAt: DateTimeFilterInput
   updatedAt: DateTimeFilterInput
 }
 
@@ -3837,6 +3898,7 @@ input UserRelationFilterInput {
   SecurityEvent: SecurityEventListRelationFilterInput2
   TeamMember: TeamMemberListRelationFilterInput2
   UserPreference: UserPreferenceListRelationFilterInput2
+  accountVerifiedAt: DateTimeFilterInput
   activeOrganizationId: StringFilterInput
   addresses: AddressListRelationFilterInput2
   avatar: StoredFileRelationFilterInput2
@@ -3869,10 +3931,12 @@ input UserRelationFilterInput {
   termsAcceptedAt: DateTimeFilterInput
   twoFactorEnabled: BooleanFilterInput
   twoFactorMethod: TwoFactorMethodFilterInput
+  unusedAccountDeactivatedAt: DateTimeFilterInput
   updatedAt: DateTimeFilterInput
 }
 
 input UserRelationFilterInput2 {
+  accountVerifiedAt: DateTimeFilterInput
   activeOrganizationId: StringFilterInput
   avatarId: StringFilterInput
   bio: StringFilterInput
@@ -3895,6 +3959,7 @@ input UserRelationFilterInput2 {
   termsAcceptedAt: DateTimeFilterInput
   twoFactorEnabled: BooleanFilterInput
   twoFactorMethod: TwoFactorMethodFilterInput
+  unusedAccountDeactivatedAt: DateTimeFilterInput
   updatedAt: DateTimeFilterInput
 }
 
@@ -3910,8 +3975,18 @@ type UserSessionOutput {
 }
 
 type UserToken {
+  """
+  The address a verification link was sent to, when status is VERIFICATION_REQUIRED
+  """
+  email: String
+
   """Indicates if 2FA verification is required"""
   requires2FA: Boolean
+
+  """
+  What the mutation did. VERIFICATION_REQUIRED: no session until the email is verified.
+  """
+  status: AuthStatus
 
   """Temporary token for 2FA verification"""
   tempToken: String
@@ -3927,6 +4002,11 @@ input UserUpdateOrganizationInput {
 
 input Verify2FAInput {
   code: String!
+}
+
+input VerifyEmailCodeInput {
+  code: String!
+  email: String!
 }
 
 input VerifyEmailInput {

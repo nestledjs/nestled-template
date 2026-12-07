@@ -3,6 +3,8 @@ import { Prisma, PrismaClient } from '@nestled-template/api/prisma'
 import { DATABASE_MODELS } from '@nestled-template/shared/sdk'
 import { CorePagingInput } from './dto/core-paging.input'
 import { PrismaPg } from '@prisma/adapter-pg'
+import { assertTestDatabaseIsLocal } from './test-database-guard'
+import { databaseSsl } from './database-ssl'
 
 // `take` was previously passed to Prisma unbounded, so a caller could ask for the entire table in
 // one request. The ceiling matches the admin data browser's export limit, which is the largest
@@ -48,13 +50,8 @@ type PrismaClientWithQueryEvents = PrismaClient & {
 
 function createAdapter() {
   const connectionString = process.env['DATABASE_URL'] || ''
-
-  // Auto-detect SSL for cloud databases (Heroku, Railway, AWS RDS)
-  const requireSsl =
-    connectionString.includes('amazonaws.com') ||
-    connectionString.includes('.railway.app') ||
-    connectionString.includes('heroku') ||
-    process.env['DATABASE_SSL'] === 'true'
+  // A test process never reaches a remote database (see test-database-guard).
+  assertTestDatabaseIsLocal(connectionString)
 
   const usePgBouncer = process.env['PGBOUNCER_ENABLED'] === 'true'
 
@@ -62,7 +59,8 @@ function createAdapter() {
   // This avoids connection management conflicts that can cause ECONNREFUSED errors
   return new PrismaPg({
     connectionString,
-    ssl: requireSsl ? { rejectUnauthorized: false } : undefined,
+    // Auto-detects SSL for cloud databases (Heroku, Railway, AWS RDS); see databaseSsl.
+    ssl: databaseSsl(connectionString),
     max: usePgBouncer ? 5 : 30,
     idleTimeoutMillis: usePgBouncer ? 10000 : 30000,
   })

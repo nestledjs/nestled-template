@@ -11,6 +11,7 @@ import {
 import {
   ALLOW_NON_DISPOSABLE_DB,
   assertDisposableTestDatabase,
+  assertSafeE2eEnvironment,
   describeDatabase,
   resetTestDatabase,
   runOnTestDatabase,
@@ -18,6 +19,7 @@ import {
 } from './database-guards'
 import globalTeardown from './global-teardown'
 import { runSql, testDatabaseUrl } from './test-db'
+import { E2E_JWT_SECRET } from './verification'
 
 type E2EGlobalState = typeof globalThis & {
   __API_PROCESS__?: ChildProcess | null
@@ -139,6 +141,9 @@ async function startApiServer(
       PORT: port.toString(),
       HOST: host,
       NODE_ENV: 'test',
+      // Never a real mail provider: the suite registers made-up addresses by the hundred, and a
+      // developer's .env may carry working SMTP credentials.
+      EMAIL_PROVIDER: 'mock',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     // So teardown can stop `nx serve` and the API it starts, not just pnpm.
@@ -199,6 +204,10 @@ module.exports = async function globalSetup() {
   // Start services that the app needs to run (e.g. database, docker-compose, etc.).
   console.log('\n🚀 Setting up E2E tests...\n')
 
+  // Before anything below overwrites them: a production NODE_ENV, or a DATABASE_URL/DIRECT_URL on
+  // a remote host, means this run could reach production. Refused, with no opt-out.
+  assertSafeE2eEnvironment(process.env)
+
   // Set test environment variables
   process.env.NODE_ENV = 'test'
 
@@ -212,6 +221,19 @@ module.exports = async function globalSetup() {
   // Leave SIGNUP_BLOCK_DISPOSABLE at its default (on in every env, including test).
   process.env.SIGNUP_THROTTLE_ENABLED = 'false'
   process.env.SIGNUP_REQUIRE_MX = 'false'
+  // The same for the per-IP login limit (10 per 15 minutes; the suite signs in far more often from
+  // one address) and the register form traps (the suite registers without a signed form token).
+  process.env.LOGIN_THROTTLE_ENABLED = 'false'
+  process.env.SIGNUP_FORM_TRAP_ENABLED = 'false'
+  // REQUIRE_EMAIL_VERIFICATION is off by default; the suite covers the enforced flow (no session
+  // before the link, the guard on sessions, API tokens and MCP), so it runs with it on. Forced, like
+  // the keys above, so a stray value in a dev shell cannot change what the suite tests.
+  process.env.REQUIRE_EMAIL_VERIFICATION = 'true'
+  // The API and the specs must share the signing key: specs sign a "keep my account" link, run the
+  // cleanup script (which signs one) and hash a verification code the way the API does. Defaulted,
+  // not forced, so CI's own value stands; set here, it also wins over a key the API would read from
+  // a .env file.
+  process.env.JWT_SECRET ||= E2E_JWT_SECRET
 
   // Always use the test database (TEST_DATABASE_URL, or what scripts/test-db.sh resolves from .env)
   process.env.DATABASE_URL = testDatabaseUrl

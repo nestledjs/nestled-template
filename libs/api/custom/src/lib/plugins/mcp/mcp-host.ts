@@ -17,7 +17,12 @@ import type {
 } from '@nestledjs/mcp'
 import type { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { sessionCookieName } from '@nestled-template/api/config'
-import { orderSessionTokensNewestFirst, requestCookieValues } from '@nestled-template/api/utils'
+import {
+  orderSessionTokensNewestFirst,
+  requestCookieValues,
+  VERIFY_BEFORE_SENSITIVE_ACTIONS_SETTING,
+  verifiedEmailRefusal,
+} from '@nestled-template/api/utils'
 import type { ApiTokensService } from '../api-tokens/api-tokens.service'
 import { AuthTokenClaims, isAuthTokenCurrent, isSessionCredential } from '../auth/auth-token-claims'
 
@@ -251,15 +256,19 @@ export class TemplateMcpHost implements McpOAuthHost<AuthTokenClaims> {
   }
 
   /**
-   * Whether the account exists and is not deactivated: the check JwtStrategy applies to every
-   * session and API token, applied by /token before it issues one.
+   * Whether the account may be issued a token: it exists and is not deactivated (the check
+   * JwtStrategy applies to every session and API token), and, when VERIFY_BEFORE_SENSITIVE_ACTIONS
+   * is on, it has verified its email (`@RequireVerifiedEmail()` refuses the GraphQL token
+   * mutations the same way). /token asks before it issues one, and answers `invalid_grant`.
    */
   async isUserActive(userId: string): Promise<boolean> {
     const user = await this.data.user.findUnique({
       where: { id: userId },
-      select: { isActive: true },
+      select: { isActive: true, accountVerifiedAt: true },
     })
-    return !!user && user.isActive !== false
+    if (!user || user.isActive === false) return false
+    const verifyFirst = this.config.get<boolean>(VERIFY_BEFORE_SENSITIVE_ACTIONS_SETTING) === true
+    return verifiedEmailRefusal(verifyFirst, user) === null
   }
 
   async listUserOrganizations(userId: string): Promise<McpConsentOrganization[]> {

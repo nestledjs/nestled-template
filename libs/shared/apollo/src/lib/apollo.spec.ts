@@ -3,6 +3,8 @@ import { ApolloLink, CombinedGraphQLErrors, gql, ServerError } from '@apollo/cli
 import {
   APOLLO_ACCESS_FORBIDDEN_EVENT,
   APOLLO_ORGANIZATION_REQUIRED_EVENT,
+  APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT,
+  EMAIL_VERIFICATION_REQUIRED_FOR_ACTION_CODE,
   APOLLO_SERVICE_UNAVAILABLE_EVENT,
   APOLLO_SESSION_SUSPECT_EVENT,
   __resetActiveOrganizationSessionChange,
@@ -781,6 +783,41 @@ describe('makeClient', () => {
 
       expect(testWindow.location.href).toBe('')
       expect(dispatchEvent).not.toHaveBeenCalled()
+    })
+
+    it('sends EMAIL_VERIFICATION_REQUIRED_FOR_ACTION to the verify prompt, for a mutation too', async () => {
+      answerWith(EMAIL_VERIFICATION_REQUIRED_FOR_ACTION_CODE)
+      vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const dispatchEvent = vi.fn()
+      const testWindow = {
+        location: { pathname: '/settings/members', search: '', hash: '', href: '' },
+        dispatchEvent,
+      }
+      vi.stubGlobal('window', testWindow)
+      vi.stubGlobal('dispatchEvent', dispatchEvent)
+
+      await makeClient(undefined, { apiUrl: 'https://api.example.com/graphql' })
+        .mutate({
+          mutation: gql`
+            mutation GenerateApiToken {
+              generateApiToken
+            }
+          `,
+        })
+        .catch(() => undefined)
+
+      expect(testWindow.location.href).toBe('')
+      expect(dispatchEvent).toHaveBeenCalledTimes(1)
+      expect(dispatchEvent.mock.calls[0][0].type).toBe(APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT)
+    })
+
+    it('never shows EMAIL_VERIFICATION_REQUIRED_FOR_ACTION as access denied', async () => {
+      answerWith(EMAIL_VERIFICATION_REQUIRED_FOR_ACTION_CODE)
+
+      const { dispatchEvent } = await queryAsSignedInUser()
+
+      expect(dispatchEvent).toHaveBeenCalledTimes(1)
+      expect(dispatchEvent.mock.calls[0][0].type).toBe(APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT)
     })
 
     it('treats any other coded 403 as access denied, never a logout', async () => {

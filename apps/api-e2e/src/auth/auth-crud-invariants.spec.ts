@@ -142,6 +142,7 @@ describe('Administrative authentication records', () => {
   it('clears verification and primary status when an inverse relation moves an address', async () => {
     const oldOwner = await TestHelpers.registerUser()
     const newOwner = await TestHelpers.registerUser()
+    TestHelpers.unverifyPrimaryEmail(newOwner)
     const emailId = primaryId(oldOwner)
     sql(`UPDATE "Email" SET verified = true WHERE id = :'emailId';`, { emailId })
     const response = await TestHelpers.authenticatedGraphql(

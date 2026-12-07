@@ -20,6 +20,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_scope: 'The sign-in request asked for permissions that are not available.',
   unauthorized_client: 'This application is not authorised to sign you in with that provider.',
   unsupported_response_type: 'The provider does not support this sign-in method.',
+  account_disabled: 'This account has been deactivated.',
+  email_not_verified:
+    'Please verify your email address first. We have sent a verification link to your inbox.',
+  account_not_verified:
+    'An account with this email exists but has not been verified. Use the link in its verification email, or sign in with your password to get a new one.',
+  signup_disabled: 'New accounts are by invitation only. Ask your organization for an invitation.',
+  email_not_accepted: 'This email address cannot be used to create an account.',
+  too_many_attempts: 'Too many sign-up attempts. Please try again later.',
 }
 
 const GENERIC_MESSAGE = 'Something went wrong while signing you in. Please try again.'

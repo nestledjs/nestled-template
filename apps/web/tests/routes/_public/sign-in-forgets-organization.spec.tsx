@@ -33,9 +33,16 @@ import AcceptInvitationPage from '../../../app/routes/accept-invitation'
 
 vi.mock('@apollo/client/react', () => ({
   useMutation: vi.fn(),
-  // The invitation page reads its invitation; nothing else here queries.
+  // The invitation page reads its invitation, the register page its signup settings.
   useQuery: () => ({
     data: {
+      signupSettings: {
+        publicSignupEnabled: true,
+        requireEmailVerification: true,
+        formToken: 'form-token',
+        formMinSeconds: 0,
+        formMaxAgeSeconds: 3600,
+      },
       getInvitationDetails: {
         id: 'inv-1',
         token: 'invitation-token',

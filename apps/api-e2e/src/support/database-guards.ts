@@ -3,6 +3,22 @@
 
 const LOCAL_DATABASE_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
+/**
+ * The variable that names extra database hosts the suite may use, comma-separated: a CI job whose
+ * Postgres service is reached by its service name (`postgres`) rather than localhost. Nothing else
+ * admits a remote host; E2E_ALLOW_NON_DISPOSABLE_DB does not.
+ */
+export const E2E_ALLOWED_DB_HOSTS = 'E2E_ALLOWED_DB_HOSTS'
+
+/** localhost, 127.0.0.1 and ::1, plus the hosts E2E_ALLOWED_DB_HOSTS names. */
+export function allowedDatabaseHosts(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  const extra = (env[E2E_ALLOWED_DB_HOSTS] ?? '')
+    .split(',')
+    .map(host => host.trim().toLowerCase())
+    .filter(host => host.length > 0)
+  return new Set([...LOCAL_DATABASE_HOSTS, ...extra])
+}
+
 // Query parameters that pg and libpq read as the connection's destination, overriding the URL's
 // host, port or path. A URL carrying one could pass the host and name check and still connect
 // elsewhere.
@@ -88,8 +104,13 @@ export function nonDisposableReason(
     // Prisma works in that schema, while the from-scratch reset empties public.
     return { reason: 'its ?schema= parameter moves Prisma out of public', overridable: true }
   }
-  if (!LOCAL_DATABASE_HOSTS.has(url.hostname)) {
-    return { reason: 'its host is not localhost, 127.0.0.1 or ::1', overridable: true }
+  if (!allowedDatabaseHosts(env).has(url.hostname.toLowerCase())) {
+    // Not overridable: a remote host is how a test run reaches a production database. A CI service
+    // host is named in E2E_ALLOWED_DB_HOSTS instead.
+    return {
+      reason: `its host is not localhost, 127.0.0.1, ::1 or one named in ${E2E_ALLOWED_DB_HOSTS}`,
+      overridable: false,
+    }
   }
   if (!/_test$/i.test(database)) {
     return { reason: 'its database name does not end in _test', overridable: true }
@@ -144,6 +165,52 @@ export function isDisposableTestDatabase(
   return nonDisposableReason(databaseUrl, env) === undefined
 }
 
+/** A URL's host, lower-cased, or undefined when it is not a URL. */
+function urlHost(value: string): string | undefined {
+  try {
+    return new URL(value).hostname.toLowerCase()
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Refuse to start an e2e run that could reach production, before global setup changes anything
+ * (it sets NODE_ENV=test itself, which would hide the first check):
+ *
+ * - NODE_ENV=production: the run was started in a production environment (a shell opened on a
+ *   deployment, a production env file loaded);
+ * - a DATABASE_URL or DIRECT_URL whose host is not local or named in E2E_ALLOWED_DB_HOSTS: anything
+ *   in the run that falls back to the ordinary connection settings would reach that database.
+ *
+ * Neither has an opt-out beyond E2E_ALLOWED_DB_HOSTS.
+ */
+export function assertSafeE2eEnvironment(env: NodeJS.ProcessEnv = process.env): void {
+  if ((env.NODE_ENV ?? '').trim().toLowerCase() === 'production') {
+    throw new Error(
+      'Refusing to run e2e with NODE_ENV=production. The suite registers users, sends mail and ' +
+        'writes to its database; run it from a development or CI environment.',
+    )
+  }
+  const allowed = allowedDatabaseHosts(env)
+  for (const name of ['DATABASE_URL', 'DIRECT_URL'] as const) {
+    const value = env[name]?.trim()
+    if (!value) continue
+    const host = urlHost(value)
+    if (host === undefined || !allowed.has(host)) {
+      throw new Error(
+        [
+          `Refusing to run e2e: ${name} points at ${host === undefined ? 'an unparseable URL' : describeDatabase(value)}.`,
+          `Only localhost, 127.0.0.1, ::1 and the hosts in ${E2E_ALLOWED_DB_HOSTS} are allowed, so a`,
+          `test run can never reach a shared or production database. Unset ${name} (the suite uses`,
+          `TEST_DATABASE_URL) or, for a CI service container, list its host:`,
+          `  ${E2E_ALLOWED_DB_HOSTS}=postgres`,
+        ].join('\n'),
+      )
+    }
+  }
+}
+
 /**
  * Refuse a test database that is not disposable before global setup resets, migrates, pushes or
  * seeds it. (The wrapper's read-only `SELECT 1` probe may already have connected; nothing is
@@ -168,7 +235,8 @@ export function assertDisposableTestDatabase(
     [
       `Refusing to run e2e setup against ${describeDatabase(databaseUrl)}: ${problem.reason}.`,
       `Setup resets, migrates, pushes the schema to and seeds the test database, so it must be`,
-      `disposable: a postgresql: URL on this machine (localhost, 127.0.0.1 or ::1), named *_test,`,
+      `disposable: a postgresql: URL on this machine (localhost, 127.0.0.1 or ::1, or a host in`,
+      `${E2E_ALLOWED_DB_HOSTS}), named *_test,`,
       `with no query parameter that changes where it connects, and not on the development server.`,
       ``,
       problem.overridable

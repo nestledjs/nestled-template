@@ -15,6 +15,7 @@ describe('AdminService', () => {
       user: {
         findMany: jest.fn(),
         findUnique: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
         count: jest.fn(),
         update: jest.fn(),
       },
@@ -502,6 +503,8 @@ describe('AdminService', () => {
         data: {
           isActive: false,
           deactivatedAt: expect.any(Date),
+          unusedAccountDeactivatedAt: null,
+          keepAccountTokenId: null,
           // Same transaction as the session revocation: retires every token the user holds.
           authGeneration: { increment: 1 },
         },
@@ -538,6 +541,7 @@ describe('AdminService', () => {
         data: {
           isActive: true,
           deactivatedAt: null,
+          unusedAccountDeactivatedAt: null,
         },
         include: { emails: true },
       })
@@ -570,6 +574,51 @@ describe('AdminService', () => {
           verifyToken: null,
           verifyExpires: null,
         },
+      })
+    })
+    it('completes a pending signup: marks the account verified and creates its organization', async () => {
+      mockData.email.findUnique.mockResolvedValue({
+        id: 'email-123',
+        email: 'user@example.com',
+        userId: 'user-123',
+        primary: true,
+      } as any)
+      mockData.email.updateMany.mockResolvedValue({ count: 1 })
+      mockData.user.update.mockResolvedValue({} as any)
+      // First read: completeAccountVerification's. Then the user the service returns.
+      mockData.user.findUnique
+        .mockResolvedValueOnce({
+          id: 'user-123',
+          isSuperAdmin: false,
+          accountVerifiedAt: null,
+          signupOrganizationName: 'Pending Org',
+        } as any)
+        .mockResolvedValue({ id: 'user-123', emails: [] } as any)
+      mockData.user.updateMany.mockResolvedValue({ count: 1 })
+      mockData.organizationMember = {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({}),
+      }
+      mockData.organization.create = jest.fn().mockResolvedValue({ id: 'org-new' })
+      mockData.permission = {
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findMany: jest.fn().mockResolvedValue([]),
+      }
+      mockData.role = {
+        create: jest.fn().mockResolvedValue({}),
+        findFirst: jest.fn().mockResolvedValue({ id: 'role-owner' }),
+      }
+      mockData.auditLog = { ...(mockData.auditLog ?? {}), create: jest.fn().mockResolvedValue({}) }
+
+      await service.verifyEmail('actor-1', 'user-123', 'email-123')
+
+      expect(mockData.user.updateMany).toHaveBeenCalledWith({
+        where: { id: 'user-123', accountVerifiedAt: null },
+        data: { accountVerifiedAt: expect.any(Date) },
+      })
+      expect(mockData.organization.create).toHaveBeenCalledWith({ data: { name: 'Pending Org' } })
+      expect(mockData.organizationMember.create).toHaveBeenCalledWith({
+        data: { userId: 'user-123', organizationId: 'org-new', roleId: 'role-owner' },
       })
     })
     it('writes the User row before the Email row', async () => {

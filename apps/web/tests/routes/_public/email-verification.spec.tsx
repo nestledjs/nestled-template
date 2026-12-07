@@ -5,6 +5,12 @@ import { createTestRouter } from '../../helpers/createTestRouter'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import VerifyEmail from '../../../app/routes/_public/verify-email'
 import ResendVerification from '../../../app/routes/_public/resend-verification'
+import {
+  KeepAccount,
+  VerifyEmail as VerifyEmailDocument,
+  VerifyEmailChange,
+  VerifyEmailCode,
+} from '@nestled-template/shared/sdk'
 
 // Mock Apollo Client
 const mockUseMutation = vi.fn()
@@ -20,6 +26,9 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
     VerifyEmail: { kind: 'Document', definitions: [] },
     VerifyEmailChange: { kind: 'Document', definitions: [] },
     ResendVerificationEmail: { kind: 'Document', definitions: [] },
+    KeepAccount: { kind: 'Document', definitions: [] },
+    VerifyEmailCode: { kind: 'Document', definitions: [] },
+    VerifyMyEmailCode: { kind: 'Document', definitions: [] },
   }
 })
 
@@ -100,31 +109,30 @@ describe('Email Verification Tests', () => {
   describe('VerifyEmail Component', () => {
     let mockVerifyEmailMutation: ReturnType<typeof vi.fn>
     let mockVerifyEmailChangeMutation: ReturnType<typeof vi.fn>
+    let mockKeepAccountMutation: ReturnType<typeof vi.fn>
+    let mockVerifyEmailCodeMutation: ReturnType<typeof vi.fn>
 
     beforeEach(() => {
       mockVerifyEmailMutation = vi.fn().mockResolvedValue({ data: null })
       mockVerifyEmailChangeMutation = vi
         .fn()
         .mockRejectedValue(new Error('Email change verification failed'))
+      mockKeepAccountMutation = vi.fn().mockResolvedValue({ data: { keepAccount: true } })
+      mockVerifyEmailCodeMutation = vi.fn().mockResolvedValue({ data: { verifyEmailCode: true } })
 
-      // Clear and set up mocks
+      // Each mutation by its document, whatever order the page asks for them in.
       mockUseMutation.mockReset()
-
-      // Mock useMutation - will be called twice (VerifyEmailChange, VerifyEmail)
-      let mutationCallCount = 0
-      mockUseMutation.mockImplementation(() => {
-        mutationCallCount++
-        if (mutationCallCount % 2 === 1) {
-          // Odd calls (1st): VerifyEmail
-          return [mockVerifyEmailMutation, { loading: false }]
-        } else {
-          // Even calls (2nd): VerifyEmailChange
+      mockUseMutation.mockImplementation((document: unknown) => {
+        if (document === VerifyEmailDocument) return [mockVerifyEmailMutation, { loading: false }]
+        if (document === VerifyEmailChange)
           return [mockVerifyEmailChangeMutation, { loading: false }]
-        }
+        if (document === KeepAccount) return [mockKeepAccountMutation, { loading: false }]
+        if (document === VerifyEmailCode) return [mockVerifyEmailCodeMutation, { loading: false }]
+        return [vi.fn(), { loading: false }]
       })
     })
 
-    const renderVerifyEmail = (token = 'valid-token-123', type?: 'initial' | 'change') => {
+    const renderVerifyEmail = (token = 'valid-token-123', type?: 'initial' | 'change' | 'keep') => {
       const ReactRouterStub = createTestRouter([
         {
           path: '/verify-email',
@@ -293,6 +301,53 @@ describe('Email Verification Tests', () => {
       })
     })
 
+    describe('Keep-my-account link', () => {
+      it('keeps the account and sends the person to sign in', async () => {
+        renderVerifyEmail('keep-token', 'keep')
+
+        await waitFor(() => {
+          expect(mockKeepAccountMutation).toHaveBeenCalledWith({
+            variables: { token: 'keep-token' },
+          })
+          expect(screen.getByText(/your account is kept/i)).toBeInTheDocument()
+        })
+        expect(mockVerifyEmailMutation).not.toHaveBeenCalled()
+        expect(screen.getByText(/go to login/i).closest('a')).toHaveAttribute('href', '/login')
+      })
+
+      it('shows the generic refusal, and offers the code', async () => {
+        mockKeepAccountMutation.mockRejectedValue(
+          new Error('This link is not valid or has expired.'),
+        )
+        renderVerifyEmail('keep-token', 'keep')
+
+        await waitFor(() => {
+          expect(screen.getByText(/this link is not valid or has expired/i)).toBeInTheDocument()
+        })
+        expect(screen.getByLabelText(/6-digit code/i)).toBeInTheDocument()
+      })
+    })
+
+    describe('Code entry after a failed link', () => {
+      it('verifies with the address and code from the email', async () => {
+        const user = userEvent.setup()
+        mockVerifyEmailMutation.mockRejectedValue(new Error('Token expired'))
+        renderVerifyEmail('initial-token-789', 'initial')
+
+        await waitFor(() => expect(screen.getByText(/token expired/i)).toBeInTheDocument())
+        await user.type(screen.getByLabelText('Email'), 'user@example.com')
+        await user.type(screen.getByLabelText(/6-digit code/i), '123 456')
+        await user.click(screen.getByRole('button', { name: 'Verify' }))
+
+        await waitFor(() => {
+          expect(mockVerifyEmailCodeMutation).toHaveBeenCalledWith({
+            variables: { input: { email: 'user@example.com', code: '123456' } },
+          })
+          expect(screen.getByText(/your email has been verified/i)).toBeInTheDocument()
+        })
+      })
+    })
+
     describe('Error States', () => {
       it('should handle expired token error', async () => {
         mockVerifyEmailChangeMutation.mockRejectedValue(new Error('Token expired'))
@@ -442,8 +497,9 @@ describe('Email Verification Tests', () => {
 
         await waitFor(() => {
           expect(screen.getByText(/verification email sent/i)).toBeInTheDocument()
-          expect(screen.getByText(/please check your inbox/i)).toBeInTheDocument()
         })
+        // The code in that email can be entered right here.
+        expect(screen.getByLabelText(/6-digit code/i)).toBeInTheDocument()
       })
 
       it('should display error when resend returns false', async () => {

@@ -25,6 +25,28 @@ export const API_ERROR_CODES = {
    * The token still works where it is bound; the client must keep it.
    */
   API_TOKEN_RESOURCE_MISMATCH: 'API_TOKEN_RESOURCE_MISMATCH',
+  /**
+   * The account has not verified its email address yet (REQUIRE_EMAIL_VERIFICATION). Login answers
+   * it after a correct password, and every authenticated operation but the verification ones answers
+   * it for an existing session or API token. The client shows "verify your email" and keeps the
+   * session, so the user can resend the link or sign out.
+   */
+  EMAIL_NOT_VERIFIED: 'EMAIL_NOT_VERIFIED',
+  /**
+   * The unused-account sweep deactivated this account (it was never verified or used). Login
+   * answers it only after a correct password, and emails a fresh "keep my account" link and code;
+   * the client asks for that code (or the link), which verifies, reactivates and signs in.
+   */
+  ACCOUNT_PAUSED_UNUSED: 'ACCOUNT_PAUSED_UNUSED',
+  /**
+   * The account may use the app but has not verified its email, and this operation needs a
+   * verified one (VERIFY_BEFORE_SENSITIVE_ACTIONS, `@RequireVerifiedEmail()`): inviting teammates,
+   * creating API or MCP tokens, or an app's own operation. The client offers to resend the link or
+   * take the code, and keeps the session.
+   */
+  EMAIL_VERIFICATION_REQUIRED_FOR_ACTION: 'EMAIL_VERIFICATION_REQUIRED_FOR_ACTION',
+  /** Public signup is turned off (PUBLIC_SIGNUP_ENABLED=false). Invitations still work. */
+  SIGNUP_DISABLED: 'SIGNUP_DISABLED',
 } as const
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[keyof typeof API_ERROR_CODES]

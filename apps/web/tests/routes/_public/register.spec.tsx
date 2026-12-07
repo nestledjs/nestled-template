@@ -1,10 +1,11 @@
 import React from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { stubLocation } from '../../helpers/location'
 import { createTestRouter } from '../../helpers/createTestRouter'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Register from '../../../app/routes/_public/register'
-import { useMutation } from '@apollo/client/react'
+import { useMutation, useQuery } from '@apollo/client/react'
 
 vi.mock('@apollo/client/react', () => ({
   useMutation: vi.fn(),
@@ -106,11 +107,29 @@ vi.mock('@nestledjs/forms-core', () => ({
 
 describe('Register Component', () => {
   let mockRegisterMutation: ReturnType<typeof vi.fn>
+  let signupSettings: Record<string, unknown>
+  let refetchSettings: ReturnType<typeof vi.fn>
+  const renewedSettings = {
+    publicSignupEnabled: true,
+    requireEmailVerification: true,
+    formToken: 'renewed-form-token',
+    formMinSeconds: 0,
+    formMaxAgeSeconds: 3600,
+  }
 
   beforeEach(() => {
     mockRegisterMutation = vi.fn()
 
     vi.mocked(useMutation).mockReturnValue([mockRegisterMutation, { loading: false }] as any)
+    signupSettings = {
+      publicSignupEnabled: true,
+      requireEmailVerification: true,
+      formToken: 'signed-form-token',
+    }
+    refetchSettings = vi.fn(async () => ({ data: { signupSettings: renewedSettings } }))
+    vi.mocked(useQuery).mockImplementation(
+      () => ({ data: { signupSettings }, refetch: refetchSettings }) as any,
+    )
   })
 
   const renderRegister = async () => {
@@ -255,6 +274,8 @@ describe('Register Component', () => {
               organizationName: 'Acme Corp',
               email: 'john@example.com',
               password: 'securePassword123',
+              // The signed form timestamp from signupSettings; the honeypot is empty.
+              formToken: 'signed-form-token',
             },
           },
         })
@@ -301,6 +322,32 @@ describe('Register Component', () => {
       await waitFor(() => {
         expect(screen.getByText('Unable to register. Please try again.')).toBeInTheDocument()
       })
+    })
+
+    it('treats SIGNED_IN without a token (a silently refused submission) like a signup', async () => {
+      const user = userEvent.setup()
+      const location = stubLocation()
+      try {
+        mockRegisterMutation.mockResolvedValue({
+          data: {
+            register: { status: 'SIGNED_IN', email: 'john@example.com', token: null, user: null },
+          },
+        })
+
+        await renderRegister()
+
+        await user.type(screen.getByLabelText('First Name'), 'John')
+        await user.type(screen.getByLabelText('Last Name'), 'Doe')
+        await user.type(screen.getByLabelText('Organization Name'), 'Acme Corp')
+        await user.type(screen.getByLabelText('Email'), 'john@example.com')
+        await user.type(screen.getByLabelText('Password'), 'password123')
+        await user.click(screen.getByRole('button', { name: /create account/i }))
+
+        await waitFor(() => expect(location.assign).toHaveBeenCalledTimes(1))
+        expect(screen.queryByText('Unable to register. Please try again.')).not.toBeInTheDocument()
+      } finally {
+        vi.unstubAllGlobals()
+      }
     })
 
     it('should display generic error when error has no message', async () => {
@@ -438,6 +485,7 @@ describe('Register Component', () => {
               organizationName: 'Tech Startup Inc',
               email: 'jane@techstartup.com',
               password: 'VerySecurePass123!',
+              formToken: 'signed-form-token',
             },
           },
         })
@@ -526,6 +574,144 @@ describe('Register Component', () => {
         expect(await screen.findByText(/complete the verification challenge/i)).toBeInTheDocument()
         expect(mockRegisterMutation).toHaveBeenCalledTimes(1)
       })
+    })
+  })
+  describe('signup hardening', () => {
+    const fill = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.type(screen.getByLabelText('First Name'), 'John')
+      await user.type(screen.getByLabelText('Last Name'), 'Doe')
+      await user.type(screen.getByLabelText('Organization Name'), 'Acme Corp')
+      await user.type(screen.getByLabelText('Email'), 'john@example.com')
+      await user.type(screen.getByLabelText('Password'), 'securePassword123')
+    }
+
+    it('shows "check your email", and signs nothing in, when verification is required', async () => {
+      const user = userEvent.setup()
+      mockRegisterMutation.mockResolvedValue({
+        data: {
+          register: {
+            token: null,
+            user: null,
+            status: 'VERIFICATION_REQUIRED',
+            email: 'john@example.com',
+          },
+        },
+      })
+
+      await renderRegister()
+      await fill(user)
+      await user.click(screen.getByRole('button', { name: /create account/i }))
+
+      expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
+      expect(screen.getByText('john@example.com')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Send it again' })).toHaveAttribute(
+        'href',
+        '/resend-verification',
+      )
+    })
+
+    it('shows the invitation-only page, and no form, when public signup is off', async () => {
+      signupSettings = {
+        publicSignupEnabled: false,
+        requireEmailVerification: true,
+        formToken: null,
+      }
+
+      await renderRegister()
+
+      expect(screen.getByRole('heading', { name: 'Signup is by invitation' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /create account/i })).not.toBeInTheDocument()
+    })
+
+    const verificationRequired = {
+      data: {
+        register: { token: null, status: 'VERIFICATION_REQUIRED', email: 'john@example.com' },
+      },
+    }
+    const submit = async (user: ReturnType<typeof userEvent.setup>) => {
+      await fill(user)
+      await user.click(screen.getByRole('button', { name: /create account/i }))
+    }
+
+    it('fetches a form token when the page has none, and sends that one', async () => {
+      const user = userEvent.setup()
+      signupSettings = { ...signupSettings, formToken: null }
+      mockRegisterMutation.mockResolvedValue(verificationRequired)
+
+      await renderRegister()
+      await submit(user)
+
+      await waitFor(() => expect(mockRegisterMutation).toHaveBeenCalled())
+      expect(refetchSettings).toHaveBeenCalledTimes(1)
+      expect(mockRegisterMutation.mock.calls[0][0].variables.input.formToken).toBe(
+        'renewed-form-token',
+      )
+    })
+
+    it('renews a form token about to expire before submitting', async () => {
+      const user = userEvent.setup()
+      signupSettings = { ...signupSettings, formMaxAgeSeconds: 30 }
+      mockRegisterMutation.mockResolvedValue(verificationRequired)
+
+      await renderRegister()
+      await submit(user)
+
+      await waitFor(() => expect(mockRegisterMutation).toHaveBeenCalled())
+      expect(mockRegisterMutation.mock.calls[0][0].variables.input.formToken).toBe(
+        'renewed-form-token',
+      )
+    })
+
+    it('says so, and sends nothing, when no form token can be had', async () => {
+      const user = userEvent.setup()
+      signupSettings = { ...signupSettings, formToken: null }
+      refetchSettings.mockRejectedValue(new Error('network down'))
+
+      await renderRegister()
+      await submit(user)
+
+      expect(await screen.findByText(/could not reach the server/i)).toBeInTheDocument()
+      expect(mockRegisterMutation).not.toHaveBeenCalled()
+    })
+
+    it('holds the submission until the form token is old enough', async () => {
+      const user = userEvent.setup()
+      signupSettings = { ...signupSettings, formMinSeconds: 2 }
+      mockRegisterMutation.mockResolvedValue(verificationRequired)
+
+      await renderRegister()
+      const startedAt = Date.now()
+      await submit(user)
+
+      await waitFor(() => expect(mockRegisterMutation).toHaveBeenCalled(), { timeout: 4000 })
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1900)
+      expect(refetchSettings).not.toHaveBeenCalled()
+    })
+
+    it('has a honeypot people never see, and sends what a bot puts in it', async () => {
+      const user = userEvent.setup()
+      mockRegisterMutation.mockResolvedValue({
+        data: {
+          register: { token: null, status: 'VERIFICATION_REQUIRED', email: 'john@example.com' },
+        },
+      })
+
+      await renderRegister()
+      const honeypot = document.querySelector<HTMLInputElement>('input[name="leaveBlank"]')!
+      expect(honeypot).toHaveAttribute('tabindex', '-1')
+      // Nothing autofill keys on: not `website`/`url`, and autocomplete off.
+      expect(honeypot).toHaveAttribute('autocomplete', 'off')
+      expect(honeypot).toHaveAttribute('aria-hidden', 'true')
+      expect(honeypot.closest('[aria-hidden="true"]')).not.toBeNull()
+
+      await fill(user)
+      await user.type(honeypot, 'https://spam.example')
+      await user.click(screen.getByRole('button', { name: /create account/i }))
+
+      await waitFor(() => expect(mockRegisterMutation).toHaveBeenCalled())
+      expect(mockRegisterMutation.mock.calls[0][0].variables.input.leaveBlank).toBe(
+        'https://spam.example',
+      )
     })
   })
 })

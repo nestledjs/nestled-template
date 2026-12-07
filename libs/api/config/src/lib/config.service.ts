@@ -46,8 +46,22 @@ export class ConfigService {
     requireMx: boolean
     mxTimeoutMs: number
     blockDisposable: boolean
+    publicSignupEnabled: boolean
+    requireEmailVerification: boolean
+    verifyBeforeSensitiveActions: boolean
+    loginThrottle: { enabled: boolean; ttlSeconds: number; limit: number; ipLimit: number }
+    formTrap: { enabled: boolean; minSeconds: number; maxAgeSeconds: number }
   } {
     return this.config.getOrThrow('signupProtection')
+  }
+
+  get unverifiedAccountCleanup(): {
+    enabled: boolean
+    deactivateDays: number
+    deleteDays: number
+    excludedEmailDomains: string[]
+  } {
+    return this.config.getOrThrow('unverifiedAccountCleanup')
   }
 
   get appEmail(): string {

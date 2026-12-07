@@ -1,10 +1,18 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common'
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { EmailType, User } from '@nestled-template/api/core/models'
 // Credential fields carry @graphqlOmit, so they are absent from the GraphQL User ObjectType by
 // design. Server-side code that needs them must use the Prisma row type, which still has them.
-import type { User as PrismaUser } from '@nestled-template/api/prisma'
+import type { Prisma, User as PrismaUser } from '@nestled-template/api/prisma'
 import {
   ChangePasswordInput,
   EmulateUserInput,
@@ -17,13 +25,13 @@ import {
   Setup2FAOutput,
   UserSessionOutput,
   UpdateMyProfileInput,
+  AuthStatus,
+  SignupSettings,
 } from './dto'
 import { CookieOptions, Response } from 'express'
-import {
-  PrismaClientKnownRequestError,
-  defaultPermissions,
-  defaultRoles,
-} from '@nestled-template/api/prisma'
+import { PrismaClientKnownRequestError } from '@nestled-template/api/prisma'
+import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler'
+import { API_ERROR_CODES, forbiddenWithCode } from '@nestled-template/api/utils'
 import { UserToken } from './models'
 import { EmailService } from '@nestled-template/api/integrations'
 import {
@@ -41,7 +49,7 @@ import { ConfigService } from '@nestjs/config'
 import { randomInt } from 'node:crypto'
 import { SecurityEventsService } from '../security'
 import { SessionService, SessionInfo } from './session.service'
-import { EmailHygieneService, TurnstileService } from './signup-protection'
+import { EmailHygieneService, SignupFormTrapService, TurnstileService } from './signup-protection'
 import {
   generate2FASecret,
   verify2FACode,
@@ -53,6 +61,30 @@ import {
 } from './twofa.helper'
 import { PlatformAccessControlService } from '../access-control'
 import { recordAuditLog } from '../../shared/audit-log'
+import {
+  bootstrapSignupOrganization,
+  completeAccountVerification,
+  isAwaitingEmailVerification,
+} from '../../shared/account-verification'
+import { deletionDate, reactivateUnusedAccount } from './unverified-accounts/unverified-accounts'
+import {
+  KEEP_ACCOUNT_AUDIENCE,
+  mailUnusedAccountNotice,
+  StaleVerificationAddressError,
+  storeForPrimary,
+  verificationCodeFields,
+} from './unverified-accounts/unused-account-notice'
+import {
+  EMAIL_VERIFICATION_CODE_ACCOUNT_LIMIT,
+  EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS,
+  EMAIL_VERIFICATION_CODE_DAILY_WRONG_LIMIT,
+  EMAIL_VERIFICATION_CODE_TTL_MINUTES,
+  EMAIL_VERIFICATION_CODE_WINDOW_MS,
+  generateVerificationCode,
+  hashVerificationCode,
+  normalizeVerificationCode,
+  verificationCodeHashesMatch,
+} from './email-verification-code'
 import {
   AuthTokenClaims,
   claimedAuthGeneration,
@@ -67,12 +99,6 @@ const authUserRelations = {
   images: true,
 } as const
 
-/**
- * Rolls back a verification-token mint whose target stopped being the primary address. Thrown
- * inside the interactive transaction because throwing is the only way to abort one.
- */
-class StaleVerificationAddressError extends Error {}
-
 type EmulationTokenPayload = AuthTokenClaims & {
   isEmulating: true
   originalAdminId: string
@@ -80,6 +106,64 @@ type EmulationTokenPayload = AuthTokenClaims & {
 
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
+
+/** How often a session's `lastActiveAt` is moved forward while it is used. */
+const SESSION_ACTIVITY_INTERVAL_MS = HOUR_MS
+
+/**
+ * How often an unverified sign-in attempt (a password login or a provider sign-in) may mail a fresh
+ * verification link to the account: once per window per account. The attempt is refused either
+ * way; this only stops repeated attempts from flooding the inbox.
+ */
+const VERIFICATION_RESEND_WINDOW_MS = 15 * 60 * 1000
+
+/** The one answer to every failed code: wrong, expired, used up, unknown address or throttled. */
+const INVALID_CODE_MESSAGE = 'That code is not valid or has expired. Request a new one.'
+
+/** The one answer to every keep link that does nothing: forged, expired, superseded, stale. */
+const INVALID_KEEP_LINK_MESSAGE =
+  'This link is not valid or has expired. Sign in, or request a new verification email.'
+
+/** What the "keep my account" link carries: the account, the address mailed, the link's id. */
+type KeepAccountClaims = { userId?: unknown; email?: unknown; nonce?: unknown }
+
+/**
+ * Written by every way of verifying the signup address (the link, the code, the keep link): the
+ * primary is verified, and every outstanding link, code and keep link is spent.
+ */
+const EMAIL_VERIFIED_FIELDS = {
+  emailValidated: true,
+  validateEmailToken: null,
+  validateEmailTokenExpires: null,
+  emailVerificationCodeHash: null,
+  emailVerificationCodeExpires: null,
+  emailVerificationCodeAttempts: 0,
+  keepAccountTokenId: null,
+} satisfies Prisma.UserUpdateManyMutationInput
+
+type VerificationMethod = 'link' | 'code' | 'keep-link'
+
+const ACCOUNT_PAUSED_UNUSED_MESSAGE =
+  'We paused this unused account. Enter the code we just emailed, or click the link in that email, to keep it.'
+
+const EMAIL_NOT_VERIFIED_MESSAGE =
+  'Please verify your email address first. We have sent a verification link to your inbox.'
+
+/** What createUser records beyond the input: how the account starts out. */
+type CreateUserOptions = {
+  /** The organization a password signup asked for, created when it verifies (or now, see register). */
+  signupOrganizationName?: string
+  /** The address is already proven (an accepted invitation): the account starts out verified. */
+  emailVerified?: boolean
+}
+
+/** The organization name register stores for the account: the one asked for, or a default. */
+function signupOrganizationNameFor(payload: RegisterInput): string {
+  const requested = payload.organizationName?.trim()
+  if (requested) return requested
+  const firstName = payload.firstName?.trim()
+  return firstName ? `${firstName}'s Organization` : 'My Organization'
+}
 
 /**
  * Session token lifetimes: the JWT `expiresIn`, and the same span for the session row's expiresAt.
@@ -109,7 +193,63 @@ export class AuthService {
     private readonly turnstile: TurnstileService,
     private readonly emailHygiene: EmailHygieneService,
     private readonly accessControl: PlatformAccessControlService,
+    // Optional, so a module (or a spec) that builds AuthService without it still gets the traps.
+    @Optional()
+    private readonly formTrap: SignupFormTrapService = new SignupFormTrapService(config),
+    @Optional()
+    @Inject(ThrottlerStorage)
+    private readonly throttlerStorage: ThrottlerStorage = new ThrottlerStorageService(),
   ) {}
+
+  /** REQUIRE_EMAIL_VERIFICATION: off unless the installation turned it on. */
+  isEmailVerificationRequired(): boolean {
+    return this.config.get<boolean>('signupProtection.requireEmailVerification') ?? false
+  }
+
+  /** PUBLIC_SIGNUP_ENABLED (or its older alias): on unless the installation turned it off. */
+  isPublicSignupEnabled(): boolean {
+    return this.config.get<boolean>('signupProtection.publicSignupEnabled') ?? true
+  }
+
+  /**
+   * The refusal for an account REQUIRE_EMAIL_VERIFICATION holds back, or null when it may go on.
+   * JwtStrategy applies it to every session and API token, outside the few operations an
+   * unverified account needs (`@AllowUnverifiedEmail()`).
+   */
+  emailVerificationRefusal(user: object | null | undefined): ForbiddenException | null {
+    if (!this.isEmailVerificationRequired() || !isAwaitingEmailVerification(user)) return null
+    return forbiddenWithCode(
+      API_ERROR_CODES.EMAIL_NOT_VERIFIED,
+      'Please verify your email address to continue.',
+    )
+  }
+
+  /** What the public signup form needs: whether it is open, and a freshly signed form token. */
+  signupSettings(): SignupSettings {
+    const publicSignupEnabled = this.isPublicSignupEnabled()
+    const timing = this.formTrap.timing()
+    return {
+      publicSignupEnabled,
+      requireEmailVerification: this.isEmailVerificationRequired(),
+      formToken: publicSignupEnabled ? this.formTrap.issueToken() : null,
+      formMinSeconds: timing.minSeconds,
+      formMaxAgeSeconds: timing.maxAgeSeconds,
+    }
+  }
+
+  private assertPublicSignupEnabled(): void {
+    if (!this.isPublicSignupEnabled()) {
+      throw forbiddenWithCode(
+        API_ERROR_CODES.SIGNUP_DISABLED,
+        'Public signup is closed. Ask an administrator for an invitation.',
+      )
+    }
+  }
+
+  /** The answer register gives whenever no session is issued: "check your email". */
+  private verificationRequired(email: string): UserToken {
+    return { status: AuthStatus.VERIFICATION_REQUIRED, email, token: null, user: null }
+  }
 
   /**
    * Every abuse check for the unauthenticated signup surface, in one place.
@@ -149,7 +289,7 @@ export class AuthService {
     return false
   }
 
-  async createUser(input: UserCreateInput) {
+  async createUser(input: UserCreateInput, options: CreateUserOptions = {}) {
     const password = input.password
     const hashedPassword = hashPassword(password)
     const email = input?.email?.trim()?.toLowerCase()
@@ -189,11 +329,15 @@ export class AuthService {
           displayName,
           password: hashedPassword,
           isSuperAdmin,
+          ...(options.signupOrganizationName && {
+            signupOrganizationName: options.signupOrganizationName,
+          }),
+          ...(options.emailVerified && { emailValidated: true, accountVerifiedAt: new Date() }),
           emails: {
             create: {
               email,
               primary: true,
-              verified: false,
+              verified: options.emailVerified === true,
               emailType: EmailType.WORK,
             },
           },
@@ -229,151 +373,105 @@ export class AuthService {
   }
 
   /**
-   * Creates default roles for a new organization with proper permissions
+   * Public signup. With REQUIRE_EMAIL_VERIFICATION on (off by default) it creates the account and mails
+   * the verification link, and nothing else: no organization, no roles, no session. The account
+   * works once the link is followed (verifyEmail creates its organization then), so a bot that gets
+   * past the gate is left with an account it cannot use, which the cleanup job later removes.
+   *
+   * With it off (the default), the account is signed in at once and its organization created now,
+   * as before; the verification email is still sent and can be followed later.
    */
-  private async createOrganizationRoles(organizationId: string) {
-    // Ensure global permissions exist (idempotent — safe to call on a fresh DB). Each upsert
-    // targets a distinct unique key, so they are independent and can run concurrently.
-    await Promise.all(
-      defaultPermissions.map(perm =>
-        this.data.permission.upsert({
-          where: { action_subject: { action: perm.action, subject: perm.subject } },
-          update: {},
-          create: perm,
-        }),
-      ),
-    )
-
-    const allPermissions = await this.data.permission.findMany()
-
-    await Promise.all(
-      defaultRoles.map(roleTemplate => {
-        const rolePermissions = allPermissions.filter(p =>
-          roleTemplate.permissions.includes(`${p.subject}:${p.action}`),
-        )
-
-        return this.data.role.create({
-          data: {
-            name: roleTemplate.name,
-            description: roleTemplate.description,
-            isSystem: true,
-            organizationId,
-            permissions: {
-              connect: rolePermissions.map(p => ({ id: p.id })),
-            },
-          },
-        })
-      }),
-    )
-  }
-
-  async register(payload: RegisterInput, sessionInfo?: SessionInfo) {
+  async register(payload: RegisterInput, sessionInfo?: SessionInfo): Promise<UserToken> {
     // Normalize once and reuse. ValidationPipe guarantees a non-empty email by the time we get
     // here, so the gate always receives a real string rather than an optional-chained undefined.
     const primaryEmail = normalizeEmail(payload.email)
+
+    this.assertPublicSignupEnabled()
+
+    // A trapped submission creates nothing and gets no error, so a bot is not told which check it
+    // failed. With REQUIRE_EMAIL_VERIFICATION on the answer is exactly a real signup's
+    // (VERIFICATION_REQUIRED, no token). With it off a real signup is signed in, and no session can
+    // be issued for an account that was never created, so the trapped answer carries the same
+    // status (SIGNED_IN) and address but no token and no user: a client that inspects the token can
+    // tell, which is accepted, since the trap's job is to create nothing.
+    const trap = this.formTrap.check(payload)
+    if (trap) {
+      Logger.warn(
+        `Register refused without saying so (${trap}) from ${sessionInfo?.ipAddress ?? 'an unknown address'}`,
+      )
+      await this.addBruteForceDelay()
+      return this.isEmailVerificationRequired()
+        ? this.verificationRequired(primaryEmail)
+        : { status: AuthStatus.SIGNED_IN, email: primaryEmail, token: null, user: null }
+    }
 
     // Gate first: nothing below this line should run for a bot. Both the user row and the
     // verification email are side effects we cannot take back.
     await this.assertSignupAllowed(primaryEmail, payload.captchaToken)
 
-    const user = await this.createUser({
-      ...payload,
-    })
+    const signupOrganizationName = signupOrganizationNameFor(payload)
+    const user = await this.createUser({ ...payload }, { signupOrganizationName })
 
-    if (user) {
-      // Create default organization for the user
-      const trimmedOrgName = payload.organizationName?.trim()
-      const orgName =
-        trimmedOrgName && trimmedOrgName.length > 0
-          ? trimmedOrgName
-          : `${user.firstName}'s Organization`
-      const organization = await this.data.organization.create({
-        data: { name: orgName },
-      })
-
-      // Create default roles for the organization
-      await this.createOrganizationRoles(organization.id)
-
-      // Get the "Owner" role we just created
-      const ownerRole = await this.data.role.findFirst({
-        where: {
-          name: 'Owner',
-          organizationId: organization.id,
-        },
-      })
-
-      if (!ownerRole) {
-        throw new Error('Failed to create Owner role for organization')
-      }
-
-      // Add user as owner of the organization
-      await this.data.organizationMember.create({
-        data: {
-          userId: user.id,
-          organizationId: organization.id,
-          roleId: ownerRole.id,
-        },
-      })
-
-      // Set as active organization
-      await this.data.user.update({
-        where: { id: user.id },
-        data: { activeOrganizationId: organization.id },
-      })
-
-      await recordAuditLog(this.data, {
-        actorUserId: user.id,
-        organizationId: organization.id,
-        entityId: user.id,
-        entityType: 'User',
-        action: 'USER_REGISTERED',
-        changes: { organizationId: organization.id, isSuperAdmin: user.isSuperAdmin },
-      })
-
-      // Send verification email. Minted through the same guarded path as every resend: the token
-      // is stored only while `primaryEmail` is still the account's primary address.
-      const validateEmailToken = generateEmailVerificationToken()
-      const validateEmailTokenExpires = generateExpireDate()
-      const minted = await this.mintVerificationTokenForPrimary(
-        user.id,
-        primaryEmail,
-        validateEmailToken,
-        validateEmailTokenExpires,
+    if (!this.isEmailVerificationRequired()) {
+      // Verification is optional here: the account works now, and its organization is created now.
+      await this.data.$transaction(tx =>
+        bootstrapSignupOrganization(tx, { ...user, signupOrganizationName }),
       )
-      if (minted) {
-        const appName = this.config.get('app.name')
-        const siteUrl = this.config.get('siteUrl')
-        const verificationUrl = `${siteUrl}/verify-email?token=${validateEmailToken}&type=initial`
-
-        await this.emailService.sendTemplate(primaryEmail, {
-          templateId: 'email-verification',
-          variables: {
-            userName: user?.firstName || 'there',
-            verificationUrl,
-            appName,
-            expirationHours: 24,
-          },
-        })
-      } else {
-        Logger.warn(
-          `Registration for user ${user.id}: primary address changed before the verification ` +
-            `token was stored; no verification email sent`,
-        )
-      }
-
-      Logger.log(
-        `✓ User registered: ${primaryEmail} (SuperAdmin: ${user.isSuperAdmin}, Org: ${organization.name})`,
-      )
-
-      return this.signUser(user, false, undefined, sessionInfo)
+      await this.sendInitialVerificationEmail(user, primaryEmail, 'Registration')
+      Logger.log(`✓ User registered: ${user.id} (SuperAdmin: ${user.isSuperAdmin})`)
+      const signedIn = await this.signUser(user, false, undefined, sessionInfo)
+      return { ...signedIn, status: AuthStatus.SIGNED_IN }
     }
-    return null
+
+    // USER_REGISTERED is written when the account verifies and its organization is created
+    // (completeAccountVerification). Until then this row is the only record of the signup.
+    await recordAuditLog(this.data, {
+      actorUserId: user.id,
+      entityId: user.id,
+      entityType: 'User',
+      action: 'USER_SIGNUP_PENDING_VERIFICATION',
+      changes: { isSuperAdmin: user.isSuperAdmin },
+    })
+    await this.sendInitialVerificationEmail(user, primaryEmail, 'Registration')
+    Logger.log(
+      `✓ User registered, awaiting email verification: ${user.id} (SuperAdmin: ${user.isSuperAdmin})`,
+    )
+    return this.verificationRequired(primaryEmail)
   }
 
   /**
-   * Register a new user via invitation (does not create an organization)
+   * The first verification email for a new account, minted through the same guarded path as every
+   * resend: the token is stored only while `email` is still the account's primary address.
    */
-  async registerWithInvitation(payload: RegisterWithInvitationInput, sessionInfo?: SessionInfo) {
+  private async sendInitialVerificationEmail(
+    user: { id: string; firstName?: string | null },
+    email: string,
+    context: string,
+  ): Promise<void> {
+    const minted = await this.mintVerificationForPrimary(user.id, email)
+    if (!minted) {
+      Logger.warn(
+        `${context} for user ${user.id}: primary address changed before the verification ` +
+          `token was stored; no verification email sent`,
+      )
+      return
+    }
+    await this.mailVerification(user, email, minted)
+  }
+
+  /**
+   * Register a new user via invitation (does not create an organization).
+   *
+   * The account starts out UNVERIFIED and gets the verification email (link and code), like any
+   * signup. The invitation link does not prove the address: createOrganizationInvitation hands the
+   * invite token to the inviter, who could register the invited address with it. It joins the
+   * inviting organization at once; with REQUIRE_EMAIL_VERIFICATION on it gets no session until it
+   * verifies, as any other unverified account. Works whether or not public signup is open.
+   */
+  async registerWithInvitation(
+    payload: RegisterWithInvitationInput,
+    sessionInfo?: SessionInfo,
+  ): Promise<UserToken | null> {
     // First, verify the invitation exists and is valid
     const invite = await this.data.invite.findUnique({
       where: { token: payload.invitationToken },
@@ -402,7 +500,7 @@ export class AuthService {
       throw new BadRequestException('Email address does not match the invitation')
     }
 
-    // Create the user (no organization)
+    // Create the user (no organization), unverified: see the doc comment.
     const user = await this.createUser({
       email: payload.email,
       firstName: payload.firstName,
@@ -448,42 +546,16 @@ export class AuthService {
         changes: { inviteId: invite.id, roleId },
       })
 
-      // Send verification email, through the same guarded mint as register() and every resend.
-      const validateEmailToken = generateEmailVerificationToken()
-      const validateEmailTokenExpires = generateExpireDate()
-      const minted = await this.mintVerificationTokenForPrimary(
-        user.id,
-        normalizeEmail(cleanEmail),
-        validateEmailToken,
-        validateEmailTokenExpires,
-      )
-
-      if (minted) {
-        const appName = this.config.get('app.name')
-        const siteUrl = this.config.get('siteUrl')
-        const verificationUrl = `${siteUrl}/verify-email?token=${validateEmailToken}&type=initial`
-
-        await this.emailService.sendTemplate(cleanEmail, {
-          templateId: 'email-verification',
-          variables: {
-            userName: user?.firstName || 'there',
-            verificationUrl,
-            appName,
-            expirationHours: 24,
-          },
-        })
-      } else {
-        Logger.warn(
-          `Invitation registration for user ${user.id}: primary address changed before the ` +
-            `verification token was stored; no verification email sent`,
-        )
-      }
+      const primaryEmail = normalizeEmail(cleanEmail)
+      await this.sendInitialVerificationEmail(user, primaryEmail, 'Invitation registration')
 
       Logger.log(
         `✓ User registered via invitation: ${cleanEmail} joined ${invite.organization.name}`,
       )
 
-      return this.signUser(user, false, undefined, sessionInfo)
+      if (this.isEmailVerificationRequired()) return this.verificationRequired(primaryEmail)
+      const signedIn = await this.signUser(user, false, undefined, sessionInfo)
+      return { ...signedIn, status: AuthStatus.SIGNED_IN }
     }
     return null
   }
@@ -532,8 +604,12 @@ export class AuthService {
       )
     }
 
+    // The unused-account sweep's deactivation is not an admin's: it is told apart only after the
+    // password is checked (below), so a guesser learns nothing about the account.
+    const pausedUnused = !user.isActive && user.unusedAccountDeactivatedAt != null
+
     // Check if account is disabled
-    if (!user.isActive) {
+    if (!user.isActive && !pausedUnused) {
       await this.data.loginAttempt.create({
         data: {
           userId: user.id,
@@ -621,6 +697,28 @@ export class AuthService {
       },
     })
 
+    // The password is right, but the sweep paused the account: no session. A fresh keep-account
+    // email (link and code) goes out, at most once per resend window; the code or the link
+    // verifies, reactivates, and the client signs in again.
+    if (pausedUnused) {
+      await this.data.loginAttempt.create({
+        data: { userId: user.id, email, success: false, reason: 'ACCOUNT_DISABLED' },
+      })
+      await this.resendKeepAccountForSignInAttempt(user)
+      throw forbiddenWithCode(API_ERROR_CODES.ACCOUNT_PAUSED_UNUSED, ACCOUNT_PAUSED_UNUSED_MESSAGE)
+    }
+
+    // The password is right, but an account that never verified its email gets no session and no
+    // 2FA hand-off. Checked only after the password, so it reveals nothing to a guesser. Not a
+    // successful login: lastSuccessfulLogin stays unset, which is what the cleanup job keys on.
+    if (this.isEmailVerificationRequired() && isAwaitingEmailVerification(user)) {
+      await this.data.loginAttempt.create({
+        data: { userId: user.id, email, success: false, reason: 'EMAIL_NOT_VERIFIED' },
+      })
+      await this.resendVerificationForSignInAttempt(user)
+      throw forbiddenWithCode(API_ERROR_CODES.EMAIL_NOT_VERIFIED, EMAIL_NOT_VERIFIED_MESSAGE)
+    }
+
     // Check if 2FA is enabled
     if (user.twoFactorEnabled) {
       const tempToken = this.createTemp2FAToken(user, input.remember || false)
@@ -632,6 +730,7 @@ export class AuthService {
         tempToken,
         user: null, // Don't return user data until 2FA is verified
         token: null,
+        status: AuthStatus.TWO_FACTOR_REQUIRED,
       }
     }
 
@@ -652,7 +751,67 @@ export class AuthService {
       },
     })
 
-    return this.signUser(user, input.remember, undefined, sessionInfo)
+    const signedIn = await this.signUser(user, input.remember, undefined, sessionInfo)
+    return { ...signedIn, status: AuthStatus.SIGNED_IN }
+  }
+
+  /**
+   * Mails a fresh verification link to an unverified account that just tried to sign in (a
+   * password login, or a provider sign-in whose address the provider did not verify), at most once
+   * per VERIFICATION_RESEND_WINDOW_MS per account. Delivery failures are logged, never surfaced:
+   * the sign-in is refused either way.
+   */
+  async resendVerificationForSignInAttempt(user: { id: string }): Promise<void> {
+    const { isBlocked } = await this.throttlerStorage.increment(
+      `verification-resend:${user.id}`,
+      VERIFICATION_RESEND_WINDOW_MS,
+      1,
+      VERIFICATION_RESEND_WINDOW_MS,
+      'verification-resend',
+    )
+    if (isBlocked) return
+
+    const account = await this.data.user.findUnique({
+      where: { id: user.id },
+      include: authUserRelations,
+    })
+    const primaryEmail = account?.emails?.find(entry => entry.primary)?.email
+    if (!account || !primaryEmail) return
+
+    await this.sendWithoutRevealing(async () => {
+      await this.sendVerificationEmail(account, normalizeEmail(primaryEmail), { source: 'self' })
+    }, `Verification email for sign-in attempt by user ${user.id}`)
+  }
+
+  /**
+   * A correct sign-in to an account the unused-account sweep paused: mail its keep-account notice
+   * again (a new link and code; the old ones stop working), throttled like the verification resend,
+   * with the deletion date the sweep already set.
+   */
+  async resendKeepAccountForSignInAttempt(user: {
+    id: string
+    createdAt: Date
+    unusedAccountDeactivatedAt: Date | null
+  }): Promise<void> {
+    if (!user.unusedAccountDeactivatedAt) return
+    const { isBlocked } = await this.throttlerStorage.increment(
+      `verification-resend:${user.id}`,
+      VERIFICATION_RESEND_WINDOW_MS,
+      1,
+      VERIFICATION_RESEND_WINDOW_MS,
+      'verification-resend',
+    )
+    if (isBlocked) return
+    const settings = this.config.get<{ deactivateDays: number; deleteDays: number }>(
+      'unverifiedAccountCleanup',
+    ) ?? { deactivateDays: 7, deleteDays: 30 }
+    const deleteOn = deletionDate(user, user.unusedAccountDeactivatedAt, {
+      ...settings,
+    } as Parameters<typeof deletionDate>[2])
+    await this.sendWithoutRevealing(
+      () => this.sendUnusedAccountNotice(user.id, deleteOn),
+      `Keep-account email for sign-in attempt by user ${user.id}`,
+    )
   }
 
   /**
@@ -688,14 +847,7 @@ export class AuthService {
     email: string,
     request: { source: 'self' } | { source: 'public'; sessionInfo?: SessionInfo },
   ): Promise<boolean> {
-    const validateEmailToken = generateEmailVerificationToken()
-    const validateEmailTokenExpires = generateExpireDate()
-    const minted = await this.mintVerificationTokenForPrimary(
-      user.id,
-      email,
-      validateEmailToken,
-      validateEmailTokenExpires,
-    )
+    const minted = await this.mintVerificationForPrimary(user.id, email)
     if (!minted) {
       return false
     }
@@ -717,9 +869,22 @@ export class AuthService {
         userAgent: request.sessionInfo?.userAgent,
       })
     }
+    await this.mailVerification(user, email, minted)
+    return true
+  }
+
+  /**
+   * The verification email: the link (24 hours) and the 6-digit code
+   * (EMAIL_VERIFICATION_CODE_TTL_MINUTES), either of which verifies the account.
+   */
+  private async mailVerification(
+    user: { firstName?: string | null },
+    email: string,
+    minted: { token: string; code: string },
+  ): Promise<void> {
     const appName = this.config.get('app.name')
     const siteUrl = this.config.get('siteUrl')
-    const verificationUrl = `${siteUrl}/verify-email?token=${validateEmailToken}&type=initial`
+    const verificationUrl = `${siteUrl}/verify-email?token=${minted.token}&type=initial`
 
     await this.emailService.sendTemplate(email, {
       templateId: 'email-verification',
@@ -728,42 +893,46 @@ export class AuthService {
         verificationUrl,
         appName,
         expirationHours: 24,
+        verificationCode: minted.code,
+        codeExpirationMinutes: EMAIL_VERIFICATION_CODE_TTL_MINUTES,
       },
     })
-    return true
+  }
+
+  private signingSecret(): string {
+    const secret = this.config.get<string>('JWT_SECRET') ?? process.env['JWT_SECRET']
+    if (!secret) {
+      throw new Error('JWT_SECRET environment variable is not set')
+    }
+    return secret
   }
 
   /**
-   * Store the token and assert `email` is the primary address in ONE transaction, User row first.
-   * changeEmail() takes the same User row lock before it rewrites the primary, so the two
-   * serialize: either the token lands before the change (and the change clears it), or this sees
-   * the new primary and rolls back. A check made outside the transaction could be stale by the
-   * time the token is written.
+   * A fresh verification link token and code for the account, stored only while `email` is still
+   * its primary address (see storeForPrimary). Returns them, or null when the address changed.
+   * Each new pair replaces the last: only the newest email works.
    */
-  private async mintVerificationTokenForPrimary(
+  private async mintVerificationForPrimary(
     userId: string,
     email: string,
-    validateEmailToken: string,
-    validateEmailTokenExpires: Date,
+  ): Promise<{ token: string; code: string } | null> {
+    const token = generateEmailVerificationToken()
+    const code = generateVerificationCode()
+    const stored = await this.storeForPrimary(userId, email, {
+      validateEmailToken: token,
+      validateEmailTokenExpires: generateExpireDate(),
+      ...verificationCodeFields(this.signingSecret(), userId, email, code),
+    })
+    return stored ? { token, code } : null
+  }
+
+  /** See storeForPrimary in unverified-accounts/unused-account-notice.ts. */
+  private storeForPrimary(
+    userId: string,
+    email: string,
+    data: Prisma.UserUpdateInput,
   ): Promise<boolean> {
-    try {
-      await this.data.$transaction(async tx => {
-        await tx.user.update({
-          where: { id: userId },
-          data: { validateEmailToken, validateEmailTokenExpires },
-        })
-        const primary = await tx.email.findFirst({ where: { userId, primary: true } })
-        if (!primary?.email || normalizeEmail(primary.email) !== email) {
-          throw new StaleVerificationAddressError()
-        }
-      })
-      return true
-    } catch (error) {
-      if (error instanceof StaleVerificationAddressError) {
-        return false
-      }
-      throw error
-    }
+    return storeForPrimary(this.data, userId, email, data)
   }
 
   /**
@@ -863,62 +1032,333 @@ export class AuthService {
       throw new BadRequestException('Your email verification token has expired')
     }
 
-    // Mark the Email row verified alongside the User flag, atomically.
-    //
-    // These two must never disagree: `emailValidated` tracks the PRIMARY email's verified state
-    // (the same invariant admin.service.ts and the OAuth signup path encode). Setting only the
-    // User flag left every password-registered user with `Email.primary = true, verified = false`
-    // forever, which silently breaks the queries that filter on `verified: true` — primary-email
-    // promotion, deletion validation, and admin filtering by verified email.
-    //
-    // verifyEmailChange() already does both; this is the same pairing for the registration path.
-    //
     // The token is consumed only if it is STILL the one on the account (compare-and-set on the User
     // row, which also takes that row's lock first). changeEmail() clears it in the transaction that
     // rewrites the primary, under the same lock, so a redemption racing an email change either
     // finishes first and verifies the old address, or finds the token gone. The read above cannot
     // stand in for that check: it may be stale by the time this runs.
-    const result = await this.data.$transaction(async tx => {
-      const consumed = await tx.user.updateMany({
-        where: {
-          id: user.id,
-          validateEmailToken: token,
-          validateEmailTokenExpires: { gt: new Date() },
-        },
-        data: {
-          emailValidated: true,
-          validateEmailToken: null,
-          validateEmailTokenExpires: null,
-        },
-      })
-      if (consumed.count === 0) {
-        return null
-      }
-      const verified = await tx.email.updateMany({
-        where: { userId: user.id, primary: true },
-        data: { verified: true },
-      })
-      const refreshed = await tx.user.findUniqueOrThrow({ where: { id: user.id } })
-      return { updatedUser: refreshed, verifiedEmails: verified }
-    })
-    if (!result) {
+    const updatedUser = await this.completeEmailVerification(
+      user,
+      tx =>
+        tx.user.updateMany({
+          where: {
+            id: user.id,
+            validateEmailToken: token,
+            validateEmailTokenExpires: { gt: new Date() },
+          },
+          data: EMAIL_VERIFIED_FIELDS,
+        }),
+      { method: 'link' },
+    )
+    if (!updatedUser) {
       throw new NotFoundException('Invalid or already used verification token')
     }
-    const { updatedUser, verifiedEmails } = result
+    return updatedUser
+  }
 
-    // A zero match means the account has no primary Email row at all — the flag now describes
-    // something that does not exist. validateEmailDeletion refuses to delete a primary without
-    // promoting a replacement, so reaching this needs corrupt data or a delete made through
-    // generated admin CRUD, which bypasses that check.
-    //
-    // Deliberately logged rather than rolled back: verifyEmail neither caused this state nor can
-    // repair it, and failing here would only deny verification to a user who cannot fix their own
-    // data — while a concurrent primary-email change would trip the same assertion for someone
-    // whose request was perfectly legitimate.
+  /**
+   * Verifies the signup address with the 6-digit code from the verification email, for someone who
+   * is not signed in (the "check your email" screen, a deactivated unused account). Exactly what the
+   * link does (see completeEmailVerification), so it also reactivates an account the unused-account
+   * sweep deactivated. The code only works for the primary address it was mailed to.
+   *
+   * Every failure, an unknown address included, gets the same answer after the same delay, so the
+   * form reveals nothing about which addresses have accounts. Limited per address and per account
+   * here, and per client IP by the resolver.
+   */
+  async verifyEmailCode(email: string, code: string): Promise<boolean> {
+    const normalizedEmail = normalizeEmail(email)
+    const digits = normalizeVerificationCode(code)
+    // Counted before the lookup, so an unknown address is limited exactly like a real one.
+    if (!digits || (await this.codeAttemptsExhausted(`address:${normalizedEmail}`))) {
+      return this.refuseVerificationCode()
+    }
+    // Only the primary address: the code verifies the primary, and was mailed only to it.
+    const primary = await this.data.email.findFirst({
+      where: { email: { equals: normalizedEmail, mode: 'insensitive' }, primary: true },
+      select: { user: { select: { id: true, firstName: true } } },
+    })
+    if (!primary?.user) {
+      return this.refuseVerificationCode()
+    }
+    await this.redeemVerificationCode(primary.user, normalizedEmail, digits)
+    return true
+  }
+
+  /**
+   * The signed-in form of verifyEmailCode: the code for the caller's own primary address. Open to
+   * an unverified account (`@AllowUnverifiedEmail()`). Returns the refreshed account.
+   */
+  async verifyMyEmailCode(userId: string, code: string): Promise<PrismaUser> {
+    const digits = normalizeVerificationCode(code)
+    if (!digits) return this.refuseVerificationCode()
+    const user = await this.data.user.findUnique({
+      where: { id: userId },
+      include: { emails: true },
+    })
+    const primary = user?.emails.find(entry => entry.primary)?.email
+    if (!user || !primary) return this.refuseVerificationCode()
+    return this.redeemVerificationCode(user, normalizeEmail(primary), digits)
+  }
+
+  /**
+   * Checks `code` against the one stored for the account and `email`, and verifies on a match.
+   * A wrong code counts against the stored one; at EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS it is
+   * thrown away. The match is consumed by a compare-and-set on the stored hash, so a code works once
+   * even when two submissions race.
+   */
+  private async redeemVerificationCode(
+    user: { id: string; firstName?: string | null },
+    email: string,
+    code: string,
+  ): Promise<PrismaUser> {
+    if (
+      (await this.codeAttemptsExhausted(`user:${user.id}`)) ||
+      (await this.dailyWrongCodeCapReached(user.id))
+    ) {
+      return this.refuseVerificationCode()
+    }
+    const stored = await this.data.user.findUnique({
+      where: { id: user.id },
+      select: {
+        emailVerificationCodeHash: true,
+        emailVerificationCodeExpires: true,
+        emailVerificationCodeAttempts: true,
+      },
+    })
+    const storedHash = stored?.emailVerificationCodeHash
+    const usable =
+      !!storedHash &&
+      !!stored.emailVerificationCodeExpires &&
+      stored.emailVerificationCodeExpires.getTime() > Date.now() &&
+      stored.emailVerificationCodeAttempts < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS
+    if (!usable) return this.refuseVerificationCode()
+
+    const given = hashVerificationCode(this.signingSecret(), user.id, email, code)
+    if (!verificationCodeHashesMatch(storedHash, given)) {
+      await this.recordWrongVerificationCode(user.id, storedHash)
+      await this.countWrongCodeToday(user.id)
+      return this.refuseVerificationCode()
+    }
+
+    const verified = await this.completeEmailVerification(
+      user,
+      tx =>
+        tx.user.updateMany({
+          where: {
+            id: user.id,
+            emailVerificationCodeHash: storedHash,
+            emailVerificationCodeExpires: { gt: new Date() },
+            emailVerificationCodeAttempts: { lt: EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS },
+          },
+          data: EMAIL_VERIFIED_FIELDS,
+        }),
+      { method: 'code', expectedEmail: email },
+    )
+    if (!verified) return this.refuseVerificationCode()
+    return verified
+  }
+
+  /** One wrong try against the stored code; the code is thrown away at the limit. */
+  private async recordWrongVerificationCode(userId: string, storedHash: string): Promise<void> {
+    const counted = await this.data.user.updateMany({
+      where: { id: userId, emailVerificationCodeHash: storedHash },
+      data: { emailVerificationCodeAttempts: { increment: 1 } },
+    })
+    if (counted.count === 0) return
+    await this.data.user.updateMany({
+      where: {
+        id: userId,
+        emailVerificationCodeHash: storedHash,
+        emailVerificationCodeAttempts: { gte: EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS },
+      },
+      data: { emailVerificationCodeHash: null, emailVerificationCodeExpires: null },
+    })
+  }
+
+  /**
+   * Whether the account has used up its EMAIL_VERIFICATION_CODE_DAILY_WRONG_LIMIT for the day. The
+   * throttler storage has no read, so the cap is a separate lock key that countWrongCodeToday blocks:
+   * asked with an unreachable limit, increment() only reports a block that already exists.
+   */
+  private async dailyWrongCodeCapReached(userId: string): Promise<boolean> {
+    const { isBlocked } = await this.throttlerStorage.increment(
+      `verify-code-day-lock:${userId}`,
+      DAY_MS,
+      Number.MAX_SAFE_INTEGER,
+      DAY_MS,
+      'verify-code-day',
+    )
+    return isBlocked
+  }
+
+  /** Counts a wrong code against the day; at the limit, locks code entry until the day is over. */
+  private async countWrongCodeToday(userId: string): Promise<void> {
+    const { totalHits, timeToExpire } = await this.throttlerStorage.increment(
+      `verify-code-day:${userId}`,
+      DAY_MS,
+      EMAIL_VERIFICATION_CODE_DAILY_WRONG_LIMIT,
+      DAY_MS,
+      'verify-code-day',
+    )
+    if (totalHits < EMAIL_VERIFICATION_CODE_DAILY_WRONG_LIMIT) return
+    // Until the day's count expires (timeToExpire is in seconds), at least a minute.
+    const remaining = Math.max(60_000, (timeToExpire || 0) * 1000)
+    await this.throttlerStorage.increment(
+      `verify-code-day-lock:${userId}`,
+      remaining,
+      0,
+      remaining,
+      'verify-code-day',
+    )
+  }
+
+  /** Counts one code attempt under `key`; true once the per-window limit is used up. */
+  private async codeAttemptsExhausted(key: string): Promise<boolean> {
+    const { isBlocked } = await this.throttlerStorage.increment(
+      `verify-code:${key}`,
+      EMAIL_VERIFICATION_CODE_WINDOW_MS,
+      EMAIL_VERIFICATION_CODE_ACCOUNT_LIMIT,
+      EMAIL_VERIFICATION_CODE_WINDOW_MS,
+      'verify-code',
+    )
+    return isBlocked
+  }
+
+  private async refuseVerificationCode(): Promise<never> {
+    await this.addBruteForceDelay()
+    throw new BadRequestException(INVALID_CODE_MESSAGE)
+  }
+
+  /**
+   * Mails the unused-account sweep's notice to an account it has just deactivated: "we deactivate
+   * unused accounts, click to keep yours", with the date it will be deleted, a signed single-use
+   * "keep my account" link (see keepAccount) and a fresh 6-digit code. Returns false, sending
+   * nothing, when the account has no primary address or it changed meanwhile; a delivery failure
+   * throws. Either way the sweep undoes the deactivation.
+   */
+  async sendUnusedAccountNotice(userId: string, deleteOn: Date): Promise<boolean> {
+    return mailUnusedAccountNotice(
+      {
+        db: this.data,
+        signer: this.jwtService,
+        mailer: this.emailService,
+        secret: this.signingSecret(),
+        siteUrl: this.config.get<string>('siteUrl') ?? '',
+        appName: this.config.get<string>('app.name') ?? '',
+      },
+      userId,
+      deleteOn,
+    )
+  }
+
+  /**
+   * The "keep my account" link from the unused-account sweep's notice. Verifies the email exactly
+   * like the verification link (the pending organization bootstrap included), which also
+   * reactivates the account; works while the account is deactivated. Single use: the first click
+   * spends the link. Idempotent: a later click, or one after the account was verified another way,
+   * answers true and changes nothing. It never signs anyone in; the web sends them to login.
+   */
+  async keepAccount(token: string): Promise<boolean> {
+    let claims: KeepAccountClaims
+    try {
+      claims = this.jwtService.verify<KeepAccountClaims & object>(token, {
+        audience: KEEP_ACCOUNT_AUDIENCE,
+      })
+    } catch {
+      throw new BadRequestException(INVALID_KEEP_LINK_MESSAGE)
+    }
+    const { userId, email, nonce } = claims
+    if (typeof userId !== 'string' || typeof email !== 'string' || typeof nonce !== 'string') {
+      throw new BadRequestException(INVALID_KEEP_LINK_MESSAGE)
+    }
+    const user = await this.data.user.findUnique({ where: { id: userId } })
+    if (!user) throw new BadRequestException(INVALID_KEEP_LINK_MESSAGE)
+
+    if (user.keepAccountTokenId === nonce) {
+      const kept = await this.completeEmailVerification(
+        user,
+        tx =>
+          tx.user.updateMany({
+            where: { id: userId, keepAccountTokenId: nonce },
+            data: EMAIL_VERIFIED_FIELDS,
+          }),
+        { method: 'keep-link', expectedEmail: email },
+      )
+      if (kept) return true
+    }
+
+    // Already followed (another click won, or the code or the verification link got there first):
+    // the account is verified and active, which is all the link would do.
+    const current = await this.data.user.findUnique({
+      where: { id: userId },
+      select: { accountVerifiedAt: true, isActive: true, unusedAccountDeactivatedAt: true },
+    })
+    if (current?.accountVerifiedAt && current.isActive && !current.unusedAccountDeactivatedAt) {
+      return true
+    }
+    throw new BadRequestException(INVALID_KEEP_LINK_MESSAGE)
+  }
+
+  /**
+   * What verifying the signup address does, by whichever means (the link, the code, the keep link),
+   * in one transaction: `consume` spends the link, code or keep link with a compare-and-set on the
+   * User row (which also takes that row's lock); then the primary address is marked verified, the
+   * account is verified (creating a password signup's organization the first time, see
+   * completeAccountVerification), and an account the unused-account sweep deactivated is
+   * reactivated. With `expectedEmail`, the primary address must still be that one, or nothing is
+   * written (the code and keep link are bound to the address they were mailed to).
+   *
+   * Returns the refreshed account, or null when `consume` matched nothing (already used, expired,
+   * superseded) or the address changed.
+   */
+  private async completeEmailVerification(
+    user: { id: string; firstName?: string | null },
+    consume: (tx: Prisma.TransactionClient) => Promise<{ count: number }>,
+    options: { method: VerificationMethod; expectedEmail?: string },
+  ): Promise<PrismaUser | null> {
+    let result
+    try {
+      result = await this.data.$transaction(async tx => {
+        const consumed = await consume(tx)
+        if (consumed.count === 0) {
+          return null
+        }
+        if (options.expectedEmail !== undefined) {
+          const primary = await tx.email.findFirst({ where: { userId: user.id, primary: true } })
+          if (!primary?.email || normalizeEmail(primary.email) !== options.expectedEmail) {
+            throw new StaleVerificationAddressError()
+          }
+        }
+        // The first verification is when a password signup's organization is created, in this same
+        // transaction and under the User row lock the compare-and-set above took. A second attempt
+        // waits on that lock, then finds the link or code spent; a later verification finds the
+        // organization name already claimed. Either way there is only ever one organization.
+        const activation = await completeAccountVerification(tx, user.id)
+        // The Email row and the User flag must never disagree: `emailValidated` tracks the PRIMARY
+        // email's verified state, and queries that filter on `verified: true` (primary promotion,
+        // deletion validation, admin filters) read the row.
+        const verified = await tx.email.updateMany({
+          where: { userId: user.id, primary: true },
+          data: { verified: true },
+        })
+        const reactivated = await reactivateUnusedAccount(tx, user.id)
+        const refreshed = await tx.user.findUniqueOrThrow({ where: { id: user.id } })
+        return { updatedUser: refreshed, verifiedEmails: verified, activation, reactivated }
+      })
+    } catch (error) {
+      if (error instanceof StaleVerificationAddressError) return null
+      throw error
+    }
+    if (!result) return null
+    const { updatedUser, verifiedEmails, activation, reactivated } = result
+
+    // A zero match means the account has no primary Email row at all. Logged rather than rolled
+    // back: verification neither caused this state nor can repair it.
     if (verifiedEmails.count === 0) {
       Logger.error(
-        `verifyEmail marked user ${user.id} validated but found no primary Email row to verify. ` +
-          `This account's email records are inconsistent and need manual repair.`,
+        `Email verification marked user ${user.id} validated but found no primary Email row to ` +
+          `verify. This account's email records are inconsistent and need manual repair.`,
       )
     }
 
@@ -927,7 +1367,12 @@ export class AuthService {
       entityId: user.id,
       entityType: 'User',
       action: 'EMAIL_VERIFIED',
-      changes: { primaryEmailRowsVerified: verifiedEmails.count },
+      changes: {
+        method: options.method,
+        primaryEmailRowsVerified: verifiedEmails.count,
+        ...(activation.organizationId && { organizationId: activation.organizationId }),
+        ...(reactivated && { reactivated: true }),
+      },
     })
 
     // Send welcome email after successful verification
@@ -991,7 +1436,16 @@ export class AuthService {
     await this.data.$transaction([
       this.data.user.update({
         where: { id: userId },
-        data: { emailValidated: false, validateEmailToken: null, validateEmailTokenExpires: null },
+        // The code is bound to the old address by its hash already; cleared anyway, so nothing
+        // minted for the old address survives the change.
+        data: {
+          emailValidated: false,
+          validateEmailToken: null,
+          validateEmailTokenExpires: null,
+          emailVerificationCodeHash: null,
+          emailVerificationCodeExpires: null,
+          emailVerificationCodeAttempts: 0,
+        },
       }),
       this.data.email.update({
         where: { id: primaryEmail.id },
@@ -1065,6 +1519,8 @@ export class AuthService {
         where: { id: userId },
         data: { emailValidated: true },
       })
+      // An account that changed its address before it ever verified one is verified now.
+      await completeAccountVerification(tx, userId)
       const consumed = await tx.email.updateMany({
         where: { id: email.id, verifyToken: token, verifyExpires: { gt: new Date() } },
         data: {
@@ -1586,6 +2042,30 @@ export class AuthService {
     user: { id: string; authGeneration: number },
   ): Promise<boolean> {
     return isAuthTokenCurrent(this.data, claims, user)
+  }
+
+  /**
+   * Moves the session's `lastActiveAt` forward, at most once per SESSION_ACTIVITY_INTERVAL_MS, so
+   * "used after the signup day" (the unused-account sweep) sees an account kept in use from the
+   * session register gave it. One conditional write; never fails the request. Emulation sessions
+   * belong to the admin and are not the account's activity.
+   */
+  async recordSessionActivity(claims: AuthTokenClaims): Promise<void> {
+    if (!claims.sessionId || claims.isEmulating) return
+    const now = Date.now()
+    try {
+      await this.data.userSession.updateMany({
+        where: {
+          id: claims.sessionId,
+          lastActiveAt: { lt: new Date(now - SESSION_ACTIVITY_INTERVAL_MS) },
+        },
+        data: { lastActiveAt: new Date(now) },
+      })
+    } catch (error) {
+      Logger.warn(
+        `Session activity not recorded: ${error instanceof Error ? error.message : 'unknown error'}`,
+      )
+    }
   }
 
   private async authGenerationOf(user: { id: string; authGeneration?: number }): Promise<number> {
@@ -2354,6 +2834,9 @@ export class AuthService {
       data: {
         isActive: false,
         deactivatedAt: new Date(),
+        // The owner's own choice: verifying the email must never bring the account back.
+        unusedAccountDeactivatedAt: null,
+        keepAccountTokenId: null,
         // Retire every token issued to the account, not only those tied to a session
         authGeneration: { increment: 1 },
         // Invalidate all sessions

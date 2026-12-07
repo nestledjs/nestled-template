@@ -20,13 +20,73 @@ const envBool = (value: string | undefined, fallback: boolean): boolean => {
   return trimmed === 'true' || trimmed === '1'
 }
 
+const FLAG_VALUES: Record<string, boolean> = {
+  true: true,
+  '1': true,
+  yes: true,
+  false: false,
+  '0': false,
+  no: false,
+}
+
+// Parse a signup-hardening switch strictly: true/false, 1/0 or yes/no, in any case. Unset or empty
+// falls back to the default. Anything else throws, so the API fails at startup instead of reading
+// a typo (`REQUIRE_EMAIL_VERIFICATION=ture`) as "off".
+export const envFlag = (name: string, value: string | undefined, fallback: boolean): boolean => {
+  const trimmed = value?.trim().toLowerCase() ?? ''
+  if (trimmed.length === 0) return fallback
+  const parsed = FLAG_VALUES[trimmed]
+  if (parsed === undefined) {
+    throw new Error(`${name} must be true/false, 1/0 or yes/no; got "${value}"`)
+  }
+  return parsed
+}
+
 // Parse a non-negative integer env var, falling back on anything unparseable. Plain
 // `Number.parseInt` yields NaN for a typo'd value, and NaN survives `??`, so a fat-fingered
 // TRUST_PROXY_HOPS would otherwise reach `app.set('trust proxy', NaN)` and silently misconfigure
 // the client-IP derivation the signup rate limit depends on.
+/** The shortest notice the unused-account sweep may give between its email and deletion. */
+export const MIN_SWEEP_NOTICE_DAYS = 7
+
+/**
+ * The sweep's day settings, checked: UNVERIFIED_ACCOUNT_DELETE_DAYS must leave at least
+ * MIN_SWEEP_NOTICE_DAYS after UNVERIFIED_ACCOUNT_DEACTIVATE_DAYS, or the "keep my account" email
+ * would give its reader no time. Refused at startup, whether or not the sweep is on.
+ */
+export function sweepDays(
+  deactivateDays: number,
+  deleteDays: number,
+): { deactivateDays: number; deleteDays: number } {
+  if (!(deactivateDays >= 1) || !(deleteDays >= deactivateDays + MIN_SWEEP_NOTICE_DAYS)) {
+    throw new Error(
+      `UNVERIFIED_ACCOUNT_DELETE_DAYS (${deleteDays}) must be at least ` +
+        `UNVERIFIED_ACCOUNT_DEACTIVATE_DAYS (${deactivateDays}) + ${MIN_SWEEP_NOTICE_DAYS}, and ` +
+        'UNVERIFIED_ACCOUNT_DEACTIVATE_DAYS at least 1: the unused-account sweep emails a ' +
+        `"keep my account" notice at the first and deletes at the second.`,
+    )
+  }
+  return { deactivateDays, deleteDays }
+}
+
 const envInt = (value: string | undefined, fallback: number): number => {
   const parsed = Number.parseInt(value?.trim() ?? '', 10)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback
+}
+
+// A comma-separated env var as a list of trimmed, lower-cased, non-empty entries.
+const envList = (value: string | undefined): string[] =>
+  (value ?? '')
+    .split(',')
+    .map(entry => entry.trim().toLowerCase())
+    .filter(entry => entry.length > 0)
+
+// PUBLIC_SIGNUP_ENABLED, or the older PUBLIC_REGISTRATION_ENABLED some installations already use.
+// The new name wins when both are set; unset, public signup stays on, as it always was.
+export const publicSignupEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => {
+  const current = env['PUBLIC_SIGNUP_ENABLED']?.trim() ?? ''
+  if (current.length > 0) return envFlag('PUBLIC_SIGNUP_ENABLED', current, true)
+  return envFlag('PUBLIC_REGISTRATION_ENABLED', env['PUBLIC_REGISTRATION_ENABLED'], true)
 }
 
 // Origin-only, self-healing API URL (see api-url.ts). configuration() reads process.env directly
@@ -214,5 +274,67 @@ export const configuration = () => ({
     mxTimeoutMs: envInt(process.env['SIGNUP_MX_TIMEOUT_MS'], 3000),
     // Static list, no network, no false positives on fixture domains — safe to default on.
     blockDisposable: envBool(process.env['SIGNUP_BLOCK_DISPOSABLE'], true),
+    // Off: register answers a clear error and the web hides its signup link. Invitations still work.
+    publicSignupEnabled: publicSignupEnabled(),
+    // Off by default: a new account is signed in at once and its organization created; the
+    // verification email is still sent and can be followed later. On, a new account gets no
+    // session, no organization and no API access until it verifies its email, and existing
+    // unverified accounts are refused too, so run the grandfather backfill before turning it on.
+    requireEmailVerification: envFlag(
+      'REQUIRE_EMAIL_VERIFICATION',
+      process.env['REQUIRE_EMAIL_VERIFICATION'],
+      false,
+    ),
+    // Off by default. On, an account that has not verified its email (it may still use the app
+    // when REQUIRE_EMAIL_VERIFICATION is off) is refused the operations marked
+    // @RequireVerifiedEmail(): inviting teammates and creating API, MCP and admin data tokens in
+    // the template, and whatever an app marks itself (checkout, sending email, exports).
+    verifyBeforeSensitiveActions: envFlag(
+      'VERIFY_BEFORE_SENSITIVE_ACTIONS',
+      process.env['VERIFY_BEFORE_SENSITIVE_ACTIONS'],
+      false,
+    ),
+    // Limits on login, the password-reset request and code entry, separate from the per-account
+    // lockout: LOGIN_THROTTLE_LIMIT per client IP and account (the address tried), and the looser
+    // LOGIN_THROTTLE_IP_LIMIT per client IP, both per LOGIN_THROTTLE_TTL seconds. Off under test,
+    // like the signup throttle, so e2e suites can sign in freely.
+    loginThrottle: {
+      enabled: envFlag(
+        'LOGIN_THROTTLE_ENABLED',
+        process.env['LOGIN_THROTTLE_ENABLED'],
+        process.env['NODE_ENV'] !== 'test',
+      ),
+      ttlSeconds: envInt(process.env['LOGIN_THROTTLE_TTL'], 900),
+      limit: envInt(process.env['LOGIN_THROTTLE_LIMIT'], 10),
+      ipLimit: envInt(process.env['LOGIN_THROTTLE_IP_LIMIT'], 100),
+    },
+    // The register form's hidden field and signed minimum time-to-submit. A register call that
+    // fails either gets the normal "check your email" answer and creates nothing. Off under test,
+    // where API suites register without the form.
+    formTrap: {
+      enabled: envFlag(
+        'SIGNUP_FORM_TRAP_ENABLED',
+        process.env['SIGNUP_FORM_TRAP_ENABLED'],
+        process.env['NODE_ENV'] !== 'test',
+      ),
+      minSeconds: envInt(process.env['SIGNUP_FORM_MIN_SECONDS'], 3),
+      maxAgeSeconds: envInt(process.env['SIGNUP_FORM_MAX_AGE_SECONDS'], 3600),
+    },
+  },
+  // The unused-account sweep: accounts that never verified their email, were not used after the
+  // day they signed up, and hold no data. Off until an installation has reviewed the dry run
+  // (`pnpm accounts:cleanup-unverified`) and turns it on (see .env.example).
+  unverifiedAccountCleanup: {
+    enabled: envFlag(
+      'UNVERIFIED_ACCOUNT_CLEANUP_ENABLED',
+      process.env['UNVERIFIED_ACCOUNT_CLEANUP_ENABLED'],
+      false,
+    ),
+    ...sweepDays(
+      envInt(process.env['UNVERIFIED_ACCOUNT_DEACTIVATE_DAYS'], 7),
+      envInt(process.env['UNVERIFIED_ACCOUNT_DELETE_DAYS'], 30),
+    ),
+    // Service and agent identities the backfill and the cleanup must never touch.
+    excludedEmailDomains: envList(process.env['CLEANUP_EXCLUDED_EMAIL_DOMAINS']),
   },
 })

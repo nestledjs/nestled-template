@@ -70,4 +70,25 @@ export class RegisterInput {
   @IsString()
   @MaxLength(2048)
   captchaToken?: string
+
+  // Signed token from the public signupSettings query: when the form was issued. A submit sooner
+  // than SIGNUP_FORM_MIN_SECONDS after it, or without one, is treated as automated.
+  @Field({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  formToken?: string
+
+  // Honeypot: the web form hides this field from people, so it is always empty for them. Bots that
+  // fill every field fill it in. Named so no password manager or browser autofill heuristic
+  // matches it (a field called `website` or `url` gets autofilled, trapping real people). Validated loosely on purpose: a bot must not get a validation
+  // error that tells it which field it tripped.
+  @Field({
+    nullable: true,
+    description: 'Leave empty. Present so automated form fillers can be told apart from people.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  leaveBlank?: string
 }

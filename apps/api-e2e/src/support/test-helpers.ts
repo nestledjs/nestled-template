@@ -1,5 +1,6 @@
 import axios, { AxiosResponse } from 'axios'
 import { UserFactory, CreateUserData } from './factories/user.factory'
+import { sql } from './test-db'
 
 export interface AuthTokens {
   accessToken: string
@@ -85,28 +86,36 @@ export class TestHelpers {
   }
 
   // Auth helpers
+  /**
+   * A new account as a person gets one: register (no session, REQUIRE_EMAIL_VERIFICATION), open
+   * the verification link (read from the database, as the mail is mocked), then log in.
+   */
   static async registerUser(userData?: CreateUserData): Promise<TestUser> {
+    const user = UserFactory.create(userData)
+    const registered = await this.registerUnverified(user)
+    await this.verifyEmail(this.verificationTokenFor(registered.email))
+    return this.loginUser(registered.email, user.password)
+  }
+
+  /** Register only: the account exists but has not verified its email, and has no session. */
+  static async registerUnverified(
+    userData?: CreateUserData,
+  ): Promise<{ email: string; status: string | null }> {
     const user = UserFactory.create(userData)
 
     const registerMutation = `
       mutation Register($input: RegisterInput!) {
         register(input: $input) {
           token
-          user {
-            id
-            firstName
-            lastName
-            emails {
-              email
-              primary
-            }
-            emailValidated
-          }
+          status
+          email
         }
       }
     `
 
-    const response = await this.graphql<{ register: AuthPayload }>(registerMutation, {
+    const response = await this.graphql<{
+      register: { token: string | null; status: string | null; email: string | null }
+    }>(registerMutation, {
       input: {
         firstName: user.firstName,
         lastName: user.lastName,
@@ -121,16 +130,29 @@ export class TestHelpers {
     }
 
     const result = response.data.data.register
-    const primaryEmail = result.user.emails?.find(e => e.primary)?.email || user.email
-    return {
-      id: result.user.id,
-      email: primaryEmail,
-      firstName: result.user.firstName,
-      lastName: result.user.lastName,
-      tokens: {
-        accessToken: result.token,
-      },
-    }
+    return { email: result.email ?? user.email.toLowerCase(), status: result.status }
+  }
+
+  /**
+   * Mark a registered user's primary address unverified (which clears `emailValidated`), leaving
+   * the account itself verified, so its session keeps working: the state of a verified user who has
+   * since changed address. registerUser verifies every account it creates.
+   */
+  static unverifyPrimaryEmail(user: Pick<TestUser, 'id'>): void {
+    sql(`UPDATE "Email" SET verified = false WHERE "userId" = :'userId' AND "primary";`, {
+      userId: user.id,
+    })
+  }
+
+  /** The pending verification token of the account whose primary address is `email`. */
+  static verificationTokenFor(email: string): string {
+    const token = sql(
+      `SELECT u."validateEmailToken" FROM "User" u JOIN "Email" e ON e."userId" = u.id
+        WHERE e."primary" AND lower(e.email) = lower(:'email')`,
+      { email },
+    )
+    if (!token) throw new Error(`No pending verification token for ${email}`)
+    return token
   }
 
   static async loginUser(email: string, password = 'TestPassword123!'): Promise<TestUser> {

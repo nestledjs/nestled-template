@@ -158,6 +158,7 @@ describe('Concurrent administrative authentication maintenance', () => {
 
   it('rolls back immediately with a retryable conflict instead of waiting for an owner', async () => {
     const user = await TestHelpers.registerUser()
+    TestHelpers.unverifyPrimaryEmail(user)
     const emailId = primaryId(user)
     const writer = new pg.Client({ connectionString })
     await writer.connect()

@@ -6,6 +6,7 @@ import { AuthLayout, TurnstileWidget, turnstileSiteKey } from '@nestled-template
 import { ResendVerificationEmail } from '@nestled-template/shared/sdk'
 import { formTheme } from '@nestled-template/shared/styles'
 import { useMutation } from '@apollo/client/react'
+import { EmailCodeForm } from '../../components/email-code-form'
 
 export default function ResendVerification() {
   const [formMessage, setFormMessage] = useState<{
@@ -21,6 +22,9 @@ export default function ResendVerification() {
     errorPolicy: 'none',
   })
   const captchaRequired = Boolean(turnstileSiteKey())
+  // The address a new email went to: the code in it can be entered here.
+  const [sentTo, setSentTo] = useState<string | null>(null)
+  const [codeVerified, setCodeVerified] = useState(false)
 
   function resetCaptcha() {
     setCaptchaToken(undefined)
@@ -38,9 +42,10 @@ export default function ResendVerification() {
     try {
       const { data } = await resendMutation({ variables: { email, captchaToken } })
       if (data?.resendVerificationEmail) {
+        setSentTo(email)
         setFormMessage({
           type: 'success',
-          text: 'Verification email sent. Please check your inbox.',
+          text: 'Verification email sent. Open the link in it, or enter its code below.',
         })
       } else {
         setFormMessage({
@@ -97,6 +102,21 @@ export default function ResendVerification() {
           submit={handleResend}
         />
         <TurnstileWidget key={captchaKey} onToken={setCaptchaToken} />
+        {sentTo && !codeVerified && (
+          <EmailCodeForm
+            mode="signed-out"
+            email={sentTo}
+            onVerified={() => setCodeVerified(true)}
+          />
+        )}
+        {codeVerified && (
+          <p className="text-center text-sm text-emerald-300">
+            Your email is verified.{' '}
+            <Link to="/login" className="font-semibold text-emerald-400 hover:text-emerald-300">
+              Sign in
+            </Link>
+          </p>
+        )}
       </div>
     </AuthLayout>
   )
