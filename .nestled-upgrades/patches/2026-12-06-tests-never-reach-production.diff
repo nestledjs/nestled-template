@@ -1,0 +1,304 @@
+diff --git a/apps/api-e2e/src/support/database-guards.spec.ts b/apps/api-e2e/src/support/database-guards.spec.ts
+index ab0c660..21aa15b 100644
+--- a/apps/api-e2e/src/support/database-guards.spec.ts
++++ b/apps/api-e2e/src/support/database-guards.spec.ts
+@@ -1,6 +1,8 @@
+ import { describe, expect, it } from 'vitest'
+ import {
+   DESTINATION_OVERRIDES,
++  allowedDatabaseHosts,
++  assertSafeE2eEnvironment,
+   assertDisposableTestDatabase,
+   databaseProbe,
+   describeDatabase,
+@@ -131,23 +133,88 @@ describe('test database guards', () => {
+   })
+ 
+   it('lets an explicit opt-out through, and only the value 1', () => {
+-    const url = 'postgresql://u:p@postgres:5432/app_test'
+-    expect(assertDisposableTestDatabase(url, { E2E_ALLOW_NON_DISPOSABLE_DB: '1' })).toBe('allowed')
++    const url = 'postgresql://u:p@localhost:5432/app'
++    expect(assertDisposableTestDatabase(url, { ...IN_CI, E2E_ALLOW_NON_DISPOSABLE_DB: '1' })).toBe(
++      'allowed',
++    )
+     expect(() =>
+-      assertDisposableTestDatabase(url, { E2E_ALLOW_NON_DISPOSABLE_DB: 'true' }),
++      assertDisposableTestDatabase(url, { ...IN_CI, E2E_ALLOW_NON_DISPOSABLE_DB: 'true' }),
+     ).toThrow()
+   })
+ 
+   it.each([
+     'postgresql://u:p@localhost:5432/app',
+-    'postgresql://u:p@db.example.com:5432/app_test',
+     'postgresql://u:p@localhost:5432/app_test?schema=other',
+-  ])('lets the opt-out through for %s, a choice of name, host or schema', url => {
++  ])('lets the opt-out through for %s, a choice of name or schema', url => {
+     expect(assertDisposableTestDatabase(url, { ...IN_CI, E2E_ALLOW_NON_DISPOSABLE_DB: '1' })).toBe(
+       'allowed',
+     )
+   })
+ 
++  it.each([
++    'postgresql://u:p@db.example.com:5432/app_test',
++    'postgresql://u:p@postgres:5432/app_test',
++  ])('never lets the opt-out through for a remote host: %s', url => {
++    expect(() =>
++      assertDisposableTestDatabase(url, { ...IN_CI, E2E_ALLOW_NON_DISPOSABLE_DB: '1' }),
++    ).toThrow(/Refusing to run e2e setup/)
++  })
++
++  it('treats a host named in E2E_ALLOWED_DB_HOSTS as local (a CI database service)', () => {
++    const url = 'postgresql://u:p@postgres:5432/app_test'
++    const env = { ...IN_CI, E2E_ALLOWED_DB_HOSTS: ' Postgres , ci-db' }
++    expect(allowedDatabaseHosts(env).has('postgres')).toBe(true)
++    expect(assertDisposableTestDatabase(url, env)).toBe('disposable')
++  })
++
++  describe('assertSafeE2eEnvironment', () => {
++    it('refuses NODE_ENV=production', () => {
++      expect(() => assertSafeE2eEnvironment({ NODE_ENV: 'production' })).toThrow(
++        /NODE_ENV=production/,
++      )
++      expect(() => assertSafeE2eEnvironment({ NODE_ENV: ' Production ' })).toThrow()
++    })
++
++    it.each(['DATABASE_URL', 'DIRECT_URL'])(
++      'refuses a %s on a remote host, naming no password',
++      name => {
++        const env = { [name]: 'postgresql://u:secret@db.production.example.com:5432/app' }
++        expect(() => assertSafeE2eEnvironment(env)).toThrow(/Refusing to run e2e/)
++        expect(() => assertSafeE2eEnvironment(env)).not.toThrow(/secret/)
++      },
++    )
++
++    it('refuses an unparseable DATABASE_URL', () => {
++      expect(() => assertSafeE2eEnvironment({ DATABASE_URL: 'garbage' })).toThrow(/unparseable URL/)
++    })
++
++    it('ignores the opt-out flag for a remote host', () => {
++      expect(() =>
++        assertSafeE2eEnvironment({
++          DATABASE_URL: 'postgresql://u:p@db.example.com:5432/app_test',
++          E2E_ALLOW_NON_DISPOSABLE_DB: '1',
++        }),
++      ).toThrow()
++    })
++
++    it('accepts local URLs, hosts in E2E_ALLOWED_DB_HOSTS, and no URL at all', () => {
++      expect(() =>
++        assertSafeE2eEnvironment({
++          NODE_ENV: 'test',
++          DATABASE_URL: 'postgresql://prisma:prisma@localhost:5432/nestled_template_test',
++          DIRECT_URL: 'postgresql://prisma:prisma@127.0.0.1:5432/nestled_template_test',
++        }),
++      ).not.toThrow()
++      expect(() =>
++        assertSafeE2eEnvironment({
++          DATABASE_URL: 'postgresql://u:p@postgres:5432/app_test',
++          E2E_ALLOWED_DB_HOSTS: 'postgres',
++        }),
++      ).not.toThrow()
++      expect(() => assertSafeE2eEnvironment({})).not.toThrow()
++    })
++  })
++
+   it.each([
+     ...DESTINATION_OVERRIDES.map(key => `postgresql://u:p@postgres:5432/app_test?${key}=elsewhere`),
+     'postgresql://u:p@localhost:5432/app_test#elsewhere',
+diff --git a/apps/api-e2e/src/support/database-guards.ts b/apps/api-e2e/src/support/database-guards.ts
+index a546563..85dcbeb 100644
+--- a/apps/api-e2e/src/support/database-guards.ts
++++ b/apps/api-e2e/src/support/database-guards.ts
+@@ -3,6 +3,22 @@
+ 
+ const LOCAL_DATABASE_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
+ 
++/**
++ * The variable that names extra database hosts the suite may use, comma-separated: a CI job whose
++ * Postgres service is reached by its service name (`postgres`) rather than localhost. Nothing else
++ * admits a remote host; E2E_ALLOW_NON_DISPOSABLE_DB does not.
++ */
++export const E2E_ALLOWED_DB_HOSTS = 'E2E_ALLOWED_DB_HOSTS'
++
++/** localhost, 127.0.0.1 and ::1, plus the hosts E2E_ALLOWED_DB_HOSTS names. */
++export function allowedDatabaseHosts(env: NodeJS.ProcessEnv = process.env): Set<string> {
++  const extra = (env[E2E_ALLOWED_DB_HOSTS] ?? '')
++    .split(',')
++    .map(host => host.trim().toLowerCase())
++    .filter(host => host.length > 0)
++  return new Set([...LOCAL_DATABASE_HOSTS, ...extra])
++}
++
+ // Query parameters that pg and libpq read as the connection's destination, overriding the URL's
+ // host, port or path. A URL carrying one could pass the host and name check and still connect
+ // elsewhere.
+@@ -88,8 +104,13 @@ export function nonDisposableReason(
+     // Prisma works in that schema, while the from-scratch reset empties public.
+     return { reason: 'its ?schema= parameter moves Prisma out of public', overridable: true }
+   }
+-  if (!LOCAL_DATABASE_HOSTS.has(url.hostname)) {
+-    return { reason: 'its host is not localhost, 127.0.0.1 or ::1', overridable: true }
++  if (!allowedDatabaseHosts(env).has(url.hostname.toLowerCase())) {
++    // Not overridable: a remote host is how a test run reaches a production database. A CI service
++    // host is named in E2E_ALLOWED_DB_HOSTS instead.
++    return {
++      reason: `its host is not localhost, 127.0.0.1, ::1 or one named in ${E2E_ALLOWED_DB_HOSTS}`,
++      overridable: false,
++    }
+   }
+   if (!/_test$/i.test(database)) {
+     return { reason: 'its database name does not end in _test', overridable: true }
+@@ -144,6 +165,52 @@ export function isDisposableTestDatabase(
+   return nonDisposableReason(databaseUrl, env) === undefined
+ }
+ 
++/** A URL's host, lower-cased, or undefined when it is not a URL. */
++function urlHost(value: string): string | undefined {
++  try {
++    return new URL(value).hostname.toLowerCase()
++  } catch {
++    return undefined
++  }
++}
++
++/**
++ * Refuse to start an e2e run that could reach production, before global setup changes anything
++ * (it sets NODE_ENV=test itself, which would hide the first check):
++ *
++ * - NODE_ENV=production: the run was started in a production environment (a shell opened on a
++ *   deployment, a production env file loaded);
++ * - a DATABASE_URL or DIRECT_URL whose host is not local or named in E2E_ALLOWED_DB_HOSTS: anything
++ *   in the run that falls back to the ordinary connection settings would reach that database.
++ *
++ * Neither has an opt-out beyond E2E_ALLOWED_DB_HOSTS.
++ */
++export function assertSafeE2eEnvironment(env: NodeJS.ProcessEnv = process.env): void {
++  if ((env.NODE_ENV ?? '').trim().toLowerCase() === 'production') {
++    throw new Error(
++      'Refusing to run e2e with NODE_ENV=production. The suite registers users, sends mail and ' +
++        'writes to its database; run it from a development or CI environment.',
++    )
++  }
++  const allowed = allowedDatabaseHosts(env)
++  for (const name of ['DATABASE_URL', 'DIRECT_URL'] as const) {
++    const value = env[name]?.trim()
++    if (!value) continue
++    const host = urlHost(value)
++    if (host === undefined || !allowed.has(host)) {
++      throw new Error(
++        [
++          `Refusing to run e2e: ${name} points at ${host === undefined ? 'an unparseable URL' : describeDatabase(value)}.`,
++          `Only localhost, 127.0.0.1, ::1 and the hosts in ${E2E_ALLOWED_DB_HOSTS} are allowed, so a`,
++          `test run can never reach a shared or production database. Unset ${name} (the suite uses`,
++          `TEST_DATABASE_URL) or, for a CI service container, list its host:`,
++          `  ${E2E_ALLOWED_DB_HOSTS}=postgres`,
++        ].join('\n'),
++      )
++    }
++  }
++}
++
+ /**
+  * Refuse a test database that is not disposable before global setup resets, migrates, pushes or
+  * seeds it. (The wrapper's read-only `SELECT 1` probe may already have connected; nothing is
+@@ -168,7 +235,8 @@ export function assertDisposableTestDatabase(
+     [
+       `Refusing to run e2e setup against ${describeDatabase(databaseUrl)}: ${problem.reason}.`,
+       `Setup resets, migrates, pushes the schema to and seeds the test database, so it must be`,
+-      `disposable: a postgresql: URL on this machine (localhost, 127.0.0.1 or ::1), named *_test,`,
++      `disposable: a postgresql: URL on this machine (localhost, 127.0.0.1 or ::1, or a host in`,
++      `${E2E_ALLOWED_DB_HOSTS}), named *_test,`,
+       `with no query parameter that changes where it connects, and not on the development server.`,
+       ``,
+       problem.overridable
+diff --git a/libs/api/core/data-access/src/lib/test-database-guard.spec.ts b/libs/api/core/data-access/src/lib/test-database-guard.spec.ts
+new file mode 100644
+index 0000000..c015960
+--- /dev/null
++++ b/libs/api/core/data-access/src/lib/test-database-guard.spec.ts
+@@ -0,0 +1,40 @@
++import { assertTestDatabaseIsLocal } from './test-database-guard'
++
++describe('assertTestDatabaseIsLocal', () => {
++  const test = { NODE_ENV: 'test' }
++
++  it('refuses a remote database under NODE_ENV=test', () => {
++    expect(() =>
++      assertTestDatabaseIsLocal('postgresql://u:p@db.production.example.com:5432/app', test),
++    ).toThrow(/Refusing to connect to database host "db.production.example.com"/)
++  })
++
++  it('allows this machine', () => {
++    for (const host of ['localhost', '127.0.0.1', '[::1]']) {
++      expect(() =>
++        assertTestDatabaseIsLocal(`postgresql://u:p@${host}:5432/app_test`, test),
++      ).not.toThrow()
++    }
++  })
++
++  it('allows a host named in E2E_ALLOWED_DB_HOSTS (a CI service), case-insensitively', () => {
++    const env = { ...test, E2E_ALLOWED_DB_HOSTS: 'Postgres, other-ci-db' }
++    expect(() => assertTestDatabaseIsLocal('postgresql://u:p@postgres:5432/app', env)).not.toThrow()
++    expect(() =>
++      assertTestDatabaseIsLocal('postgresql://u:p@db.example.com:5432/app', env),
++    ).toThrow()
++  })
++
++  it('refuses an unparseable URL under test', () => {
++    expect(() => assertTestDatabaseIsLocal('not a url', test)).toThrow(/not a valid URL/)
++  })
++
++  it('does nothing outside NODE_ENV=test, or with no URL', () => {
++    expect(() =>
++      assertTestDatabaseIsLocal('postgresql://u:p@db.example.com:5432/app', {
++        NODE_ENV: 'production',
++      }),
++    ).not.toThrow()
++    expect(() => assertTestDatabaseIsLocal('', test)).not.toThrow()
++  })
++})
+diff --git a/libs/api/core/data-access/src/lib/test-database-guard.ts b/libs/api/core/data-access/src/lib/test-database-guard.ts
+new file mode 100644
+index 0000000..586c6c4
+--- /dev/null
++++ b/libs/api/core/data-access/src/lib/test-database-guard.ts
+@@ -0,0 +1,39 @@
++const LOCAL_DATABASE_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]']
++
++/**
++ * Refuses, under NODE_ENV=test, a database URL whose host is not this machine or one named in
++ * E2E_ALLOWED_DB_HOSTS (comma-separated; a CI job's Postgres service name, say).
++ *
++ * Every process that talks to the database through ApiCoreDataAccessService passes here: the API
++ * the e2e suite starts, a unit test that builds the real data-access service, a script run under
++ * test. A test process that inherited the ordinary DATABASE_URL from a production env file or a
++ * shell opened on a deployment would otherwise write its fixtures there. An unset URL is left to
++ * fail on its own.
++ */
++export function assertTestDatabaseIsLocal(
++  connectionString: string,
++  env: NodeJS.ProcessEnv = process.env,
++): void {
++  if ((env['NODE_ENV'] ?? '').trim().toLowerCase() !== 'test') return
++  if (!connectionString.trim()) return
++
++  let host: string
++  try {
++    host = new URL(connectionString).hostname.toLowerCase()
++  } catch {
++    throw new Error('Refusing to connect under NODE_ENV=test: DATABASE_URL is not a valid URL.')
++  }
++  const allowed = new Set([
++    ...LOCAL_DATABASE_HOSTS,
++    ...(env['E2E_ALLOWED_DB_HOSTS'] ?? '')
++      .split(',')
++      .map(entry => entry.trim().toLowerCase())
++      .filter(entry => entry.length > 0),
++  ])
++  if (!allowed.has(host)) {
++    throw new Error(
++      `Refusing to connect to database host "${host}" under NODE_ENV=test. Tests use a local ` +
++        'database only; list a CI service host in E2E_ALLOWED_DB_HOSTS if it is one.',
++    )
++  }
++}
