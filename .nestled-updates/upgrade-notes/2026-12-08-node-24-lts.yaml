@@ -1,0 +1,88 @@
+id: 2026-12-08-node-24-lts
+title: >-
+  Node moves from 22.23.4 to the Node 24 LTS line (24.23.0), pinned exactly where builds run and as a
+  floor in engines
+priority: high
+area: infra
+type: infra
+delivery: code-patch
+intent: >
+  Every place that chooses a Node version moves from 22.23.4 to 24.23.0, the current Node 24 LTS
+  ("Krypton") release.
+
+  Exact pins (the version builds and tests actually run on):
+  `.nvmrc` `24.23.0`, `.tool-versions` `nodejs 24.23.0`,
+  `.github/actions/setup/action.yml` and `.github/workflows/ci.yml` `node-version: 24.23.0`, and
+  `.dev/Dockerfile` `FROM node:24.23.0-slim` (the tag is published on Docker Hub).
+
+  The root package.json `engines.node` goes from `>=22.23.4 <23` to `>=24.23.0 <25`. Railway's
+  builder (Railpack) reads `engines.node` before `.nvmrc`, so the range is what a deploy builds on.
+  It stays a floor, not an exact version, because `.npmrc` sets `engine-strict=true`: an exact
+  version would make `pnpm install` fail on any machine not on that exact patch.
+
+  `@types/node` is already on ^24, so no type changes are needed. No source change is required:
+  the template's api and web build, and every unit suite passes, on 24.23.0 unchanged. The
+  template's native dependencies (Prisma engines, @swc/core, esbuild, lightningcss,
+  @tailwindcss/oxide, @parcel/watcher) install prebuilt Node 24 binaries; password hashing uses
+  bcryptjs, which is plain JavaScript.
+
+  The template's README states the new pin. The debugging playbook (`agents/**`) is a
+  dev-template-only file and needs no downstream action.
+why: >
+  Node 22 is in maintenance; Node 24 is the active LTS line and is where new security fixes land
+  first. Running the template and every app on one LTS line keeps CI, local machines and Railway
+  builds on the same runtime.
+affectedPaths:
+  - package.json
+  - .nvmrc
+  - .tool-versions
+  - .github/actions/setup/action.yml
+  - .github/workflows/ci.yml
+  - .dev/Dockerfile
+  - docs/template/README.md
+applyAfter: [2026-10-23-node-22-23-4-security-pin]
+verification:
+  - grep -q '^24\.23\.0$' .nvmrc
+  - grep -q '^nodejs 24\.23\.0$' .tool-versions
+  - >-
+    grep -q '"node": ">=24.23.0 <25"' package.json
+  - "! git grep -nE 'node-version: *22|FROM node:22|nodejs 22|\"node\": *\"[^\"]*22\\.' -- ':!pnpm-lock.yaml' ':!.nestled-updates'"
+  - node -v | grep -q '^v24\.'
+  - pnpm install --frozen-lockfile
+  - pnpm typecheck
+  - pnpm exec nx build api --skip-nx-cache
+  - pnpm exec nx run web:react-router:build --skip-nx-cache
+  - pnpm exec nx run-many -t test --skip-nx-cache
+  - pnpm run nestled-doctor
+agentHints:
+  - >
+    package.json is not mirrored by template promotion: set `engines.node` to `>=24.23.0 <25` by
+    hand. Do not use an exact version there while `.npmrc` has `engine-strict=true`. The lockfile
+    does not change for this note.
+  - >
+    Find every Node pin in the project, not only the template's files: `git grep -nE
+    "node-version|FROM node:|nodejs_?2[0-9]|\"node\":|^nodejs |NODE_VERSION"` plus `.nvmrc`,
+    `.node-version` and `.tool-versions`. Extra workflows, extra Dockerfiles and app-level
+    package.json `engines` all move to 24.23.0 (or the `>=24.23.0 <25` floor), keeping their image
+    variant (`node:24.23.0-bookworm-slim`); check that variant's tag exists at
+    `https://hub.docker.com/v2/repositories/library/node/tags/<tag>` before pinning it. Nix or
+    devbox `nodejs_22` attributes become `nodejs_24`; they cannot pin a patch, so say so in the log
+    entry.
+  - >
+    Install Node 24.23.0 before running `pnpm install` (asdf, mise, nvm or fnm all read the pinned
+    files); on Node 22 install fails under engine-strict once engines moves. Then reinstall so
+    native modules fetch their Node 24 binaries; a project with its own native dependencies
+    (bcrypt, argon2, sharp, canvas, better-sqlite3) must load each of them once on 24, for example
+    `node -e "require('sharp')"` from the app that depends on it.
+  - >
+    A change to the Dockerfile or package.json can trigger an automatic deploy of every service
+    that watches it. A project with a long-running worker confirms it is idle before merging and
+    says which services the merge restarts.
+  - >
+    Railway service variables can override the files. Railpack reads `RAILPACK_NODE_VERSION`, and
+    services created under Nixpacks may still carry `NIXPACKS_NODE_VERSION`; either one set to 22
+    makes the build install Node 22, and `pnpm install` then fails under engine-strict. Check each
+    service's variables in the Railway dashboard and remove those two (do not set them to 24: the
+    repo's pins are the single source). Also check the repo for `nixpacks.toml`, `railway.json` and
+    `railway.toml` and remove or update any Node version they set. Add no new Railway variables. The
+    owner confirms after the next deploy that the build log reports Node 24.x (>= 24.23.0).

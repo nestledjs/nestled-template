@@ -95,7 +95,8 @@ export class StorageResolver {
   }
 
   /**
-   * Get signed URL for temporary access to a private file
+   * Get signed URL for temporary access to a private file. expiresIn is in seconds, clamped to
+   * 60 s..24 h by StorageService (default 1 h).
    */
   @Query(() => String)
   async getSignedUrl(
