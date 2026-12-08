@@ -1092,7 +1092,7 @@ releases:
           - pnpm install --frozen-lockfile
           - pnpm db-update
           - grep -c "(zod@4" pnpm-lock.yaml
-          - "git grep -n \"@modelcontextprotocol/sdk\" -- ':!pnpm-lock.yaml' ':!.nestled-updates'"
+          - "git grep -n \"@modelcontextprotocol/sdk\" -- ':!pnpm-lock.yaml' ':!.nestled-updates' ':!.nestled-upgrades'"
           - "pnpm typecheck:workspace"
           - pnpm exec nx build api
           - pnpm exec nx test api-custom --skip-nx-cache
@@ -4048,7 +4048,7 @@ releases:
           - grep -q '^24\.23\.0$' .nvmrc
           - grep -q '^nodejs 24\.23\.0$' .tool-versions
           - "grep -q '\"node\": \">=24.23.0 <25\"' package.json"
-          - "! git grep -nE 'node-version: *22|FROM node:22|nodejs 22|\"node\": *\"[^\"]*22\\.' -- ':!pnpm-lock.yaml' ':!.nestled-updates'"
+          - "! git grep -nE 'node-version: *22|FROM node:22|nodejs 22|\"node\": *\"[^\"]*22\\.' -- ':!pnpm-lock.yaml' ':!.nestled-updates' ':!.nestled-upgrades'"
           - node -v | grep -q '^v24\.'
           - pnpm install --frozen-lockfile
           - pnpm typecheck
