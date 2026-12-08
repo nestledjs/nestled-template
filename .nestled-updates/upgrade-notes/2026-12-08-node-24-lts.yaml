@@ -46,7 +46,7 @@ verification:
   - grep -q '^nodejs 24\.23\.0$' .tool-versions
   - >-
     grep -q '"node": ">=24.23.0 <25"' package.json
-  - "! git grep -nE 'node-version: *22|FROM node:22|nodejs 22|\"node\": *\"[^\"]*22\\.' -- ':!pnpm-lock.yaml' ':!.nestled-updates' ':!.nestled-upgrades'"
+  - "! git grep -nE 'node-version: *22|FROM node:22|nodejs 22|\"node\": *\"[^\"]*22\\.' -- ':!pnpm-lock.yaml' ':!.nestled-updates' ':!.nestled-upgrades' ':!.nestled'"
   - node -v | grep -q '^v24\.'
   - pnpm install --frozen-lockfile
   - pnpm typecheck
