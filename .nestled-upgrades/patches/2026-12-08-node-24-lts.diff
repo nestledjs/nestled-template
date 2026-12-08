@@ -1,0 +1,80 @@
+diff --git a/.dev/Dockerfile b/.dev/Dockerfile
+index 3ddac75..335b669 100644
+--- a/.dev/Dockerfile
++++ b/.dev/Dockerfile
+@@ -11,7 +11,7 @@
+ # published on 127.0.0.1 only, so `host.docker.internal` reaches them with Docker Desktop but not
+ # on Linux, where it is the bridge's address rather than the host's loopback.
+ 
+-FROM node:22.23.4-slim
++FROM node:24.23.0-slim
+ 
+ WORKDIR /workspace
+ 
+diff --git a/.github/actions/setup/action.yml b/.github/actions/setup/action.yml
+index 4d2daa4..ad04df0 100644
+--- a/.github/actions/setup/action.yml
++++ b/.github/actions/setup/action.yml
+@@ -15,7 +15,7 @@ runs:
+ 
+     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+       with:
+-        node-version: 22.23.4
++        node-version: 24.23.0
+         cache: 'pnpm'
+ 
+     - run: pnpm install --frozen-lockfile --ignore-scripts
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index be5c9d1..fa6eb49 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -526,7 +526,7 @@ jobs:
+ 
+       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+         with:
+-          node-version: 22.23.4
++          node-version: 24.23.0
+           cache: 'pnpm'
+ 
+       - run: pnpm install --frozen-lockfile --ignore-scripts
+diff --git a/.nvmrc b/.nvmrc
+index b8b23ca..d24adf6 100644
+--- a/.nvmrc
++++ b/.nvmrc
+@@ -1 +1 @@
+-22.23.4
++24.23.0
+diff --git a/.tool-versions b/.tool-versions
+index c79c768..268bfa4 100644
+--- a/.tool-versions
++++ b/.tool-versions
+@@ -1,2 +1,2 @@
+ pnpm 10.33.0
+-nodejs 22.23.4
++nodejs 24.23.0
+diff --git a/docs/template/README.md b/docs/template/README.md
+index dc67cbe..a2aea7a 100644
+--- a/docs/template/README.md
++++ b/docs/template/README.md
+@@ -20,7 +20,7 @@ foundation up front so teams can focus on their product-specific features.
+ 
+ Prerequisites:
+ 
+-- Node 22.23.4 (pinned in `.tool-versions` and `.nvmrc`; `engines` requires at least 22.23.4)
++- Node 24.23.0 (pinned in `.tool-versions` and `.nvmrc`; `engines` requires 24.x, at least 24.23.0)
+ - pnpm
+ - PostgreSQL or Docker
+ 
+diff --git a/package.json b/package.json
+index dd041e9..93ccfda 100644
+--- a/package.json
++++ b/package.json
+@@ -4,7 +4,7 @@
+   "license": "MIT",
+   "packageManager": "pnpm@10.33.0",
+   "engines": {
+-    "node": ">=22.23.4 <23",
++    "node": ">=24.23.0 <25",
+     "pnpm": "10.33.0"
+   },
+   "scripts": {

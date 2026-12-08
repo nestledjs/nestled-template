@@ -1,0 +1,162 @@
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.resolver.ts b/libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
+index 4e75d70..716f1b9 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
+@@ -95,7 +95,8 @@ export class StorageResolver {
+   }
+ 
+   /**
+-   * Get signed URL for temporary access to a private file
++   * Get signed URL for temporary access to a private file. expiresIn is in seconds, clamped to
++   * 60 s..24 h by StorageService (default 1 h).
+    */
+   @Query(() => String)
+   async getSignedUrl(
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts b/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+index 223bbcf..a4730ee 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+@@ -1,6 +1,6 @@
+ import { Test, TestingModule } from '@nestjs/testing'
+ import { ForbiddenException, NotFoundException } from '@nestjs/common'
+-import { StorageService } from './storage.service'
++import { clampSignedUrlExpiry, StorageService } from './storage.service'
+ import { StorageProvider } from '@nestled-template/api/prisma'
+ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+ import { StorageFactory } from './storage.factory'
+@@ -447,6 +447,35 @@ describe('StorageService', () => {
+       expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('local')
+       expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 7200)
+     })
++    it.each([
++      ['a lifetime over 24 hours', 10 * 365 * 24 * 3600, 86400],
++      ['a lifetime under a minute', 1, 60],
++      ['a zero lifetime', 0, 60],
++      ['a negative lifetime', -500, 60],
++      ['no lifetime', undefined, 3600],
++      ['a null lifetime', null, 3600],
++    ])('clamps %s before signing', async (_case, requested, signed) => {
++      mockPrisma.storedFile.findUnique.mockResolvedValue({
++        id: 'stored-123',
++        providerFileId: 'file-123',
++        provider: StorageProvider.LOCAL,
++        userId: 'owner-1',
++        organizationId: null,
++      } as any)
++      mockStorageFactory.getProviderByName = jest.fn().mockReturnValue(mockStorageProvider)
++      mockStorageProvider.getSignedUrl.mockResolvedValue('https://signed-url.com')
++
++      await service.getSignedUrl('stored-123', 'owner-1', requested)
++
++      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', signed)
++    })
++    it('clampSignedUrlExpiry keeps values inside the bounds and drops fractions', () => {
++      expect(clampSignedUrlExpiry(60)).toBe(60)
++      expect(clampSignedUrlExpiry(86400)).toBe(86400)
++      expect(clampSignedUrlExpiry(90.9)).toBe(90)
++      expect(clampSignedUrlExpiry(Number.NaN)).toBe(3600)
++      expect(clampSignedUrlExpiry(Number.POSITIVE_INFINITY)).toBe(3600)
++    })
+     it('should throw NotFoundException when file does not exist', async () => {
+       mockPrisma.storedFile.findUnique.mockResolvedValue(null)
+       await expect(service.getSignedUrl('non-existent', 'user-1')).rejects.toThrow(
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.service.ts b/libs/api/custom/src/lib/plugins/storage/storage.service.ts
+index 808280d..96140b8 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.service.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.service.ts
+@@ -14,6 +14,24 @@ import { FileUpload } from 'graphql-upload-minimal'
+  * 3. Persists file metadata to database
+  * 4. Provides convenient methods for common upload scenarios
+  */
++// Bounds for a signed URL's lifetime, in seconds. The expiry comes from the client (the
++// getSignedUrl query's expiresIn), so it is clamped: a URL that lives for years is a permanent
++// link to a private file that cannot be revoked.
++export const SIGNED_URL_MIN_EXPIRY_SECONDS = 60
++export const SIGNED_URL_MAX_EXPIRY_SECONDS = 24 * 60 * 60
++export const SIGNED_URL_DEFAULT_EXPIRY_SECONDS = 60 * 60
++
++/** A requested signed URL lifetime clamped to 60 s..24 h; 1 h when absent or not a number. */
++export function clampSignedUrlExpiry(expiresIn: number | null | undefined): number {
++  if (expiresIn === null || expiresIn === undefined || !Number.isFinite(expiresIn)) {
++    return SIGNED_URL_DEFAULT_EXPIRY_SECONDS
++  }
++  return Math.min(
++    SIGNED_URL_MAX_EXPIRY_SECONDS,
++    Math.max(SIGNED_URL_MIN_EXPIRY_SECONDS, Math.trunc(expiresIn)),
++  )
++}
++
+ @Injectable()
+ export class StorageService {
+   private readonly logger = new Logger(StorageService.name)
+@@ -360,7 +378,7 @@ export class StorageService {
+    * Not-found rather than forbidden on a failed check, matching deleteFile — a caller probing ids
+    * should not learn which ones exist.
+    */
+-  async getSignedUrl(uploadId: string, userId: string, expiresIn = 3600): Promise<string> {
++  async getSignedUrl(uploadId: string, userId: string, expiresIn?: number | null): Promise<string> {
+     const upload = await this.prisma.storedFile.findUnique({
+       where: { id: uploadId },
+     })
+@@ -375,7 +393,7 @@ export class StorageService {
+ 
+     const providerName = upload.provider.toLowerCase()
+     const storageProvider = this.storageFactory.getProviderByName(providerName)
+-    return storageProvider.getSignedUrl(upload.providerFileId, expiresIn)
++    return storageProvider.getSignedUrl(upload.providerFileId, clampSignedUrlExpiry(expiresIn))
+   }
+ 
+   /**
+diff --git a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts
+new file mode 100644
+index 0000000..53ec7fd
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts
+@@ -0,0 +1,23 @@
++import { ConfigService } from '@nestjs/config'
++import { S3StorageService } from './s3-storage.service'
++
++const env: Record<string, string> = {
++  STORAGE_PROVIDER: 's3',
++  AWS_ACCESS_KEY_ID: 'test-access-key-id',
++  AWS_SECRET_ACCESS_KEY: 'test-secret-access-key',
++  AWS_S3_BUCKET: 'test-bucket',
++  AWS_S3_REGION: 'us-east-1',
++}
++
++describe('S3StorageService.getSignedUrl', () => {
++  const service = new S3StorageService(new ConfigService(env))
++
++  it('signs a download (GET) of the object, not an upload', async () => {
++    const url = new URL(await service.getSignedUrl('avatars/me.png', 300))
++
++    expect(url.pathname).toBe('/avatars/me.png')
++    expect(url.searchParams.get('X-Amz-Expires')).toBe('300')
++    // The SDK names the signed operation in x-id: PutObject would be a URL that only accepts uploads.
++    expect(url.searchParams.get('x-id')).toBe('GetObject')
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+index 6cac3aa..49009fc 100644
+--- a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config'
+ import {
+   S3Client,
+   PutObjectCommand,
++  GetObjectCommand,
+   DeleteObjectCommand,
+   HeadObjectCommand,
+ } from '@aws-sdk/client-s3'
+@@ -154,8 +155,10 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+     return `https://${this.bucket}.s3.${this.region}.amazonaws.com/${providerFileId}`
+   }
+ 
++  // A read URL: callers hand it to a browser to download or display a private object. Signing a
++  // PutObjectCommand here would give a URL that only accepts an upload.
+   async getSignedUrl(providerFileId: string, expiresIn: number): Promise<string> {
+-    const command = new PutObjectCommand({
++    const command = new GetObjectCommand({
+       Bucket: this.bucket,
+       Key: providerFileId,
+     })
