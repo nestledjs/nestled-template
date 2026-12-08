@@ -1829,7 +1829,8 @@ export class AuthService {
     const user = await this.data.user.findFirst({ where: { passwordResetToken: token } })
 
     if (!user) {
-      Logger.warn(`There is no user associated with the password reset token ${token}`)
+      // Never log the token itself: it is a credential until it is used or expires.
+      Logger.warn('A password reset was attempted with an unknown or already used token')
       throw new Error(`This token has been used or is invalid.`)
     }
 
@@ -1838,7 +1839,9 @@ export class AuthService {
     }
 
     if (user?.passwordResetExpires?.valueOf() < new Date(Date.now()).valueOf()) {
-      Logger.warn(`PasswordResetToken ${token} expired on ${user.passwordResetExpires}.`)
+      Logger.warn(
+        `A password reset token for user ${user.id} expired on ${user.passwordResetExpires.toISOString()}`,
+      )
       throw new Error(`Your password reset token has expired.`)
     }
 
@@ -2021,7 +2024,8 @@ export class AuthService {
       payload.sessionId = sessionId
     }
 
-    Logger.log(`📦 Final JWT payload before signing:`, JSON.stringify(payload))
+    // Claim names only: the payload holds the session id and user identifiers.
+    Logger.debug(`Signing JWT with claims: ${Object.keys(payload).join(', ')}`)
     const token = this.jwtService.sign(payload, { expiresIn: lifetime.expiresIn })
     return { token, user }
   }

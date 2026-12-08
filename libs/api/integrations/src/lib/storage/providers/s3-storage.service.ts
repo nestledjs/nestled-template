@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config'
 import {
   S3Client,
   PutObjectCommand,
+  GetObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3'
@@ -154,8 +155,10 @@ export class S3StorageService implements IStorageService, OnModuleInit {
     return `https://${this.bucket}.s3.${this.region}.amazonaws.com/${providerFileId}`
   }
 
+  // A read URL: callers hand it to a browser to download or display a private object. Signing a
+  // PutObjectCommand here would give a URL that only accepts an upload.
   async getSignedUrl(providerFileId: string, expiresIn: number): Promise<string> {
-    const command = new PutObjectCommand({
+    const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: providerFileId,
     })

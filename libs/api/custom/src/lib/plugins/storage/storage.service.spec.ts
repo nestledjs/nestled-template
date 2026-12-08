@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing'
 import { ForbiddenException, NotFoundException } from '@nestjs/common'
-import { StorageService } from './storage.service'
+import { clampSignedUrlExpiry, StorageService } from './storage.service'
 import { StorageProvider } from '@nestled-template/api/prisma'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { StorageFactory } from './storage.factory'
@@ -446,6 +446,35 @@ describe('StorageService', () => {
       await service.getSignedUrl('stored-123', 'owner-1', 7200)
       expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('local')
       expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 7200)
+    })
+    it.each([
+      ['a lifetime over 24 hours', 10 * 365 * 24 * 3600, 86400],
+      ['a lifetime under a minute', 1, 60],
+      ['a zero lifetime', 0, 60],
+      ['a negative lifetime', -500, 60],
+      ['no lifetime', undefined, 3600],
+      ['a null lifetime', null, 3600],
+    ])('clamps %s before signing', async (_case, requested, signed) => {
+      mockPrisma.storedFile.findUnique.mockResolvedValue({
+        id: 'stored-123',
+        providerFileId: 'file-123',
+        provider: StorageProvider.LOCAL,
+        userId: 'owner-1',
+        organizationId: null,
+      } as any)
+      mockStorageFactory.getProviderByName = jest.fn().mockReturnValue(mockStorageProvider)
+      mockStorageProvider.getSignedUrl.mockResolvedValue('https://signed-url.com')
+
+      await service.getSignedUrl('stored-123', 'owner-1', requested)
+
+      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', signed)
+    })
+    it('clampSignedUrlExpiry keeps values inside the bounds and drops fractions', () => {
+      expect(clampSignedUrlExpiry(60)).toBe(60)
+      expect(clampSignedUrlExpiry(86400)).toBe(86400)
+      expect(clampSignedUrlExpiry(90.9)).toBe(90)
+      expect(clampSignedUrlExpiry(Number.NaN)).toBe(3600)
+      expect(clampSignedUrlExpiry(Number.POSITIVE_INFINITY)).toBe(3600)
     })
     it('should throw NotFoundException when file does not exist', async () => {
       mockPrisma.storedFile.findUnique.mockResolvedValue(null)

@@ -1,0 +1,161 @@
+id: 2026-12-08-dependency-security-refresh
+title: >-
+  Dependency security refresh: React Router 7.18.5 (requires `trust proxy` in apps/web/server.js, or
+  every form action fails), ws 8.23, and scoped overrides for cross-spawn, glob, websocket-driver and
+  the webpack dev server chain
+priority: high
+area: infra
+type: security
+delivery: code-patch
+intent: >
+  REQUIRED WITH THE REACT ROUTER BUMP, OR EVERY FORM ACTION IN THE APP BREAKS. From 7.18.3 React
+  Router refuses an action whose `Origin` header does not match the request URL's origin, scheme
+  included. Behind a TLS-terminating proxy (Railway, Fly, Heroku, Cloudflare) the web server is
+  reached over plain http, so without Express's `trust proxy` the request URL is `http://host/...`
+  while the browser sends `Origin: https://host`, and every action (every `<Form method="post">`,
+  every `useFetcher().submit`) answers 400 "Bad Request". apps/web/server.js now calls
+  `app.set('trust proxy', trustProxyHops(process.env.TRUST_PROXY_HOPS))` before any middleware, with
+  the parser in the new apps/web/trust-proxy.js (and its trust-proxy.d.ts): the same
+  TRUST_PROXY_HOPS variable and parsing as the API, defaulting to 1 hop when unset or not a
+  non-negative integer. Express then takes the scheme from `X-Forwarded-Proto`, using the first
+  value when a proxy chain sends several (`https, https` or `https,http` behind Cloudflare in front
+  of Railway), so one trusted hop is enough there too. A cross-origin action is still refused. The
+  new apps/web/tests/server-trust-proxy.spec.ts drives a single-fetch action through express and
+  @react-router/express and checks both.
+
+  The root package.json, apps/web/package.json, libs/shared/apollo/package.json and pnpm-lock.yaml
+  move every package with an open advisory to a fixed version: a direct bump where the package is a
+  direct dependency, a scoped pnpm.overrides entry where it is only reached transitively. Each
+  project applies the same bumps and overrides to its own manifests and re-resolves its own
+  lockfile; the template's lockfile is not copied. No published @nestledjs package changes.
+
+  Direct dependency bumps:
+  react-router, @react-router/dev, @react-router/express, @react-router/node and
+  @react-router/serve 7.18.2 -> 7.18.5 (root and apps/web/package.json; exact pins, all five move
+  together); ws ^8.21.3 -> ^8.23.0 (root, apps/web/package.json and
+  libs/shared/apollo/package.json).
+
+  pnpm.overrides changes. One existing entry is replaced:
+  `"websocket-driver@<0.7.5": "0.7.5"` becomes `"websocket-driver@<0.8.3": "0.8.3"`.
+  New entries:
+  `"cross-spawn@>=7.0.0 <7.1.1": "7.1.1"`,
+  `"fast-xml-parser@>=5.0.0 <5.12.1": "5.12.1"`,
+  `"glob@<14.0.6": "14.0.6"`,
+  `"test-exclude@<7.0.0": "8.0.0"`,
+  `"http-proxy-middleware@>=0.8.0 <2.0.12": "2.0.12"`,
+  `"terser@>=5.0.0 <5.51.3": "5.51.3"`,
+  `"webpack-dev-middleware@<7.4.6": "7.4.6"`,
+  `"subscriptions-transport-ws>ws": "7.5.14"`,
+  `"ws@>=8.0.0 <8.23.0": "8.23.1"` and
+  `"react-router@>=7.0.0 <7.18.5": "7.18.5"`.
+  All other existing overrides stay as they are.
+
+  Why overrides rather than bumps, and the two that cross a major. cross-spawn is reached through
+  eslint, Nx and the MCP client; fast-xml-parser through @google-cloud/storage; terser through
+  webpack and vite; http-proxy-middleware, webpack-dev-middleware and websocket-driver through
+  webpack-dev-server and sockjs; ws 7 through subscriptions-transport-ws (scoped to that parent,
+  because an unscoped `ws@>=7 <7.5.14` selector also rewrites `ws: "*"` peer ranges and reports
+  false unmet peers). The `ws@8` and `react-router@7` overrides only collapse older copies that
+  peer-dependency resolution kept for @nestjs/graphql, graphql-ws and the published
+  @nestledjs/data-browser and @nestledjs/shared-components. glob has no patched release on the
+  majors in the tree (8, 10, 13), so the override moves it to glob 14. glob 14 keeps the named
+  exports `glob`, `globSync` and `sync` but has no default export, so an ES-module
+  `import glob from 'glob'` fails to load against it. That matters for @rollup/plugin-commonjs 25:
+  its CommonJS entry (`require('glob').sync`) works, but its ES-module entry
+  (`dist/es/index.js`, `import glob from 'glob'`) throws "does not provide an export named
+  'default'". The template only reaches that plugin through @nx/rollup, which `require`s it, and
+  the other consumers (Jest, Storybook's docgen plugin, stylus) use the named exports. test-exclude 6
+  wraps `require('glob')` in `promisify()` at load, which fails
+  against glob 14, so it moves to test-exclude 8 (same `TestExclude` API, used by
+  babel-plugin-istanbul for Jest coverage).
+
+  minimatch is deliberately not moved. Its two moderate advisories (GHSA-g3hv-75wg-m249,
+  GHSA-c859-jr93-m5j4) are fixed only in minimatch 11, and 11 removes `makeRe()`, which Nx itself
+  (project pattern matching in `nx run-many -p`, `nx release` tag matching) and Verdaccio call. Do
+  not add a `minimatch` override to 11; keep the existing 7.4.8 and 9.0.7 entries. The advisories
+  stay open until Nx and Verdaccio support minimatch 11.
+
+  Result in the template: `pnpm audit` goes from 42 findings (2 critical, 16 high, 24 moderate) to
+  12 moderate, all of them the two minimatch advisories above; `pnpm audit --prod` from 26
+  (1 critical, 7 high, 18 moderate) to 10 moderate, the same two.
+why: >
+  Advisories published since the last refresh put two critical and sixteen high findings in the
+  template's tree: command and argument injection on Windows in cross-spawn, React Router ReDoS,
+  open redirect, CSRF-origin bypass, XSS in meta refresh and prototype pollution through its
+  vendored turbo-stream (on the web app's request path), ws pong-flood memory exhaustion (api
+  GraphQL subscriptions), and message corruption, memory exhaustion and crash bugs in
+  websocket-driver and path traversal in webpack-dev-middleware (dev server). Apps share most of
+  this tree with the template.
+affectedPaths:
+  - package.json
+  - apps/web/package.json
+  - libs/shared/apollo/package.json
+  - pnpm-lock.yaml
+  - apps/web/server.js
+  - apps/web/trust-proxy.js
+  - apps/web/trust-proxy.d.ts
+  - apps/web/tests/server-trust-proxy.spec.ts
+  - apps/web/tsconfig.spec.json
+applyAfter: [2026-12-08-node-24-lts]
+verification:
+  - grep -qE "set\\(['\"]trust proxy['\"]" apps/web/server.js # without it every form action answers 400 behind a TLS proxy
+  - pnpm exec nx test web --skip-nx-cache -- tests/server-trust-proxy.spec.ts
+  - pnpm audit --audit-level=high # before and after; record both counts in the upgrade log entry
+  - pnpm audit --prod --audit-level=high # only the two minimatch moderates may remain
+  - pnpm exec nx show projects -p 'api*' # Nx project patterns still work (minimatch makeRe)
+  - pnpm install --frozen-lockfile
+  - "! grep -qE \"^  '?(react-router@7\\.18\\.[0-4]|ws@8\\.2[12]\\.|cross-spawn@7\\.0\\.|websocket-driver@0\\.[0-7]\\.)\" pnpm-lock.yaml"
+  - pnpm typecheck
+  - pnpm lint
+  - pnpm exec nx build api --skip-nx-cache
+  - pnpm exec nx run web:react-router:build --skip-nx-cache
+  - pnpm exec nx run-many -t test --skip-nx-cache
+  - pnpm run nestled-doctor
+agentHints:
+  - >
+    package.json and lockfiles are not mirrored by template promotion. Apply the bumps and
+    overrides above to the project's own root package.json and app-level package.json files by
+    hand, keep the project's other overrides and any newer versions it already has, then run
+    `pnpm install` so the project's own lockfile re-resolves. Do not copy the template's
+    pnpm-lock.yaml.
+  - >
+    Run `pnpm audit` first and work from the project's own findings. A project can have advisories
+    the template does not (extra dependencies) or lack some (no Storybook, no webpack dev server).
+    Apply the template's bumps and overrides that match; fix extra critical or high findings the
+    same way (direct bump first, a scoped override only for a transitive); record anything left with
+    a stated reason.
+  - >
+    The `trust proxy` change is not optional. Copy apps/web/trust-proxy.js, trust-proxy.d.ts and
+    tests/server-trust-proxy.spec.ts, list `trust-proxy.d.ts` in apps/web/tsconfig.spec.json's
+    `include` (the typecheck gate refuses a TypeScript file no config checks), and add the import and the `app.set('trust proxy', ...)` line
+    to the project's own web server entry (apps/web/server.js in the template) before any
+    middleware. A project whose server already sets `trust proxy` keeps its value if it is at least
+    1 or `true`. If TRUST_PROXY_HOPS is set on the web service, check it is the number of proxies in
+    front of the web app (Railway, Fly, Heroku: 1; Cloudflare in front of Railway still works with 1,
+    since only the first X-Forwarded-Proto value is used). A project that serves the web app with
+    `react-router-serve` instead of its own express server cannot set `trust proxy`; it lists its
+    public host names in `allowedActionOrigins` in react-router.config.ts instead. After deploy,
+    submit any form on the live site and confirm it does not answer 400.
+  - >
+    If the project's own ES-module rollup or vite config imports `@rollup/plugin-commonjs`
+    directly (`import commonjs from '@rollup/plugin-commonjs'`), glob 14 breaks that import. There is
+    no patched glob 8 or 10 release, so scope the override instead of letting it reach that plugin:
+    replace `"glob@<14.0.6": "14.0.6"` with entries for the other parents
+    (`"jest-config>glob"`, `"jest-runtime>glob"`, `"@jest/reporters>glob"`, `"stylus>glob"`,
+    `"@joshwooding/vite-plugin-react-docgen-typescript>glob"`: `"14.0.6"`), leave
+    `@rollup/plugin-commonjs` on its glob 8, and record the remaining glob advisory with that
+    reason. Loading the config (`node --input-type=module -e "await import('./rollup.config.mjs')"`
+    or the vite build) proves it.
+  - >
+    If the project has its own code or tooling that uses glob 7/8's callback API (`glob(pattern,
+    cb)`), the glob override breaks it: scope the override to the affected parents
+    (`"jest-config>glob": "14.0.6"`) and leave that caller on its version, recording the remaining
+    advisory with the reason. Grep the project's own source for `require('glob')` before applying.
+    Never override minimatch to 11 (see the intent).
+  - >
+    The React Router packages are exact pins and must all be on the same version, including any
+    app-level package.json. A project already on a later 7.18.x keeps it.
+  - >
+    A change to package.json or the lockfile can trigger an automatic deploy of every service that
+    watches it. A project with a long-running worker confirms it is idle before merging and says
+    which services the merge restarts.

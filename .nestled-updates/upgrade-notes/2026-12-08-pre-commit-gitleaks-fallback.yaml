@@ -1,0 +1,62 @@
+id: 2026-12-08-pre-commit-gitleaks-fallback
+title: >-
+  The pre-commit secret scan says how to install gitleaks when it is missing, and works with a
+  gitleaks older than 8.19
+priority: low
+area: infra
+type: infra
+delivery: code-patch
+applyAfter: [2026-11-09-precommit-and-session-hooks]
+
+intent: >
+  Follow-up to 2026-11-09-precommit-and-session-hooks. `.githooks/pre-commit` ran
+  `gitleaks git --pre-commit --staged`, a command added in gitleaks 8.19. With an older gitleaks on
+  the PATH (an old Homebrew or distribution package) the command does not exist, the hook exited
+  non-zero, and every commit was refused until gitleaks was upgraded. Without gitleaks the hook
+  printed only that the scan was skipped, with no hint how to turn it on.
+
+  Fix, in `.githooks/pre-commit` only: when `gitleaks git --help` fails, the hook runs
+  `gitleaks protect --staged --redact --no-banner --verbose --log-level warn` (the pre-8.19
+  equivalent) instead. Both forms read `.gitleaks.toml` and `.gitleaksignore` at the repository
+  root, and a finding still blocks the commit. When gitleaks is not installed, the hook prints one
+  line, "pre-commit: gitleaks is not installed, secret scan skipped (CI still runs it). Install:
+  brew install gitleaks, or https://github.com/gitleaks/gitleaks#installing", and lets the commit
+  through; CI's gitleaks job remains the enforced scan. `scripts/pre-commit-hook.spec.mjs` gains
+  tests for the missing, modern and pre-8.19 cases using a gitleaks stand-in, including a finding
+  (the stand-in exits 1) that must fail the hook and refuse a real `git commit` in both the `git`
+  and `protect` forms. Its test PATH now holds only links to the commands the hook runs, never a
+  system directory, so a real gitleaks installed anywhere is not picked up. The template's dev docs (docs/dev/README.md, a dev-template-only file
+  that needs no downstream action) describe the hook.
+
+why: >
+  A secret caught before commit never enters history, where removing it means a rewrite and a
+  rotation. A hook that refuses every commit on an old gitleaks pushes people to --no-verify, which
+  disables the formatting step too.
+
+affectedPaths:
+  - .githooks/pre-commit
+  - scripts/pre-commit-hook.spec.mjs
+
+skipIf:
+  - >-
+    The project has no `.githooks/pre-commit` (it did not apply
+    2026-11-09-precommit-and-session-hooks); apply that note first, which now brings this version
+    of the hook.
+  - >-
+    The project scans staged changes with gitleaks through another hook manager: record
+    `superseded` if it already handles a missing or pre-8.19 gitleaks, otherwise make the same two
+    changes there.
+
+verification:
+  - node --test scripts/pre-commit-hook.spec.mjs
+  - git config core.hooksPath
+  - pnpm exec prettier --check .githooks scripts/pre-commit-hook.spec.mjs
+
+agentHints:
+  - >-
+    Do not change `.gitleaks.toml` or `.gitleaksignore` for this note; the hook reads whatever the
+    project already has. Keep the hook's executable bit (`git ls-files -s .githooks/pre-commit`
+    shows 100755).
+  - >-
+    If the project changed the hook's Prettier step, take only the gitleaks block and the header
+    comment from the template's version.

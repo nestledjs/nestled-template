@@ -14,6 +14,24 @@ import { FileUpload } from 'graphql-upload-minimal'
  * 3. Persists file metadata to database
  * 4. Provides convenient methods for common upload scenarios
  */
+// Bounds for a signed URL's lifetime, in seconds. The expiry comes from the client (the
+// getSignedUrl query's expiresIn), so it is clamped: a URL that lives for years is a permanent
+// link to a private file that cannot be revoked.
+export const SIGNED_URL_MIN_EXPIRY_SECONDS = 60
+export const SIGNED_URL_MAX_EXPIRY_SECONDS = 24 * 60 * 60
+export const SIGNED_URL_DEFAULT_EXPIRY_SECONDS = 60 * 60
+
+/** A requested signed URL lifetime clamped to 60 s..24 h; 1 h when absent or not a number. */
+export function clampSignedUrlExpiry(expiresIn: number | null | undefined): number {
+  if (expiresIn === null || expiresIn === undefined || !Number.isFinite(expiresIn)) {
+    return SIGNED_URL_DEFAULT_EXPIRY_SECONDS
+  }
+  return Math.min(
+    SIGNED_URL_MAX_EXPIRY_SECONDS,
+    Math.max(SIGNED_URL_MIN_EXPIRY_SECONDS, Math.trunc(expiresIn)),
+  )
+}
+
 @Injectable()
 export class StorageService {
   private readonly logger = new Logger(StorageService.name)
@@ -360,7 +378,7 @@ export class StorageService {
    * Not-found rather than forbidden on a failed check, matching deleteFile — a caller probing ids
    * should not learn which ones exist.
    */
-  async getSignedUrl(uploadId: string, userId: string, expiresIn = 3600): Promise<string> {
+  async getSignedUrl(uploadId: string, userId: string, expiresIn?: number | null): Promise<string> {
     const upload = await this.prisma.storedFile.findUnique({
       where: { id: uploadId },
     })
@@ -375,7 +393,7 @@ export class StorageService {
 
     const providerName = upload.provider.toLowerCase()
     const storageProvider = this.storageFactory.getProviderByName(providerName)
-    return storageProvider.getSignedUrl(upload.providerFileId, expiresIn)
+    return storageProvider.getSignedUrl(upload.providerFileId, clampSignedUrlExpiry(expiresIn))
   }
 
   /**
