@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-07
+generatedAt: 2026-12-08
 channels:
-  canary: 2026.12.10
+  canary: 2026.12.11
   stable: 2026.12.10
 releases:
   - id: 2026.08.0
@@ -1092,7 +1092,7 @@ releases:
           - pnpm install --frozen-lockfile
           - pnpm db-update
           - grep -c "(zod@4" pnpm-lock.yaml
-          - "git grep -n \"@modelcontextprotocol/sdk\" -- ':!pnpm-lock.yaml' ':!.nestled-updates'"
+          - "git grep -n \"@modelcontextprotocol/sdk\" -- ':!pnpm-lock.yaml' ':!.nestled-updates' ':!.nestled-upgrades' ':!.nestled'"
           - "pnpm typecheck:workspace"
           - pnpm exec nx build api
           - pnpm exec nx test api-custom --skip-nx-cache
@@ -4026,3 +4026,149 @@ releases:
         applyAfter:
           - 2026-12-06-signup-hardening
         patch: patches/2026-12-07-signup-trap-silent.diff
+  - id: 2026.12.11
+    date: 2026-12-08
+    title: "Maintenance: Node 24, security refresh, secret redaction"
+    templateCommit: 8b663c2
+    notes:
+      - id: 2026-12-08-node-24-lts
+        title: Node moves from 22.23.4 to the Node 24 LTS line (24.23.0), pinned exactly where builds run and as a floor in engines
+        delivery: code-patch
+        intent: "Every place that chooses a Node version moves from 22.23.4 to 24.23.0, the current Node 24 LTS (\"Krypton\") release. Exact pins (the version builds and tests actually run on): `.nvmrc` `24.23.0`, `.tool-versions` `nodejs 24.23.0`, `.github/actions/setup/action.yml` and `.github/workflows/ci.yml` `node-version: 24.23.0`, and `.dev/Dockerfile` `FROM node:24.23.0-slim` (the tag is published on Docker Hub). The root package.json `engines.node` goes from `>=22.23.4 <23` to `>=24.23.0 <25`. Railway's builder (Railpack) reads `engines.node` before `.nvmrc`, so the range is what a deploy builds on. It stays a floor, not an exact version, because `.npmrc` sets `engine-strict=true`: an exact version would make `pnpm install` fail on any machine not on that exact patch. `@types/node` is already on ^24, so no type changes are needed. No source change is required: the template's api and web build, and every unit suite passes, on 24.23.0 unchanged. The template's native dependencies (Prisma engines, @swc/core, esbuild, lightningcss, @tailwindcss/oxide, @parcel/watcher) install prebuilt Node 24 binaries; password hashing uses bcryptjs, which is plain JavaScript. The template's README states the new pin. The debugging playbook (`agents/**`) is a dev-template-only file and needs no downstream action."
+        area: infra
+        affectedPaths:
+          - package.json
+          - .nvmrc
+          - .tool-versions
+          - .github/actions/setup/action.yml
+          - .github/workflows/ci.yml
+          - .dev/Dockerfile
+          - docs/template/README.md
+        verification:
+          - grep -q '^24\.23\.0$' .nvmrc
+          - grep -q '^nodejs 24\.23\.0$' .tool-versions
+          - "grep -q '\"node\": \">=24.23.0 <25\"' package.json"
+          - "! git grep -nE 'node-version: *22|FROM node:22|nodejs 22|\"node\": *\"[^\"]*22\\.' -- ':!pnpm-lock.yaml' ':!.nestled-updates' ':!.nestled-upgrades' ':!.nestled'"
+          - node -v | grep -q '^v24\.'
+          - pnpm install --frozen-lockfile
+          - pnpm typecheck
+          - pnpm exec nx build api --skip-nx-cache
+          - "pnpm exec nx run web:react-router:build --skip-nx-cache"
+          - pnpm exec nx run-many -t test --skip-nx-cache
+          - pnpm run nestled-doctor
+        agentHints:
+          - "package.json is not mirrored by template promotion: set `engines.node` to `>=24.23.0 <25` by hand. Do not use an exact version there while `.npmrc` has `engine-strict=true`. The lockfile does not change for this note."
+          - "Find every Node pin in the project, not only the template's files: `git grep -nE \"node-version|FROM node:|nodejs_?2[0-9]|\\\"node\\\":|^nodejs |NODE_VERSION\"` plus `.nvmrc`, `.node-version` and `.tool-versions`. Extra workflows, extra Dockerfiles and app-level package.json `engines` all move to 24.23.0 (or the `>=24.23.0 <25` floor), keeping their image variant (`node:24.23.0-bookworm-slim`); check that variant's tag exists at `https://hub.docker.com/v2/repositories/library/node/tags/<tag>` before pinning it. Nix or devbox `nodejs_22` attributes become `nodejs_24`; they cannot pin a patch, so say so in the log entry."
+          - Install Node 24.23.0 before running `pnpm install` (asdf, mise, nvm or fnm all read the pinned files); on Node 22 install fails under engine-strict once engines moves. Then reinstall so native modules fetch their Node 24 binaries; a project with its own native dependencies (bcrypt, argon2, sharp, canvas, better-sqlite3) must load each of them once on 24, for example `node -e "require('sharp')"` from the app that depends on it.
+          - A change to the Dockerfile or package.json can trigger an automatic deploy of every service that watches it. A project with a long-running worker confirms it is idle before merging and says which services the merge restarts.
+          - "Railway service variables can override the files. Railpack reads `RAILPACK_NODE_VERSION`, and services created under Nixpacks may still carry `NIXPACKS_NODE_VERSION`; either one set to 22 makes the build install Node 22, and `pnpm install` then fails under engine-strict. Check each service's variables in the Railway dashboard and remove those two (do not set them to 24: the repo's pins are the single source). Also check the repo for `nixpacks.toml`, `railway.json` and `railway.toml` and remove or update any Node version they set. Add no new Railway variables. The owner confirms after the next deploy that the build log reports Node 24.x (>= 24.23.0)."
+        applyAfter:
+          - 2026-10-23-node-22-23-4-security-pin
+        patch: patches/2026-12-08-node-24-lts.diff
+      - id: 2026-12-08-dependency-security-refresh
+        title: "Dependency security refresh: React Router 7.18.5 (requires `trust proxy` in apps/web/server.js, or every form action fails), ws 8.23, and scoped overrides for cross-spawn, glob, websocket-driver and the webpack dev server chain"
+        delivery: code-patch
+        intent: "REQUIRED WITH THE REACT ROUTER BUMP, OR EVERY FORM ACTION IN THE APP BREAKS. From 7.18.3 React Router refuses an action whose `Origin` header does not match the request URL's origin, scheme included. Behind a TLS-terminating proxy (Railway, Fly, Heroku, Cloudflare) the web server is reached over plain http, so without Express's `trust proxy` the request URL is `http://host/...` while the browser sends `Origin: https://host`, and every action (every `<Form method=\"post\">`, every `useFetcher().submit`) answers 400 \"Bad Request\". apps/web/server.js now calls `app.set('trust proxy', trustProxyHops(process.env.TRUST_PROXY_HOPS))` before any middleware, with the parser in the new apps/web/trust-proxy.js (and its trust-proxy.d.ts): the same TRUST_PROXY_HOPS variable and parsing as the API, defaulting to 1 hop when unset or not a non-negative integer. Express then takes the scheme from `X-Forwarded-Proto`, using the first value when a proxy chain sends several (`https, https` or `https,http` behind Cloudflare in front of Railway), so one trusted hop is enough there too. A cross-origin action is still refused. The new apps/web/tests/server-trust-proxy.spec.ts drives a single-fetch action through express and @react-router/express and checks both. The root package.json, apps/web/package.json, libs/shared/apollo/package.json and pnpm-lock.yaml move every package with an open advisory to a fixed version: a direct bump where the package is a direct dependency, a scoped pnpm.overrides entry where it is only reached transitively. Each project applies the same bumps and overrides to its own manifests and re-resolves its own lockfile; the template's lockfile is not copied. No published @nestledjs package changes. Direct dependency bumps: react-router, @react-router/dev, @react-router/express, @react-router/node and @react-router/serve 7.18.2 -> 7.18.5 (root and apps/web/package.json; exact pins, all five move together); ws ^8.21.3 -> ^8.23.0 (root, apps/web/package.json and libs/shared/apollo/package.json). pnpm.overrides changes. One existing entry is replaced: `\"websocket-driver@<0.7.5\": \"0.7.5\"` becomes `\"websocket-driver@<0.8.3\": \"0.8.3\"`. New entries: `\"cross-spawn@>=7.0.0 <7.1.1\": \"7.1.1\"`, `\"fast-xml-parser@>=5.0.0 <5.12.1\": \"5.12.1\"`, `\"glob@<14.0.6\": \"14.0.6\"`, `\"test-exclude@<7.0.0\": \"8.0.0\"`, `\"http-proxy-middleware@>=0.8.0 <2.0.12\": \"2.0.12\"`, `\"terser@>=5.0.0 <5.51.3\": \"5.51.3\"`, `\"webpack-dev-middleware@<7.4.6\": \"7.4.6\"`, `\"subscriptions-transport-ws>ws\": \"7.5.14\"`, `\"ws@>=8.0.0 <8.23.0\": \"8.23.1\"` and `\"react-router@>=7.0.0 <7.18.5\": \"7.18.5\"`. All other existing overrides stay as they are. Why overrides rather than bumps, and the two that cross a major. cross-spawn is reached through eslint, Nx and the MCP client; fast-xml-parser through @google-cloud/storage; terser through webpack and vite; http-proxy-middleware, webpack-dev-middleware and websocket-driver through webpack-dev-server and sockjs; ws 7 through subscriptions-transport-ws (scoped to that parent, because an unscoped `ws@>=7 <7.5.14` selector also rewrites `ws: \"*\"` peer ranges and reports false unmet peers). The `ws@8` and `react-router@7` overrides only collapse older copies that peer-dependency resolution kept for @nestjs/graphql, graphql-ws and the published @nestledjs/data-browser and @nestledjs/shared-components. glob has no patched release on the majors in the tree (8, 10, 13), so the override moves it to glob 14. glob 14 keeps the named exports `glob`, `globSync` and `sync` but has no default export, so an ES-module `import glob from 'glob'` fails to load against it. That matters for @rollup/plugin-commonjs 25: its CommonJS entry (`require('glob').sync`) works, but its ES-module entry (`dist/es/index.js`, `import glob from 'glob'`) throws \"does not provide an export named 'default'\". The template only reaches that plugin through @nx/rollup, which `require`s it, and the other consumers (Jest, Storybook's docgen plugin, stylus) use the named exports. test-exclude 6 wraps `require('glob')` in `promisify()` at load, which fails against glob 14, so it moves to test-exclude 8 (same `TestExclude` API, used by babel-plugin-istanbul for Jest coverage). minimatch is deliberately not moved. Its two moderate advisories (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) are fixed only in minimatch 11, and 11 removes `makeRe()`, which Nx itself (project pattern matching in `nx run-many -p`, `nx release` tag matching) and Verdaccio call. Do not add a `minimatch` override to 11; keep the existing 7.4.8 and 9.0.7 entries. The advisories stay open until Nx and Verdaccio support minimatch 11. Result in the template: `pnpm audit` goes from 42 findings (2 critical, 16 high, 24 moderate) to 12 moderate, all of them the two minimatch advisories above; `pnpm audit --prod` from 26 (1 critical, 7 high, 18 moderate) to 10 moderate, the same two."
+        area: infra
+        affectedPaths:
+          - package.json
+          - apps/web/package.json
+          - libs/shared/apollo/package.json
+          - pnpm-lock.yaml
+          - apps/web/server.js
+          - apps/web/trust-proxy.js
+          - apps/web/trust-proxy.d.ts
+          - apps/web/tests/server-trust-proxy.spec.ts
+          - apps/web/tsconfig.spec.json
+        verification:
+          - grep -qE "set\\(['\"]trust proxy['\"]" apps/web/server.js
+          - pnpm exec nx test web --skip-nx-cache -- tests/server-trust-proxy.spec.ts
+          - pnpm audit --audit-level=high
+          - pnpm audit --prod --audit-level=high
+          - pnpm exec nx show projects -p 'api*'
+          - pnpm install --frozen-lockfile
+          - "! grep -qE \"^  '?(react-router@7\\.18\\.[0-4]|ws@8\\.2[12]\\.|cross-spawn@7\\.0\\.|websocket-driver@0\\.[0-7]\\.)\" pnpm-lock.yaml"
+          - pnpm typecheck
+          - pnpm lint
+          - pnpm exec nx build api --skip-nx-cache
+          - "pnpm exec nx run web:react-router:build --skip-nx-cache"
+          - pnpm exec nx run-many -t test --skip-nx-cache
+          - pnpm run nestled-doctor
+        agentHints:
+          - package.json and lockfiles are not mirrored by template promotion. Apply the bumps and overrides above to the project's own root package.json and app-level package.json files by hand, keep the project's other overrides and any newer versions it already has, then run `pnpm install` so the project's own lockfile re-resolves. Do not copy the template's pnpm-lock.yaml.
+          - Run `pnpm audit` first and work from the project's own findings. A project can have advisories the template does not (extra dependencies) or lack some (no Storybook, no webpack dev server). Apply the template's bumps and overrides that match; fix extra critical or high findings the same way (direct bump first, a scoped override only for a transitive); record anything left with a stated reason.
+          - "The `trust proxy` change is not optional. Copy apps/web/trust-proxy.js, trust-proxy.d.ts and tests/server-trust-proxy.spec.ts, list `trust-proxy.d.ts` in apps/web/tsconfig.spec.json's `include` (the typecheck gate refuses a TypeScript file no config checks), and add the import and the `app.set('trust proxy', ...)` line to the project's own web server entry (apps/web/server.js in the template) before any middleware. A project whose server already sets `trust proxy` keeps its value if it is at least 1 or `true`. If TRUST_PROXY_HOPS is set on the web service, check it is the number of proxies in front of the web app (Railway, Fly, Heroku: 1; Cloudflare in front of Railway still works with 1, since only the first X-Forwarded-Proto value is used). A project that serves the web app with `react-router-serve` instead of its own express server cannot set `trust proxy`; it lists its public host names in `allowedActionOrigins` in react-router.config.ts instead. After deploy, submit any form on the live site and confirm it does not answer 400."
+          - "If the project's own ES-module rollup or vite config imports `@rollup/plugin-commonjs` directly (`import commonjs from '@rollup/plugin-commonjs'`), glob 14 breaks that import. There is no patched glob 8 or 10 release, so scope the override instead of letting it reach that plugin: replace `\"glob@<14.0.6\": \"14.0.6\"` with entries for the other parents (`\"jest-config>glob\"`, `\"jest-runtime>glob\"`, `\"@jest/reporters>glob\"`, `\"stylus>glob\"`, `\"@joshwooding/vite-plugin-react-docgen-typescript>glob\"`: `\"14.0.6\"`), leave `@rollup/plugin-commonjs` on its glob 8, and record the remaining glob advisory with that reason. Loading the config (`node --input-type=module -e \"await import('./rollup.config.mjs')\"` or the vite build) proves it."
+          - "If the project has its own code or tooling that uses glob 7/8's callback API (`glob(pattern, cb)`), the glob override breaks it: scope the override to the affected parents (`\"jest-config>glob\": \"14.0.6\"`) and leave that caller on its version, recording the remaining advisory with the reason. Grep the project's own source for `require('glob')` before applying. Never override minimatch to 11 (see the intent)."
+          - The React Router packages are exact pins and must all be on the same version, including any app-level package.json. A project already on a later 7.18.x keeps it.
+          - A change to package.json or the lockfile can trigger an automatic deploy of every service that watches it. A project with a long-running worker confirms it is idle before merging and says which services the merge restarts.
+        applyAfter:
+          - 2026-12-08-node-24-lts
+        patch: patches/2026-12-08-dependency-security-refresh.diff
+      - id: 2026-12-08-pre-commit-gitleaks-fallback
+        title: The pre-commit secret scan says how to install gitleaks when it is missing, and works with a gitleaks older than 8.19
+        delivery: code-patch
+        intent: "Follow-up to 2026-11-09-precommit-and-session-hooks. `.githooks/pre-commit` ran `gitleaks git --pre-commit --staged`, a command added in gitleaks 8.19. With an older gitleaks on the PATH (an old Homebrew or distribution package) the command does not exist, the hook exited non-zero, and every commit was refused until gitleaks was upgraded. Without gitleaks the hook printed only that the scan was skipped, with no hint how to turn it on. Fix, in `.githooks/pre-commit` only: when `gitleaks git --help` fails, the hook runs `gitleaks protect --staged --redact --no-banner --verbose --log-level warn` (the pre-8.19 equivalent) instead. Both forms read `.gitleaks.toml` and `.gitleaksignore` at the repository root, and a finding still blocks the commit. When gitleaks is not installed, the hook prints one line, \"pre-commit: gitleaks is not installed, secret scan skipped (CI still runs it). Install: brew install gitleaks, or https://github.com/gitleaks/gitleaks#installing\", and lets the commit through; CI's gitleaks job remains the enforced scan. `scripts/pre-commit-hook.spec.mjs` gains tests for the missing, modern and pre-8.19 cases using a gitleaks stand-in, including a finding (the stand-in exits 1) that must fail the hook and refuse a real `git commit` in both the `git` and `protect` forms. Its test PATH now holds only links to the commands the hook runs, never a system directory, so a real gitleaks installed anywhere is not picked up. The template's dev docs (docs/dev/README.md, a dev-template-only file that needs no downstream action) describe the hook."
+        area: infra
+        affectedPaths:
+          - .githooks/pre-commit
+          - scripts/pre-commit-hook.spec.mjs
+        verification:
+          - node --test scripts/pre-commit-hook.spec.mjs
+          - git config core.hooksPath
+          - pnpm exec prettier --check .githooks scripts/pre-commit-hook.spec.mjs
+        skipIf:
+          - The project has no `.githooks/pre-commit` (it did not apply 2026-11-09-precommit-and-session-hooks); apply that note first, which now brings this version of the hook.
+          - "The project scans staged changes with gitleaks through another hook manager: record `superseded` if it already handles a missing or pre-8.19 gitleaks, otherwise make the same two changes there."
+        agentHints:
+          - Do not change `.gitleaks.toml` or `.gitleaksignore` for this note; the hook reads whatever the project already has. Keep the hook's executable bit (`git ls-files -s .githooks/pre-commit` shows 100755).
+          - If the project changed the hook's Prettier step, take only the gitleaks block and the header comment from the template's version.
+        applyAfter:
+          - 2026-11-09-precommit-and-session-hooks
+        patch: patches/2026-12-08-pre-commit-gitleaks-fallback.diff
+      - id: 2026-12-08-redact-secrets-in-logs
+        title: DEBUG_CONFIG no longer logs the cookie signing secret, and the API stops logging password reset tokens and whole JWT payloads
+        delivery: code-patch
+        intent: "Defect. With `DEBUG_CONFIG=true`, apps/api/src/main.ts logged `JSON.stringify(configService.cookie)`, and that object includes `secret`, the cookie signing secret (API_COOKIE_SECRET), so the secret went to the API's logs in plain text. Two other log lines in libs/api/custom/src/lib/plugins/auth/auth.service.ts logged what they should not: `resetPassword` logged the password reset token it was given, a credential, for an unknown token and for an expired one, and `signUser` logged the whole JWT payload (`Logger.log` with `JSON.stringify(payload)`) at info level on every sign-in. The payload's ids are not bearer credentials (the session id is a database id), but a token's payload is not log material, and anything added to it later would be logged too. Fix. New libs/api/config/src/lib/redact-config.ts exports `redactConfig(value)` from `@nestled-template/api/config` (the app's own config library alias). It returns a deep copy in which every string or object under a key matching /secret|password|passwd|^pass$|token|credential|dsn/i or /(api|private|encryption|signing|hmac)[-_]?key/i is replaced by '[set]' or '[unset]' (unset meaning undefined, null or ''; a number or boolean under such a key, such as `tokenTtlDays`, is a setting and is kept). This covers the template's own config: `api.cookie.secret`, `smtp.pass`, `twoFactor.encryptionKey` (which falls back to JWT_SECRET), the OAuth client secrets and the Turnstile secret key. In any string shaped like `scheme://user:password@host` the password becomes `***` (`postgres://user:***@host/db`), under any key. An object met a second time becomes '[circular]', so a circular structure cannot loop. The input is not changed. main.ts's DEBUG_CONFIG block now logs `JSON.stringify(redactConfig(configService.cookie))`, so the dump still shows the cookie name and options and whether the secret is set. `resetPassword` logs \"A password reset was attempted with an unknown or already used token\" and, for an expired one, the user id and expiry date, never the token. `signUser` logs only the claim names, at debug level. Any other debug dump of a config object should go through `redactConfig` the same way."
+        area: api
+        affectedPaths:
+          - libs/api/config/src/lib/redact-config.ts
+          - libs/api/config/src/lib/redact-config.spec.ts
+          - libs/api/config/src/index.ts
+          - apps/api/src/main.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.service.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+        verification:
+          - pnpm typecheck
+          - pnpm exec nx test config --skip-nx-cache
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - pnpm nestled-doctor
+          - "! grep -rnE \"JSON\\.stringify\\((this\\.)?configService\\.cookie\\)|reset token [$]\\{token\\}|PasswordResetToken [$]\\{token\\}|JWT payload before signing\" apps/api/src libs/api --include='*.ts'"
+        skipIf:
+          - "The app has no `DEBUG_CONFIG` block in apps/api/src/main.ts (or never logs the cookie config): record `not-applicable` for that part, and still check the auth service's reset token and JWT payload log lines."
+        agentHints:
+          - "Search the whole API for the same pattern, not only these lines: any `Logger`/`console` call that logs a config object, a JWT payload, a request's headers or body, or a token, code or secret value. Log an id, a claim name or '[set]' instead. Ids such as a token's database id (`tokenId`) are fine to log."
+          - If the app's config library is not `@nestled-template/api/config`, put `redactConfig` in whatever library main.ts already imports ConfigService from.
+          - The new specs set every secret the configuration reads to a known value, run `redactConfig` over the whole `configuration()` object and assert none of the values appears in the output; they also cover each key pattern, connection URLs, circular references and the cookie dump, and assert `Logger.warn` never receives the reset token. Port them with the code, and add the project's own secret settings to the full-config test's list.
+        patch: patches/2026-12-08-redact-secrets-in-logs.diff
+      - id: 2026-12-08-s3-signed-url-download
+        title: The S3 storage provider's signed URLs are download URLs (they were upload URLs), and every signed URL's lifetime is clamped to 60 seconds through 24 hours
+        delivery: code-patch
+        intent: "Defect. `S3StorageService.getSignedUrl` in libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts presigned a `PutObjectCommand`. `IStorageService.getSignedUrl` is meant to give temporary read access to a private file (the GCS provider signs a `read` action), and the storage plugin's `getSignedUrl` GraphQL query hands the URL to the browser, but with `STORAGE_PROVIDER=s3` the URL only accepted an upload: a browser GET of it failed with a signature error, and anyone holding it could overwrite the object until it expired. Fix. The provider now presigns a `GetObjectCommand` (imported from `@aws-sdk/client-s3`) with the same bucket, key and expiry. New libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts builds the provider with placeholder credentials and asserts the URL is for the object's key, carries the expiry and names the GetObject operation (`x-id=GetObject`). No network call is made. The lifetime is bounded too. The `getSignedUrl` GraphQL query passed the client's `expiresIn` straight to the provider, so a client could ask for a URL that lives for years: a permanent, unrevocable link to a private file. libs/api/custom/src/lib/plugins/storage/storage.service.ts now exports `clampSignedUrlExpiry(expiresIn)` and `StorageService.getSignedUrl` applies it before signing: 60 seconds minimum, 24 hours maximum, 1 hour when absent or not a finite number, fractions dropped. storage.service.spec.ts covers too long, too short, zero, negative, absent and null lifetimes."
+        area: api
+        affectedPaths:
+          - libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+          - libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.service.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
+        verification:
+          - pnpm typecheck
+          - pnpm exec nx test integrations --skip-nx-cache
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - grep -A3 "async getSignedUrl" libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts | grep -q "new GetObjectCommand"
+        skipIf:
+          - "The project has no S3 storage provider, or its `getSignedUrl` already signs a `GetObjectCommand`: record that part `not-applicable` or `superseded`, and still apply the expiry clamp if the project exposes signed URLs to clients."
+        agentHints:
+          - If the project added its own code that calls `getSignedUrl` on the S3 provider to get an UPLOAD URL (a direct browser upload), give that code its own method that presigns a `PutObjectCommand`, and keep `getSignedUrl` for reads.
+        patch: patches/2026-12-08-s3-signed-url-download.diff
