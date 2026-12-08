@@ -3,6 +3,7 @@ import { RouterContextProvider } from 'react-router'
 import compression from 'compression'
 import express from 'express'
 import morgan from 'morgan'
+import { trustProxyHops } from './trust-proxy.js'
 
 const BUILD_PATH = './build/server/index.js'
 const DEVELOPMENT = process.env.NODE_ENV === 'development'
@@ -10,6 +11,8 @@ const PORT = Number.parseInt(process.env.PORT || '3000')
 
 const app = express()
 
+// Without this, React Router refuses every action behind a TLS proxy: see trust-proxy.js.
+app.set('trust proxy', trustProxyHops(process.env.TRUST_PROXY_HOPS))
 app.use(compression())
 app.disable('x-powered-by')
 

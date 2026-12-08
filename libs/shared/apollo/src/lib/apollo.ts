@@ -773,7 +773,7 @@ function createLogLink(): ApolloLink {
 const SUBSCRIPTION_RETRY_BASE_MS = 2000
 const SUBSCRIPTION_RETRY_CAP_MS = 30000
 
-/** A number in [0, 1) from the platform CSPRNG (browsers and Node 22), for retry jitter. */
+/** A number in [0, 1) from the platform CSPRNG (browsers and Node 24), for retry jitter. */
 function randomUnit(): number {
   return globalThis.crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32
 }

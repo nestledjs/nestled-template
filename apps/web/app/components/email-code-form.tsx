@@ -34,7 +34,7 @@ export function EmailCodeForm({ mode, email, onVerified }: EmailCodeFormProps) {
   const loading = byAddress.loading || mine.loading
   const askEmail = mode === 'signed-out' && !email
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.SyntheticEvent<HTMLFormElement, SubmitEvent>) {
     event.preventDefault()
     setError(null)
     try {

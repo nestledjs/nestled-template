@@ -1585,9 +1585,24 @@ describe('AuthService', () => {
         passwordResetExpires: new Date(Date.now() - 1000), // Expired
       }
       mockData.user.findFirst.mockResolvedValue(mockUser as any)
+      const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => undefined)
       await expect(service.resetPassword(newPassword, token, {} as any)).rejects.toThrow(
         'Your password reset token has expired.',
       )
+      expect(warnSpy).toHaveBeenCalled()
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(token)
+      warnSpy.mockRestore()
+    })
+    it('never logs an unknown reset token', async () => {
+      const token = 'v2-unknown-token-do-not-log'
+      mockData.user.findFirst.mockResolvedValue(null)
+      const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => undefined)
+      await expect(service.resetPassword('NewPassword123!', token, {} as any)).rejects.toThrow(
+        'This token has been used or is invalid.',
+      )
+      expect(warnSpy).toHaveBeenCalled()
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(token)
+      warnSpy.mockRestore()
     })
     it('should reject reset when expiration is missing', async () => {
       const token = 'missing-expiration-token'

@@ -2,7 +2,7 @@ import 'dotenv/config' // Load environment variables before anything else
 import { BadRequestException, Logger, ValidationError, ValidationPipe } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { NestExpressApplication } from '@nestjs/platform-express'
-import { ConfigService } from '@nestled-template/api/config'
+import { ConfigService, redactConfig } from '@nestled-template/api/config'
 import cookieParser from 'cookie-parser'
 import { graphqlUploadExpress } from 'graphql-upload-minimal'
 import * as express from 'express'
@@ -165,7 +165,8 @@ async function bootstrap() {
 
   if (process.env['DEBUG_CONFIG'] === 'true') {
     Logger.debug(`CORS origins: ${JSON.stringify(origins)}`)
-    Logger.debug(`Cookie config: ${JSON.stringify(configService.cookie)}`)
+    // The cookie config carries the signing secret: redactConfig logs it as '[set]'/'[unset]'.
+    Logger.debug(`Cookie config: ${JSON.stringify(redactConfig(configService.cookie))}`)
   }
 
   app.enableCors({

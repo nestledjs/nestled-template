@@ -11,7 +11,7 @@
 # published on 127.0.0.1 only, so `host.docker.internal` reaches them with Docker Desktop but not
 # on Linux, where it is the bridge's address rather than the host's loopback.
 
-FROM node:22.23.4-slim
+FROM node:24.23.0-slim
 
 WORKDIR /workspace
 

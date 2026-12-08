@@ -4,8 +4,10 @@
 # 1. Prettier formats them and they are re-staged, so CI's tree-wide formatting gate
 #    (`prettier --check .`) never fails for a file committed from here. That gate is the most
 #    common reason a run goes red, each a full CI round trip for a one-second fix.
-# 2. gitleaks scans what is staged for secrets, when it is installed. CI's gitleaks job is the
-#    enforced layer; this one only catches a secret before it is in history at all.
+# 2. gitleaks scans what is staged for secrets, when it is installed (`gitleaks git --pre-commit
+#    --staged`, or `gitleaks protect --staged` before gitleaks 8.19). Without it the hook prints one
+#    line with install instructions and lets the commit through. CI's gitleaks job is the enforced
+#    layer; this one only catches a secret before it is in history at all.
 #
 # Wired up by package.json's `prepare` script (`git config core.hooksPath .githooks || true`) on
 # `pnpm install`. CI installs with --ignore-scripts and never runs it; a build without `.git`
@@ -53,10 +55,19 @@ else
 fi
 
 # The secret scan runs after formatting, on exactly what will be committed. gitleaks reads
-# .gitleaks.toml at the repository root. A finding blocks the commit: remove the secret from the
-# staged change (and rotate it if it was real). A false positive goes in .gitleaks.toml's allowlist.
+# .gitleaks.toml (and .gitleaksignore) at the repository root. A finding blocks the commit: remove
+# the secret from the staged change (and rotate it if it was real). A false positive goes in
+# .gitleaks.toml's allowlist.
+#
+# gitleaks 8.19 replaced `protect --staged` with `git --pre-commit --staged`; `protect` still works
+# there but is deprecated and hidden. An older gitleaks has no `git` command, so fall back to
+# `protect` rather than fail every commit until it is upgraded.
 if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks git --pre-commit --staged --redact --no-banner --verbose --log-level warn
+  if gitleaks git --help >/dev/null 2>&1; then
+    gitleaks git --pre-commit --staged --redact --no-banner --verbose --log-level warn
+  else
+    gitleaks protect --staged --redact --no-banner --verbose --log-level warn
+  fi
 else
-  echo "pre-commit: gitleaks is not installed; secret scan skipped (CI runs it)." >&2
+  echo "pre-commit: gitleaks is not installed, secret scan skipped (CI still runs it). Install: brew install gitleaks, or https://github.com/gitleaks/gitleaks#installing" >&2
 fi
