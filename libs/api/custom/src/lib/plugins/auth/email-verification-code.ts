@@ -53,10 +53,46 @@ export function hashVerificationCode(
   userId: string,
   email: string,
   code: string,
+  purpose: string = CODE_PURPOSE,
 ): string {
   return createHmac('sha256', secret)
-    .update(`${CODE_PURPOSE}:${userId}:${email}:${code}`)
+    .update(`${purpose}:${userId}:${email}:${code}`)
     .digest('base64url')
+}
+
+/**
+ * The purpose of the code that confirms a sensitive account change for an account with no
+ * password (see AuthService.requestAccountConfirmationCode). It is stored where the verification
+ * code is, so the two replace each other, but hashed for its own purpose and stored with a tag
+ * (see hashAccountConfirmationCode): a verification code never confirms a change, and a
+ * confirmation code never verifies an address.
+ */
+export const ACCOUNT_CONFIRMATION_CODE_PURPOSE = 'nestled-account-confirmation-code'
+
+// A verification code's stored form is bare base64url, which has no ':', so it never starts so.
+const ACCOUNT_CONFIRMATION_STORED_PREFIX = 'account-confirmation:'
+
+/**
+ * The stored form of a confirmation code: tagged, so each redemption path can tell which kind of
+ * code the account holds and leave the other kind alone. A wrong guess at the public
+ * verification form must not count against (and so use up) a stored confirmation code, nor the
+ * other way round.
+ */
+export function hashAccountConfirmationCode(
+  secret: string,
+  userId: string,
+  email: string,
+  code: string,
+): string {
+  return (
+    ACCOUNT_CONFIRMATION_STORED_PREFIX +
+    hashVerificationCode(secret, userId, email, code, ACCOUNT_CONFIRMATION_CODE_PURPOSE)
+  )
+}
+
+/** Whether a stored code hash is a confirmation code's (see hashAccountConfirmationCode). */
+export function isAccountConfirmationCodeHash(stored: string | null | undefined): boolean {
+  return !!stored && stored.startsWith(ACCOUNT_CONFIRMATION_STORED_PREFIX)
 }
 
 /** Constant-time comparison of two stored-form hashes. */

@@ -6,10 +6,13 @@ query ExportUserData {
   }
 }
 
-mutation DeleteUserAccount {
-  deleteUserAccount
+mutation DeleteUserAccount($confirmation: AccountConfirmationInput) {
+  deleteUserAccount(confirmation: $confirmation)
 }
 
-mutation TransferOrganizationOwnership($input: TransferOwnershipInput!) {
-  transferOrganizationOwnership(input: $input)
+mutation TransferOrganizationOwnership(
+  $input: TransferOwnershipInput!
+  $confirmation: AccountConfirmationInput
+) {
+  transferOrganizationOwnership(input: $input, confirmation: $confirmation)
 }

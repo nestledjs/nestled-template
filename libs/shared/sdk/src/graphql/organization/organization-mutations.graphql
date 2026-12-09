@@ -14,12 +14,20 @@ mutation userUpdateOrganization($input: UserUpdateOrganizationInput!) {
   }
 }
 
-mutation createOrganizationInvitation($input: CreateInvitationInput!) {
-  createOrganizationInvitation(input: $input)
+# `confirmation` is asked for only when the role is the organization's Owner role.
+mutation createOrganizationInvitation(
+  $input: CreateInvitationInput!
+  $confirmation: AccountConfirmationInput
+) {
+  createOrganizationInvitation(input: $input, confirmation: $confirmation)
 }
 
-mutation resendOrganizationInvitation($input: ResendInvitationInput!) {
-  resendOrganizationInvitation(input: $input)
+# `confirmation` is asked for only when the role is the organization's Owner role.
+mutation resendOrganizationInvitation(
+  $input: ResendInvitationInput!
+  $confirmation: AccountConfirmationInput
+) {
+  resendOrganizationInvitation(input: $input, confirmation: $confirmation)
 }
 
 mutation cancelOrganizationInvitation($input: CancelInvitationInput!) {
@@ -36,16 +44,24 @@ mutation rejectOrganizationInvitation($input: RejectInvitationInput!) {
   rejectOrganizationInvitation(input: $input)
 }
 
-mutation addOrganizationMember($input: AddOrganizationMemberInput!) {
-  addOrganizationMember(input: $input)
+# `confirmation` is asked for only when the role is the organization's Owner role.
+mutation addOrganizationMember(
+  $input: AddOrganizationMemberInput!
+  $confirmation: AccountConfirmationInput
+) {
+  addOrganizationMember(input: $input, confirmation: $confirmation)
 }
 
 mutation removeOrganizationMember($input: RemoveOrganizationMemberInput!) {
   removeOrganizationMember(input: $input)
 }
 
-mutation updateOrganizationMemberRole($input: UpdateMemberRoleInput!) {
-  updateOrganizationMemberRole(input: $input)
+# `confirmation` is asked for only when the role is the organization's Owner role.
+mutation updateOrganizationMemberRole(
+  $input: UpdateMemberRoleInput!
+  $confirmation: AccountConfirmationInput
+) {
+  updateOrganizationMemberRole(input: $input, confirmation: $confirmation)
 }
 
 mutation userCreateOrganizationRole($input: CreateOrganizationRoleInput!) {

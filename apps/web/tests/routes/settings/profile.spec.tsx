@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import ProfileSettings from '../../../app/routes/settings/profile'
@@ -36,6 +36,11 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
       __name: 'ResendVerificationEmail',
     },
     UploadUserAvatar: { kind: 'Document', definitions: [], __name: 'UploadUserAvatar' },
+    RequestAccountConfirmationCode: {
+      kind: 'Document',
+      definitions: [],
+      __name: 'RequestAccountConfirmationCode',
+    },
     RemoveUserAvatar: { kind: 'Document', definitions: [], __name: 'RemoveUserAvatar' },
   }
 })
@@ -48,8 +53,15 @@ vi.mock('@nestledjs/forms-core', () => ({
   },
 }))
 
+// The form library is stubbed: the spec submits values through `submitProfile`, and the stub
+// renders only the email-change confirmation, which is this page's own content.
+let submitProfile: (values: Record<string, unknown>) => Promise<void>
 vi.mock('@nestledjs/forms', () => ({
-  Form: () => <div data-testid="profile-form" />,
+  Form: ({ fields, submit }: any) => {
+    submitProfile = submit
+    const confirmation = fields.find((field: any) => field.key === 'emailChangeConfirmation')
+    return <div data-testid="profile-form">{confirmation?.content}</div>
+  },
 }))
 
 vi.mock('@nestled-template/shared/styles', () => ({
@@ -97,6 +109,7 @@ describe('ProfileSettings avatar handling', () => {
     createdAt: '2026-01-01T00:00:00.000Z',
     emails: [{ id: 'email-1', email: 'jane@example.com', primary: true, verified: true }],
     avatar: null,
+    hasPassword: true,
   }
 
   beforeEach(() => {
@@ -118,7 +131,7 @@ describe('ProfileSettings avatar handling', () => {
         RemoveUserAvatar: removeUserAvatar,
       }
 
-      return [mutations[document.__name ?? ''] ?? vi.fn()]
+      return [mutations[document.__name ?? ''] ?? vi.fn(), { loading: false }]
     })
 
     refetchQueries.mockResolvedValue(undefined)
@@ -180,6 +193,68 @@ describe('ProfileSettings avatar handling', () => {
     expect(cachedMe.me.avatar).toBeNull()
     expect(refetchQueries).toHaveBeenCalledWith({
       include: [expect.objectContaining({ __name: 'Me' })],
+    })
+  })
+
+  describe('changing the email address', () => {
+    const unchanged = { firstName: 'Jane', lastName: 'Doe', displayName: 'jane' }
+    const submit = (email: string) => act(() => submitProfile({ ...unchanged, email }))
+
+    beforeEach(() => {
+      changeEmail.mockResolvedValue({ data: { changeEmail: true } })
+    })
+
+    it('is not sent without the current password, and says what is missing', async () => {
+      render(<ProfileSettings />)
+
+      await submit('new@example.com')
+
+      expect(changeEmail).not.toHaveBeenCalled()
+      expect(updateMyProfile).not.toHaveBeenCalled()
+      expect(
+        screen.getByText('To change your email address, enter your current password.'),
+      ).toBeInTheDocument()
+    })
+
+    it('sends the current password with the new address', async () => {
+      render(<ProfileSettings />)
+      await userEvent.type(screen.getByLabelText(/current password/i), 'my-password')
+
+      await submit('new@example.com')
+
+      expect(changeEmail).toHaveBeenCalledWith({
+        variables: { input: { newEmail: 'new@example.com', currentPassword: 'my-password' } },
+      })
+      // The password does not stay in the form after it was used.
+      await waitFor(() => expect(screen.getByLabelText(/current password/i)).toHaveValue(''))
+    })
+
+    it('asks for no confirmation when the address is not changing', async () => {
+      render(<ProfileSettings />)
+
+      await submit('jane@example.com')
+
+      expect(changeEmail).not.toHaveBeenCalled()
+      expect(screen.getByText('Profile updated successfully!')).toBeInTheDocument()
+    })
+
+    it('confirms with an emailed code on an account that has no password', async () => {
+      mockUseReadQuery.mockReturnValue({ data: { me: { ...baseUser, hasPassword: false } } })
+      render(<ProfileSettings />)
+      expect(screen.queryByLabelText(/current password/i)).not.toBeInTheDocument()
+
+      await submit('new@example.com')
+      expect(changeEmail).not.toHaveBeenCalled()
+      expect(
+        screen.getByText('To change your email address, request a confirmation code and enter it.'),
+      ).toBeInTheDocument()
+
+      await userEvent.type(screen.getByLabelText(/confirmation code/i), '482913')
+      await submit('new@example.com')
+
+      expect(changeEmail).toHaveBeenCalledWith({
+        variables: { input: { newEmail: 'new@example.com', emailCode: '482913' } },
+      })
     })
   })
 })

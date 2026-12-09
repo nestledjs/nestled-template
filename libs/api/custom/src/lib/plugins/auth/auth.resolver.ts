@@ -1,4 +1,5 @@
 import { AuthService } from './auth.service'
+import { requireSignedInSession } from './signed-in-session'
 import { OAuthService } from './oauth.service'
 import { SessionService } from './session.service'
 import {
@@ -47,6 +48,7 @@ import {
   Verify2FAInput,
   OAuthProviderInfo,
   LinkOAuthInput,
+  AccountConfirmationInput,
   UnlinkOAuthInput,
   OAuthProvider,
   UserSessionOutput,
@@ -57,6 +59,7 @@ import {
   AuthStatus,
 } from './dto'
 import { ConfigService } from '@nestjs/config'
+import { ACCOUNT_CONFIRMATION_ARG, AccountConfirmationGuard } from './account-confirmation.guard'
 import { normalizeEmail } from './auth.helper'
 import { type AuthTokenClaims, isSessionCredential } from './auth-token-claims'
 
@@ -164,7 +167,14 @@ export class AuthResolver {
     return userToken
   }
 
+  // The second factor is a 6-digit code, so it is limited like the password step: per client IP
+  // and account here (the account the hand-off token names), and per pending sign-in, per account
+  // and per day in the service (see TwoFactorAttemptLimiter). Guards run once per field, so every
+  // aliased complete2FALogin in one document counts as its own attempt.
   @Mutation(() => UserToken, { nullable: true })
+  @UseGuards(GqlThrottlerGuard)
+  @SkipThrottle({ signup: true })
+  @LoginThrottle()
   @Public()
   async complete2FALogin(
     @Context() context: NestContextType,
@@ -394,6 +404,8 @@ export class AuthResolver {
     return userToken
   }
 
+  // Confirmed with the current password, or for an account with no password a code mailed to its
+  // current address (requestAccountConfirmationCode). The service limits the attempts per account.
   @Mutation(() => Boolean)
   @UseGuards(GqlAuthGuard)
   @Authenticated()
@@ -403,7 +415,25 @@ export class AuthResolver {
     @Args('input') input: ChangeEmailInput,
   ): Promise<boolean> {
     const sessionInfo = this.sessionService.extractSessionInfo(context.req)
-    return this.service.changeEmail(user.id, input.newEmail, sessionInfo)
+    return this.service.changeEmail(user.id, input.newEmail, sessionInfo, {
+      currentPassword: input.currentPassword,
+      emailCode: input.emailCode,
+    })
+  }
+
+  // Mails the signed-in account, when it has no password, the code that confirms one sensitive
+  // change (changeEmail, enable2FA, disable2FA). The recipient is the account's own current
+  // address; the service limits how many are sent.
+  @Mutation(() => Boolean)
+  @UseGuards(GqlAuthGuard)
+  @Authenticated()
+  async requestAccountConfirmationCode(
+    @CtxUser() user: User,
+    @Context() context: NestContextType,
+  ): Promise<boolean> {
+    // No code is mailed for a request that could not use one (AccountConfirmationGuard).
+    requireSignedInSession(user as User & { isEmulating?: boolean }, context, 'Requesting a code')
+    return this.service.requestAccountConfirmationCode(user.id)
   }
 
   @Mutation(() => User)
@@ -489,7 +519,10 @@ export class AuthResolver {
     @Args('input') input: Verify2FAInput,
   ): Promise<Enable2FAOutput> {
     const sessionInfo = this.sessionService.extractSessionInfo(context.req)
-    return this.service.enable2FA(user.id, input.code, sessionInfo)
+    return this.service.enable2FA(user.id, input.code, sessionInfo, {
+      currentPassword: input.currentPassword,
+      emailCode: input.emailCode,
+    })
   }
 
   @Mutation(() => Boolean)
@@ -538,23 +571,38 @@ export class AuthResolver {
     return providers
   }
 
+  // The four mutations under AccountConfirmationGuard would each let a borrowed session keep the
+  // account or hand it on, so each asks for the password (or the mailed code) first.
   @Mutation(() => Boolean)
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(GqlAuthGuard, AccountConfirmationGuard)
   @Authenticated()
   async linkOAuthAccount(
     @CtxUser() user: User,
     @Args('input') input: LinkOAuthInput,
+    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) _confirmation?: AccountConfirmationInput,
   ): Promise<boolean> {
-    await this.oauthService.linkOAuthAccount(user.id, input.provider, input.token)
+    await this.oauthService.linkOAuthAccount(
+      user.id,
+      input.provider,
+      input.token,
+      (user as User & { authGeneration?: number }).authGeneration,
+    )
+    const provider = input.provider === OAuthProvider.GOOGLE ? 'Google' : 'GitHub'
+    await this.service.sendAccountSecurityNotice(
+      user.id,
+      `A ${provider} account can now sign in to your account`,
+      `A ${provider} account was linked to your account, and can sign in to it from now on. If you did not do this, unlink it in your security settings and change your password.`,
+    )
     return true
   }
 
   @Mutation(() => Boolean)
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(GqlAuthGuard, AccountConfirmationGuard)
   @Authenticated()
   async unlinkOAuthAccount(
     @CtxUser() user: User,
     @Args('input') input: UnlinkOAuthInput,
+    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) _confirmation?: AccountConfirmationInput,
   ): Promise<boolean> {
     await this.oauthService.unlinkOAuthAccount(user.id, input.provider)
     return true
@@ -627,18 +675,22 @@ export class AuthResolver {
   }
 
   @Mutation(() => Boolean)
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(GqlAuthGuard, AccountConfirmationGuard)
   @Authenticated()
-  async deleteUserAccount(@CtxUser() user: User): Promise<boolean> {
+  async deleteUserAccount(
+    @CtxUser() user: User,
+    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) _confirmation?: AccountConfirmationInput,
+  ): Promise<boolean> {
     return this.service.deleteUserAccount(user.id)
   }
 
   @Mutation(() => Boolean)
-  @UseGuards(GqlAuthGuard)
+  @UseGuards(GqlAuthGuard, AccountConfirmationGuard)
   @Authenticated()
   async transferOrganizationOwnership(
     @CtxUser() user: User,
     @Args('input') input: TransferOwnershipInput,
+    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) _confirmation?: AccountConfirmationInput,
   ): Promise<boolean> {
     return this.service.transferOrganizationOwnership(
       user.id,

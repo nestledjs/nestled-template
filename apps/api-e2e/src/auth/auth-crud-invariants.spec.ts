@@ -185,7 +185,13 @@ describe('Administrative authentication records', () => {
       changeEmail(input: $input)
     }`,
       user,
-      { input: { newEmail: `fresh-${randomUUID()}@example.com` } },
+      {
+        input: {
+          newEmail: `fresh-${randomUUID()}@example.com`,
+          // registerUser's default password: the change is confirmed with it.
+          currentPassword: 'TestPassword123!',
+        },
+      },
     )
     expect(response.data.errors).toBeUndefined()
     const token = sql(

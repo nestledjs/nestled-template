@@ -16,7 +16,7 @@ const REGISTER = `mutation Register($input: RegisterInput!) {
 const LOGIN = `mutation Login($input: LoginInput!) { login(input: $input) { token } }`
 const MY_ORGANIZATIONS = `query { myOrganizations { id name } }`
 const ME = `query { me { id emailValidated emailVerificationPending } }`
-const GENERATE_TOKEN = `mutation Generate($input: GenerateApiTokenInput!) { generateApiToken(input: $input) { token } }`
+const GENERATE_TOKEN = `mutation Generate($input: GenerateApiTokenInput!, $confirmation: AccountConfirmationInput) { generateApiToken(input: $input, confirmation: $confirmation) { token } }`
 const INVITE = `mutation Invite($input: CreateInvitationInput!) { createOrganizationInvitation(input: $input) }`
 const REGISTER_INVITED = `mutation RegisterWithInvitation($input: RegisterWithInvitationInput!) {
   registerWithInvitation(input: $input) { token status email user { id } }
@@ -93,7 +93,10 @@ describe('with every switch at its default (verification optional)', () => {
       emailValidated: false,
       emailVerificationPending: false,
     })
-    const token = await as(api.client, session, GENERATE_TOKEN, { input: { name: 'defaults' } })
+    const token = await as(api.client, session, GENERATE_TOKEN, {
+      input: { name: 'defaults' },
+      confirmation: { currentPassword: user.password },
+    })
     expect(token.data.errors).toBeUndefined()
     const viaToken = await as(api.client, token.data.data.generateApiToken.token, MY_ORGANIZATIONS)
     expect(viaToken.data.errors).toBeUndefined()
@@ -118,8 +121,10 @@ describe('an invited account (REQUIRE_EMAIL_VERIFICATION on)', () => {
       createOrganizationInvitation: string
     }>(INVITE, inviter, { input: { organizationId, roleId, email: invitee.email } })
     expect(invited.data.errors).toBeUndefined()
-    // As on develop, the inviter is handed the invitation token: why the invitee starts unverified.
-    const invitationToken = invited.data.data.createOrganizationInvitation
+    // The mutation answers with the invitation id; the token is only in the mailed link.
+    const invitationToken = TestHelpers.invitationTokenFor(
+      invited.data.data.createOrganizationInvitation,
+    )
 
     const registered = await TestHelpers.graphql<{
       registerWithInvitation: { token: string | null; status: string; email: string }

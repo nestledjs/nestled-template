@@ -34,6 +34,13 @@ import {
   type OrganizationRolesQuery,
 } from '@nestled-template/shared/sdk'
 import { useReadQuery, useQuery, useMutation } from '@apollo/client/react'
+import {
+  AccountConfirmationFields,
+  type AccountConfirmationValue,
+  EMPTY_ACCOUNT_CONFIRMATION,
+  accountConfirmationInput,
+  isAccountConfirmationComplete,
+} from '../../components/account-confirmation'
 
 // Permission descriptions for display
 const permissionDescriptions: Record<string, string> = {
@@ -184,7 +191,22 @@ function getAssignableRoles(
   activeOrganizationMember: ActiveOrganizationMember | null | undefined,
 ) {
   if (isOwnerRole(activeOrganizationMember?.role?.name)) return roles
-  return roles.filter(role => !isOwnerRole(role.name))
+  // What the API accepts from anyone else: never Owner, and never a role holding a permission
+  // the caller lacks. Offering only those keeps the picker from proposing a refused choice.
+  const held = new Set(
+    (activeOrganizationMember?.role?.permissions ?? []).map(
+      permission => `${permission.subject}:${permission.action}`,
+    ),
+  )
+  const holdsEverything = held.has('all:manage')
+  return roles.filter(
+    role =>
+      !isOwnerRole(role.name) &&
+      (holdsEverything ||
+        (role.permissions ?? []).every(permission =>
+          held.has(`${permission.subject}:${permission.action}`),
+        )),
+  )
 }
 
 export const loader = apolloLoader()(({ preloadQuery }) => {
@@ -194,6 +216,87 @@ export const loader = apolloLoader()(({ preloadQuery }) => {
   const meQueryRef = preloadQuery<MeQuery>(Me)
   return { myOrganizationsQueryRef, meQueryRef }
 })
+
+type AccountConfirmationInput = ReturnType<typeof accountConfirmationInput>
+
+/**
+ * What an owner is asked before someone is made an Owner (by role change, invitation, or resending
+ * an Owner invitation): their password, or the mailed code. The API refuses the grant without it.
+ * `run` rejects when the API refuses; the message is shown here and the modal stays open.
+ */
+function OwnerGrantConfirmationModal({
+  message,
+  hasPassword,
+  run,
+  onClose,
+}: Readonly<{
+  message: string
+  hasPassword: boolean | null | undefined
+  run: (confirmation: AccountConfirmationInput) => Promise<void>
+  onClose: () => void
+}>) {
+  const [confirmation, setConfirmation] = useState<AccountConfirmationValue>(
+    EMPTY_ACCOUNT_CONFIRMATION,
+  )
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const complete = isAccountConfirmationComplete(hasPassword, confirmation)
+
+  async function handleSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!complete || busy) return
+    setError(null)
+    setBusy(true)
+    try {
+      await run(accountConfirmationInput(hasPassword, confirmation))
+    } catch (caught) {
+      setError((caught as Error)?.message ?? 'The change could not be confirmed')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <form
+        onSubmit={handleSubmit}
+        aria-label="Confirm granting the Owner role"
+        className="rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-6 shadow-xl max-w-md w-full"
+      >
+        <h3 className="text-lg font-semibold text-zinc-900 dark:text-white mb-2">
+          Confirm it is you
+        </h3>
+        <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-4">{message}</p>
+        {error && (
+          <p role="alert" className="mb-4 text-sm text-rose-600 dark:text-rose-400">
+            {error}
+          </p>
+        )}
+        <AccountConfirmationFields
+          hasPassword={hasPassword}
+          value={confirmation}
+          onChange={setConfirmation}
+          purpose="to grant the Owner role"
+        />
+        <div className="mt-6 flex gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 px-4 py-2 bg-zinc-200 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-lg text-sm font-medium hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!complete || busy}
+            className="flex-1 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
+          >
+            {busy ? 'Confirming…' : 'Grant Owner role'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
 
 export default function MembersSettings() {
   const loaderData = useLoaderData<typeof loader>()
@@ -214,6 +317,11 @@ export default function MembersSettings() {
     title: string
     message: string
     onConfirm: () => void
+  } | null>(null)
+  // Set while an owner is being asked to confirm a grant of the Owner role.
+  const [ownerGrant, setOwnerGrant] = useState<{
+    message: string
+    run: (confirmation: AccountConfirmationInput) => Promise<void>
   } | null>(null)
 
   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
@@ -256,6 +364,11 @@ export default function MembersSettings() {
   const invitations =
     invitationsData?.organizationInvitations?.filter(inv => inv.status === 'PENDING') || []
 
+  /** Whether this role is the organization's Owner role, which the API asks a confirmation for. */
+  function grantsOwner(roleId: string): boolean {
+    return isOwnerRole(roles.find(role => role.id === roleId)?.name)
+  }
+
   async function handleInviteMember(input: { email: string; roleId: string }) {
     setFormError(null)
     setFormSuccess(null)
@@ -264,28 +377,42 @@ export default function MembersSettings() {
       setFormError('No active organization selected')
       return
     }
+    const organizationId = activeOrganization.id
 
-    try {
+    const send = async (confirmation?: AccountConfirmationInput) => {
       await inviteMember({
         variables: {
-          input: {
-            organizationId: activeOrganization.id,
-            email: input.email,
-            roleId: input.roleId,
-          },
+          input: { organizationId, email: input.email, roleId: input.roleId },
+          ...(confirmation ? { confirmation } : {}),
         },
       })
-
+      setOwnerGrant(null)
       setFormSuccess('Invitation sent successfully!')
       setShowInviteForm(false)
       refetch()
       refetchInvitations()
+    }
+
+    if (grantsOwner(input.roleId)) {
+      setOwnerGrant({
+        message: `You are inviting ${input.email} as an Owner. Owners have full control of the organization.`,
+        run: send,
+      })
+      return
+    }
+
+    try {
+      await send()
     } catch (error) {
       setFormError((error as Error)?.message ?? 'Failed to send invitation')
     }
   }
 
-  async function handleResendInvitation(invitationId: string, email: string) {
+  async function handleResendInvitation(
+    invitationId: string,
+    email: string,
+    roleName?: string | null,
+  ) {
     setConfirmModal({
       isOpen: true,
       title: 'Resend Invitation',
@@ -300,17 +427,26 @@ export default function MembersSettings() {
           return
         }
 
-        try {
+        const send = async (confirmation?: AccountConfirmationInput) => {
           await resendInvitation({
-            variables: {
-              input: {
-                invitationId,
-              },
-            },
+            variables: { input: { invitationId }, ...(confirmation ? { confirmation } : {}) },
           })
-
+          setOwnerGrant(null)
           setFormSuccess(`Invitation resent to ${email}`)
           refetchInvitations()
+        }
+
+        // Resending an Owner invitation renews the offer of the Owner role.
+        if (isOwnerRole(roleName)) {
+          setOwnerGrant({
+            message: `You are renewing the invitation of ${email} as an Owner. Owners have full control of the organization.`,
+            run: send,
+          })
+          return
+        }
+
+        try {
+          await send()
         } catch (error) {
           setFormError((error as Error)?.message ?? 'Failed to resend invitation')
         }
@@ -394,22 +530,33 @@ export default function MembersSettings() {
       return
     }
 
-    try {
+    const organizationId = activeOrganization.id
+    const editingUserName =
+      [editingUser.firstName, editingUser.lastName].filter(Boolean).join(' ') || 'member'
+
+    const send = async (confirmation?: AccountConfirmationInput) => {
       await updateMemberRole({
         variables: {
-          input: {
-            organizationId: activeOrganization.id,
-            userId: editingUser.id,
-            roleId: newRoleId,
-          },
+          input: { organizationId, userId: editingUser.id, roleId: newRoleId },
+          ...(confirmation ? { confirmation } : {}),
         },
       })
-
-      const editingUserName =
-        [editingUser.firstName, editingUser.lastName].filter(Boolean).join(' ') || 'member'
+      setOwnerGrant(null)
       setFormSuccess(`Role updated successfully for ${editingUserName}`)
       setEditingMember(null)
       refetch()
+    }
+
+    if (grantsOwner(newRoleId)) {
+      setOwnerGrant({
+        message: `You are making ${editingUserName} an Owner. Owners have full control of the organization.`,
+        run: send,
+      })
+      return
+    }
+
+    try {
+      await send()
     } catch (error) {
       setFormError((error as Error)?.message ?? 'Failed to update member role')
     }
@@ -528,8 +675,17 @@ export default function MembersSettings() {
           </div>
         )}
 
+        {ownerGrant && (
+          <OwnerGrantConfirmationModal
+            message={ownerGrant.message}
+            hasPassword={user?.hasPassword}
+            run={ownerGrant.run}
+            onClose={() => setOwnerGrant(null)}
+          />
+        )}
+
         {/* Edit Member Role Modal */}
-        {editingMember && (
+        {editingMember && !ownerGrant && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
             <div className="rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-white/5 p-6 backdrop-blur shadow-xl max-w-md w-full">
               <div className="flex items-center gap-3 mb-4">
@@ -768,7 +924,13 @@ export default function MembersSettings() {
                     <RequirePermission permission="member:invite" fallback={null}>
                       <div className="flex items-center gap-1">
                         <button
-                          onClick={() => handleResendInvitation(invitation.id, invitation.email)}
+                          onClick={() =>
+                            handleResendInvitation(
+                              invitation.id,
+                              invitation.email,
+                              invitation.role?.name,
+                            )
+                          }
                           className="p-1.5 rounded text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-500/10"
                           title="Resend invitation"
                         >

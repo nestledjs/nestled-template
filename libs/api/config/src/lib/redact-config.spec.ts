@@ -7,6 +7,7 @@ const SECRET_ENV: Record<string, string> = {
   JWT_SECRET: 'jwt-secret-do-not-log',
   SMTP_PASS: 'smtp-pass-do-not-log',
   TWO_FACTOR_ENCRYPTION_KEY: 'two-factor-key-do-not-log',
+  TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: 'previous-two-factor-key-do-not-log',
   GOOGLE_OAUTH_CLIENT_SECRET: 'google-secret-do-not-log',
   GITHUB_OAUTH_CLIENT_SECRET: 'github-secret-do-not-log',
   TURNSTILE_SECRET_KEY: 'turnstile-secret-do-not-log',

@@ -33,7 +33,12 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
   return {
     ...actual,
     Me: { kind: 'Document', definitions: [] },
-    DeleteUserAccount: { kind: 'Document', definitions: [] },
+    DeleteUserAccount: { kind: 'Document', definitions: [], name: 'DeleteUserAccount' },
+    RequestAccountConfirmationCode: {
+      kind: 'Document',
+      definitions: [],
+      name: 'RequestAccountConfirmationCode',
+    },
     ExportUserData: { kind: 'Document', definitions: [] },
     ResendVerificationEmail: { kind: 'Document', definitions: [] },
     MyOrganizationsWithMembers: { kind: 'Document', definitions: [] },
@@ -46,10 +51,15 @@ vi.mock('@nestled-template/web', async () => {
   const actual = await vi.importActual('@nestled-template/web')
   return {
     ...actual,
-    TransferOwnershipModal: ({ isOpen, onClose }: any) =>
+    TransferOwnershipModal: ({ isOpen, onClose, confirmation }: any) =>
       isOpen ? (
-        <div data-testid="transfer-modal">
+        <div
+          data-testid="transfer-modal"
+          data-confirmed={String(confirmation?.complete)}
+          data-confirmation={JSON.stringify(confirmation?.input)}
+        >
           <h3>Transfer Ownership Modal</h3>
+          {confirmation?.fields}
           <button onClick={onClose}>Close Modal</button>
         </div>
       ) : null,
@@ -60,6 +70,7 @@ describe('AccountSettings', () => {
   const mockDeleteAccount = vi.fn()
   const mockExportUserData = vi.fn()
   const mockResendVerificationEmail = vi.fn()
+  const mockRequestCode = vi.fn()
 
   const mockUser = {
     id: 'user-1',
@@ -70,6 +81,7 @@ describe('AccountSettings', () => {
     createdAt: '2024-01-01T00:00:00Z',
     updatedAt: '2024-01-15T00:00:00Z',
     isSuperAdmin: false,
+    hasPassword: true as boolean,
   }
 
   beforeEach(() => {
@@ -109,17 +121,16 @@ describe('AccountSettings', () => {
       }
     })
 
-    // Mock useMutation - will be called twice (DeleteUserAccount, ResendVerificationEmail)
-    let mutationCallCount = 0
-    mockUseMutation.mockImplementation(() => {
-      mutationCallCount++
-      if (mutationCallCount % 2 === 1) {
-        // Odd calls: DeleteUserAccount
-        return [mockDeleteAccount, { loading: false }]
+    // By document: DeleteUserAccount, the confirmation code of the delete form, and the
+    // verification email resend.
+    mockUseMutation.mockImplementation((document: { name?: string }) => {
+      if (document?.name === 'DeleteUserAccount') return [mockDeleteAccount, { loading: false }]
+      if (document?.name === 'RequestAccountConfirmationCode') {
+        return [mockRequestCode, { loading: false }]
       }
-      // Even calls: ResendVerificationEmail
       return [mockResendVerificationEmail, { loading: false }]
     })
+    mockUser.hasPassword = true
 
     // Mock useLazyQuery for ExportUserData
     mockUseLazyQuery.mockReturnValue([mockExportUserData, { loading: false }])
@@ -268,6 +279,51 @@ describe('AccountSettings', () => {
     })
   })
 
+  describe('Transfer Ownership confirmation', () => {
+    it('hands the modal the password step, and what was typed', async () => {
+      const user = userEvent.setup()
+      renderWithRouter()
+      await user.click(screen.getByRole('button', { name: /transfer ownership/i }))
+      const modal = screen.getByTestId('transfer-modal')
+      expect(modal).toHaveAttribute('data-confirmed', 'false')
+
+      await user.type(screen.getByLabelText(/current password/i), 'MyPassword123!')
+
+      expect(modal).toHaveAttribute('data-confirmed', 'true')
+      expect(modal).toHaveAttribute(
+        'data-confirmation',
+        JSON.stringify({ currentPassword: 'MyPassword123!' }),
+      )
+    })
+
+    it('forgets what was typed when the modal is closed', async () => {
+      const user = userEvent.setup()
+      renderWithRouter()
+      await user.click(screen.getByRole('button', { name: /transfer ownership/i }))
+      await user.type(screen.getByLabelText(/current password/i), 'MyPassword123!')
+      await user.click(screen.getByRole('button', { name: /close modal/i }))
+
+      await user.click(screen.getByRole('button', { name: /transfer ownership/i }))
+
+      expect(screen.getByLabelText(/current password/i)).toHaveValue('')
+    })
+
+    it('hands an account with no password the mailed-code step', async () => {
+      const user = userEvent.setup()
+      mockUser.hasPassword = false
+      renderWithRouter()
+      await user.click(screen.getByRole('button', { name: /transfer ownership/i }))
+
+      expect(screen.queryByLabelText(/current password/i)).not.toBeInTheDocument()
+      await user.type(screen.getByLabelText(/confirmation code/i), '482913')
+
+      expect(screen.getByTestId('transfer-modal')).toHaveAttribute(
+        'data-confirmation',
+        JSON.stringify({ emailCode: '482913' }),
+      )
+    })
+  })
+
   describe('Delete Account', () => {
     it('should have delete account button', () => {
       renderWithRouter()
@@ -287,7 +343,7 @@ describe('AccountSettings', () => {
       expect(screen.getByPlaceholderText(/type delete to confirm/i)).toBeInTheDocument()
     })
 
-    it('should require DELETE text to enable confirm button', async () => {
+    it('should require DELETE text and the current password to enable confirm button', async () => {
       const user = userEvent.setup()
 
       renderWithRouter()
@@ -300,8 +356,33 @@ describe('AccountSettings', () => {
 
       const input = screen.getByPlaceholderText(/type delete to confirm/i)
       await user.type(input, 'DELETE')
+      // DELETE alone is not enough: the API asks who is deleting the account.
+      expect(confirmButton).toBeDisabled()
+
+      await user.type(screen.getByLabelText(/current password/i), 'MyPassword123!')
 
       expect(confirmButton).not.toBeDisabled()
+    })
+
+    it('should ask an account with no password for a code mailed to it', async () => {
+      const user = userEvent.setup()
+      mockUser.hasPassword = false
+      mockRequestCode.mockResolvedValue({ data: { requestAccountConfirmationCode: true } })
+      mockDeleteAccount.mockResolvedValue({ data: { deleteUserAccount: true } })
+
+      renderWithRouter()
+
+      await user.click(screen.getByRole('button', { name: /delete my account/i }))
+      await user.type(screen.getByPlaceholderText(/type delete to confirm/i), 'DELETE')
+      expect(screen.queryByLabelText(/current password/i)).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /email me a code/i }))
+      expect(mockRequestCode).toHaveBeenCalled()
+      await user.type(screen.getByLabelText(/confirmation code/i), '482913')
+      await user.click(screen.getByRole('button', { name: /i understand, delete my account/i }))
+
+      expect(mockDeleteAccount).toHaveBeenCalledWith({
+        variables: { confirmation: { emailCode: '482913' } },
+      })
     })
 
     it('should cancel delete confirmation and clear the typed value', async () => {
@@ -326,9 +407,12 @@ describe('AccountSettings', () => {
 
       await user.click(screen.getByRole('button', { name: /delete my account/i }))
       await user.type(screen.getByPlaceholderText(/type delete to confirm/i), 'DELETE')
+      await user.type(screen.getByLabelText(/current password/i), 'MyPassword123!')
       await user.click(screen.getByRole('button', { name: /i understand, delete my account/i }))
 
-      expect(mockDeleteAccount).toHaveBeenCalled()
+      expect(mockDeleteAccount).toHaveBeenCalledWith({
+        variables: { confirmation: { currentPassword: 'MyPassword123!' } },
+      })
       expect(global.alert).toHaveBeenCalledWith(
         'Your account has been deleted. You will be logged out now.',
       )
@@ -343,10 +427,14 @@ describe('AccountSettings', () => {
 
       await user.click(screen.getByRole('button', { name: /delete my account/i }))
       await user.type(screen.getByPlaceholderText(/type delete to confirm/i), 'DELETE')
+      await user.type(screen.getByLabelText(/current password/i), 'MyPassword123!')
       await user.click(screen.getByRole('button', { name: /i understand, delete my account/i }))
 
       expect(global.alert).toHaveBeenCalledWith('Failed to delete account: Delete failed')
       expect(screen.queryByPlaceholderText(/type delete to confirm/i)).not.toBeInTheDocument()
+      // The typed password does not outlive the failed attempt.
+      await user.click(screen.getByRole('button', { name: /delete my account/i }))
+      expect(screen.getByLabelText(/current password/i)).toHaveValue('')
     })
   })
 })

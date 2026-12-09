@@ -1,0 +1,43 @@
+# What a container build must never copy into an image: secrets and local-only data.
+#
+# Docker does not read .gitignore. Without this file `COPY . .` (.dev/Dockerfile) puts the local
+# `.env`, the whole git history and the development databases' data directories into a layer,
+# where anyone who can pull the image reads them.
+#
+# RAILWAY READS THIS FILE TOO: Railpack leaves out of the api and web builds whatever matches
+# here. So it lists only what is secret or exists on a developer's machine alone, by exact path
+# where it can. Nothing the build or the running app needs may match: before adding a pattern,
+# list the tracked files it would remove (`git ls-files -ci --exclude-from=.dockerignore` must
+# print nothing). scripts/dockerignore.spec.mjs checks both.
+
+# Environment files. `.env.example` holds no secret and stays.
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Key material and service-account credentials (GCS_KEY_FILE in .env.example)
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/service-account.json
+**/service-account-*.json
+**/*-service-account.json
+
+# Local-only settings (all gitignored)
+.nestled-local
+.claude/settings.local.json
+.cursor/mcp.json
+
+# Git history
+.git
+
+# The development containers' data: Postgres, the test Postgres and Redis (.dev/docker-compose.yml)
+.dev/tmp
+
+# Installed dependencies: every build installs its own
+node_modules
+**/node_modules

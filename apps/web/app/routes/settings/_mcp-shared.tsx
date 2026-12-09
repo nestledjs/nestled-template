@@ -2,7 +2,14 @@ import { useState } from 'react'
 import type { SyntheticEvent } from 'react'
 import { ClipboardIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { CheckIcon } from '@heroicons/react/24/solid'
-import { ApiTokenStatus } from '@nestled-template/shared/sdk'
+import { ApiTokenStatus, type AccountConfirmationInput } from '@nestled-template/shared/sdk'
+import {
+  AccountConfirmationFields,
+  type AccountConfirmationValue,
+  EMPTY_ACCOUNT_CONFIRMATION,
+  accountConfirmationInput,
+  isAccountConfirmationComplete,
+} from '../../components/account-confirmation'
 
 /** The API origin from a configured API URL, which may end in `/graphql` or `/api`. */
 export function toApiBase(apiUrl: string | undefined): string {
@@ -236,10 +243,12 @@ export function CreateTokenModal({
   placeholder,
   submitLabel,
   loadingLabel,
+  hasPassword,
 }: Readonly<{
   isOpen: boolean
   onClose: () => void
-  onSubmit: (name: string) => void
+  /** `confirmation` is the password or mailed code the API asks for before it issues a token. */
+  onSubmit: (name: string, confirmation: AccountConfirmationInput) => void
   generating: boolean
   error: string | null
   title: string
@@ -247,19 +256,27 @@ export function CreateTokenModal({
   placeholder: string
   submitLabel: string
   loadingLabel: string
+  /** From the signed-in user: an account with no password confirms with a mailed code. */
+  hasPassword: boolean | null | undefined
 }>) {
   const [name, setName] = useState('')
+  const [confirmation, setConfirmation] = useState<AccountConfirmationValue>(
+    EMPTY_ACCOUNT_CONFIRMATION,
+  )
+  const confirmed = isAccountConfirmationComplete(hasPassword, confirmation)
 
   function handleSubmit(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
     event.preventDefault()
     const trimmed = name.trim()
-    if (!trimmed) return
-    onSubmit(trimmed)
+    if (!trimmed || !confirmed) return
+    onSubmit(trimmed, accountConfirmationInput(hasPassword, confirmation))
     setName('')
+    setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
   }
 
   function handleClose() {
     setName('')
+    setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
     onClose()
   }
 
@@ -292,10 +309,18 @@ export function CreateTokenModal({
             autoFocus
             className="w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-zinc-900 focus:ring-2 focus:ring-emerald-500 dark:border-white/10 dark:bg-zinc-800 dark:text-white"
           />
+          <div className="mt-4">
+            <AccountConfirmationFields
+              hasPassword={hasPassword}
+              value={confirmation}
+              onChange={setConfirmation}
+              purpose="to create this token"
+            />
+          </div>
           <div className="mt-6 flex gap-3">
             <button
               type="submit"
-              disabled={generating || !name.trim()}
+              disabled={generating || !name.trim() || !confirmed}
               className="flex-1 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:bg-emerald-300"
             >
               {generating ? loadingLabel : submitLabel}

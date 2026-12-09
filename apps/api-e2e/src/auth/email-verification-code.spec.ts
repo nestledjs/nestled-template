@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AxiosInstance } from 'axios'
 import { TestHelpers } from '../support/test-helpers'
-import { UserFactory } from '../support/factories/user.factory'
+import { DEFAULT_TEST_PASSWORD, UserFactory } from '../support/factories/user.factory'
 import { startExtraApi, type ExtraApi } from '../support/extra-api'
 import { sql } from '../support/test-db'
 import { verificationCodeHash } from '../support/verification'
@@ -14,7 +14,9 @@ import { verificationCodeHash } from '../support/verification'
 const CODE = '482913'
 const VERIFY_CODE = `mutation VerifyEmailCode($input: VerifyEmailCodeInput!) { verifyEmailCode(input: $input) }`
 const VERIFY_MY_CODE = `mutation VerifyMyEmailCode($code: String!) { verifyMyEmailCode(code: $code) { id emailValidated } }`
-const GENERATE_TOKEN = `mutation Generate($input: GenerateApiTokenInput!) { generateApiToken(input: $input) { token } }`
+const GENERATE_TOKEN = `mutation Generate($input: GenerateApiTokenInput!, $confirmation: AccountConfirmationInput) { generateApiToken(input: $input, confirmation: $confirmation) { token } }`
+// Issuing a token asks for the account's password.
+const CONFIRMED = { confirmation: { currentPassword: DEFAULT_TEST_PASSWORD } }
 const INVITE = `mutation Invite($input: CreateInvitationInput!) { createOrganizationInvitation(input: $input) }`
 const REGISTER = `mutation Register($input: RegisterInput!) { register(input: $input) { token status user { id } } }`
 
@@ -172,7 +174,10 @@ describe('VERIFY_BEFORE_SENSITIVE_ACTIONS', () => {
   it('on: an unverified account may sign in, but not invite or mint tokens until it verifies', async () => {
     const user = await registerOn(gateOn.client)
 
-    const token = await as(gateOn.client, user.token, GENERATE_TOKEN, { input: { name: 'gate' } })
+    const token = await as(gateOn.client, user.token, GENERATE_TOKEN, {
+      input: { name: 'gate' },
+      ...CONFIRMED,
+    })
     expect(codes(token.data.errors)).toContain('EMAIL_VERIFICATION_REQUIRED_FOR_ACTION')
     const invite = await as(gateOn.client, user.token, INVITE, inviteInput(user.id))
     expect(codes(invite.data.errors)).toContain('EMAIL_VERIFICATION_REQUIRED_FOR_ACTION')
@@ -190,7 +195,10 @@ describe('VERIFY_BEFORE_SENSITIVE_ACTIONS', () => {
     })
     expect(isVerified(user.id)).toBe(true)
 
-    const after = await as(gateOn.client, user.token, GENERATE_TOKEN, { input: { name: 'gate' } })
+    const after = await as(gateOn.client, user.token, GENERATE_TOKEN, {
+      input: { name: 'gate' },
+      ...CONFIRMED,
+    })
     expect(after.data.errors).toBeUndefined()
     expect(after.data.data.generateApiToken.token).toBeTruthy()
   })
@@ -213,7 +221,10 @@ describe('VERIFY_BEFORE_SENSITIVE_ACTIONS', () => {
 
   it('off (the default): an unverified account invites and mints tokens as before', async () => {
     const user = await registerOn(gateOff.client)
-    const token = await as(gateOff.client, user.token, GENERATE_TOKEN, { input: { name: 'gate' } })
+    const token = await as(gateOff.client, user.token, GENERATE_TOKEN, {
+      input: { name: 'gate' },
+      ...CONFIRMED,
+    })
     expect(token.data.errors).toBeUndefined()
     expect(token.data.data.generateApiToken.token).toBeTruthy()
     const invite = await as(gateOff.client, user.token, INVITE, inviteInput(user.id))

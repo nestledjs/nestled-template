@@ -8,6 +8,7 @@ import {
   hashBackupCode,
 } from './twofa.helper'
 import * as speakeasy from 'speakeasy'
+import { createCipheriv, randomBytes } from 'node:crypto'
 describe('2FA Helper Functions', () => {
   describe('generate2FASecret', () => {
     it('should generate a valid 2FA secret with issuer and email', () => {
@@ -144,6 +145,37 @@ describe('2FA Helper Functions', () => {
       expect(() => {
         decryptSecret(encrypted, wrongKey)
       }).toThrow()
+    })
+    it('still decrypts a secret stored before the tag length was pinned', () => {
+      // As earlier releases wrote it: no authTagLength option, which gives a 16-byte tag.
+      const encryptionKey = 'an-encryption-key-of-this-test'
+      const key = Buffer.from(encryptionKey.slice(0, 32).padEnd(32, '0'))
+      const iv = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', key, iv)
+      const body = Buffer.concat([cipher.update('JBSWY3DPEHPK3PXP', 'utf8'), cipher.final()])
+      const stored = [iv, cipher.getAuthTag(), body].map(part => part.toString('hex')).join(':')
+
+      expect(cipher.getAuthTag()).toHaveLength(16)
+      expect(decryptSecret(stored, encryptionKey)).toBe('JBSWY3DPEHPK3PXP')
+    })
+    it('rejects a stored value whose authentication tag is not 16 bytes', () => {
+      const encryptionKey = 'an-encryption-key-of-this-test'
+      const [iv, tag, body] = encryptSecret('JBSWY3DPEHPK3PXP', encryptionKey).split(':')
+
+      // Each of these is the start of the genuine tag, at a length GCM itself allows.
+      for (const hexLength of [8, 16, 24, 30]) {
+        expect(() =>
+          decryptSecret([iv, tag.slice(0, hexLength), body].join(':'), encryptionKey),
+        ).toThrow(/authentication tag/)
+      }
+      for (const wrong of ['', `${tag}00`, `${tag.slice(0, 30)}zz`]) {
+        expect(() => decryptSecret([iv, wrong, body].join(':'), encryptionKey)).toThrow(
+          /authentication tag/,
+        )
+      }
+      expect(decryptSecret([iv, tag.toUpperCase(), body].join(':'), encryptionKey)).toBe(
+        'JBSWY3DPEHPK3PXP',
+      )
     })
     it('should handle encryption key padding correctly', () => {
       const secret = 'JBSWY3DPEHPK3PXP'

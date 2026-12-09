@@ -54,6 +54,9 @@ export function generateBackupCodes(count = 10): string[] {
   return codes
 }
 
+const GCM_TAG_BYTES = 16
+const GCM_TAG_HEX = /^[0-9a-f]{32}$/i
+
 /**
  * Encrypt a 2FA secret for storage using AES-256-GCM (authenticated encryption).
  * Output format: <12-byte iv hex>:<16-byte auth tag hex>:<ciphertext hex>
@@ -61,7 +64,7 @@ export function generateBackupCodes(count = 10): string[] {
 export function encryptSecret(secret: string, encryptionKey: string): string {
   const key = Buffer.from(encryptionKey.slice(0, 32).padEnd(32, '0'))
   const iv = randomBytes(12) // GCM standard: 96-bit IV
-  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES })
   const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()])
   const authTag = cipher.getAuthTag()
   return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`
@@ -78,7 +81,14 @@ export function decryptSecret(encryptedSecret: string, encryptionKey: string): s
   if (parts.length === 3) {
     // GCM format: iv(24 hex):authTag(32 hex):ciphertext
     const [ivHex, authTagHex, ciphertextHex] = parts
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'))
+    // A shorter tag is a valid GCM tag to Node unless the length is pinned, and each byte cut
+    // makes a forged value 256 times easier to pass off. Every stored tag is 16 bytes.
+    if (!GCM_TAG_HEX.test(authTagHex)) {
+      throw new Error('Stored 2FA secret has an authentication tag of the wrong length')
+    }
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'), {
+      authTagLength: GCM_TAG_BYTES,
+    })
     decipher.setAuthTag(Buffer.from(authTagHex, 'hex'))
     return Buffer.concat([
       decipher.update(Buffer.from(ciphertextHex, 'hex')),

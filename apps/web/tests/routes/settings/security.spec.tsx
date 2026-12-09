@@ -40,6 +40,11 @@ vi.mock('@nestled-template/shared/sdk', () => ({
   InvalidateSession: { kind: 'Document', definitions: [], __name: 'InvalidateSession' },
   Me: { kind: 'Document', definitions: [], __name: 'Me' },
   MySecurityEvents: { kind: 'Document', definitions: [], __name: 'MySecurityEvents' },
+  RequestAccountConfirmationCode: {
+    kind: 'Document',
+    definitions: [],
+    __name: 'RequestAccountConfirmationCode',
+  },
   Setup2Fa: { kind: 'Document', definitions: [], __name: 'Setup2Fa' },
 }))
 
@@ -92,10 +97,12 @@ describe('SecuritySettings', () => {
   const setup2FA = vi.fn()
   const enable2FA = vi.fn()
   const disable2FA = vi.fn()
+  const requestConfirmationCode = vi.fn()
 
   const user = {
     id: 'user-1',
     twoFactorEnabled: false,
+    hasPassword: true,
   }
 
   const sessions = [
@@ -134,6 +141,7 @@ describe('SecuritySettings', () => {
       data: { enable2FA: { success: true, backupCodes: ['code-1', 'code-2'] } },
     })
     disable2FA.mockResolvedValue({ data: { disable2FA: true } })
+    requestConfirmationCode.mockResolvedValue({ data: { requestAccountConfirmationCode: true } })
 
     useMutation.mockImplementation((document: { __name?: string }) => {
       const mutations: Record<string, unknown> = {
@@ -143,8 +151,9 @@ describe('SecuritySettings', () => {
         Setup2Fa: setup2FA,
         Enable2Fa: enable2FA,
         Disable2Fa: disable2FA,
+        RequestAccountConfirmationCode: requestConfirmationCode,
       }
-      return [mutations[document.__name ?? ''] ?? vi.fn()]
+      return [mutations[document.__name ?? ''] ?? vi.fn(), { loading: false }]
     })
 
     globalThis.confirm = vi.fn().mockReturnValue(true)
@@ -157,8 +166,8 @@ describe('SecuritySettings', () => {
     URL.createObjectURL = vi.fn(() => 'blob:backup-codes')
   })
 
-  function renderPage(twoFactorEnabled = false) {
-    const activeUser = { ...user, twoFactorEnabled }
+  function renderPage(twoFactorEnabled = false, hasPassword: boolean | null = true) {
+    const activeUser = { ...user, twoFactorEnabled, hasPassword }
     useReadQuery.mockReset()
     useReadQuery.mockImplementation(queryRef => {
       if (queryRef === 'me-query') return { data: { me: activeUser } }
@@ -234,9 +243,14 @@ describe('SecuritySettings', () => {
     await user.type(codeInput, 'abc1234567')
     expect(codeInput).toHaveValue('123456')
 
+    // The authenticator code alone does not enable it: the account is confirmed too.
+    expect(screen.getByRole('button', { name: 'Verify and Enable' })).toBeDisabled()
+    expect(enable2FA).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText(/current password/i), 'old-password')
+
     await user.click(screen.getByRole('button', { name: 'Verify and Enable' }))
     expect(enable2FA).toHaveBeenCalledWith({
-      variables: { input: { code: '123456' } },
+      variables: { input: { code: '123456', currentPassword: 'old-password' } },
       refetchQueries: [{ query: expect.any(Object) }],
     })
 
@@ -255,7 +269,7 @@ describe('SecuritySettings', () => {
     renderPage(true)
 
     await user.click(screen.getByRole('button', { name: 'Disable 2FA' }))
-    const passwordInput = screen.getByLabelText(/password to confirm/i)
+    const passwordInput = screen.getByLabelText(/current password, to confirm/i)
     await user.type(passwordInput, 'old-password')
     await user.click(screen.getAllByRole('button', { name: 'Disable 2FA' })[1])
 
@@ -263,5 +277,75 @@ describe('SecuritySettings', () => {
       variables: { input: { password: 'old-password' } },
       refetchQueries: [{ query: expect.any(Object) }],
     })
+  })
+
+  describe('for an account with no password (it signs in through a provider)', () => {
+    it('explains how to set a password instead of showing a form that cannot work', () => {
+      renderPage(false, false)
+
+      expect(
+        screen.queryByRole('button', { name: 'Submit valid password' }),
+      ).not.toBeInTheDocument()
+      expect(screen.getByText(/has no password/i)).toBeInTheDocument()
+    })
+
+    it('enables 2FA with a code emailed to the current address', async () => {
+      const user = userEvent.setup()
+      renderPage(false, false)
+
+      await user.click(screen.getByRole('button', { name: 'Enable 2FA' }))
+      await user.type(await screen.findByLabelText(/6-digit code/i), '123456')
+      expect(screen.queryByLabelText(/current password/i)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Verify and Enable' })).toBeDisabled()
+
+      await user.click(screen.getByRole('button', { name: 'Email me a code' }))
+      expect(requestConfirmationCode).toHaveBeenCalledTimes(1)
+      expect(await screen.findByRole('status')).toHaveTextContent(/emailed a 6-digit code/i)
+      await user.type(screen.getByLabelText(/confirmation code/i), '48 29-13')
+
+      await user.click(screen.getByRole('button', { name: 'Verify and Enable' }))
+      expect(enable2FA).toHaveBeenCalledWith({
+        variables: { input: { code: '123456', emailCode: '482913' } },
+        refetchQueries: [{ query: expect.any(Object) }],
+      })
+    })
+
+    it('disables 2FA with the emailed code, sending no password', async () => {
+      const user = userEvent.setup()
+      renderPage(true, false)
+
+      await user.click(screen.getByRole('button', { name: 'Disable 2FA' }))
+      expect(screen.getAllByRole('button', { name: 'Disable 2FA' })[1]).toBeDisabled()
+      await user.type(screen.getByLabelText(/confirmation code/i), '482913')
+      await user.click(screen.getAllByRole('button', { name: 'Disable 2FA' })[1])
+
+      expect(disable2FA).toHaveBeenCalledWith({
+        variables: { input: { emailCode: '482913' } },
+        refetchQueries: [{ query: expect.any(Object) }],
+      })
+    })
+
+    it('says so when the code cannot be sent', async () => {
+      requestConfirmationCode.mockRejectedValue(new Error('Too many confirmation codes requested.'))
+      const user = userEvent.setup()
+      renderPage(true, false)
+
+      await user.click(screen.getByRole('button', { name: 'Disable 2FA' }))
+      await user.click(screen.getByRole('button', { name: 'Email me a code' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Too many confirmation codes requested.',
+      )
+    })
+  })
+
+  it('asks for the password when the API did not say whether the account has one', async () => {
+    const user = userEvent.setup()
+    renderPage(true, null)
+
+    await user.click(screen.getByRole('button', { name: 'Disable 2FA' }))
+
+    expect(screen.getByLabelText(/password, to confirm/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Email me a code' })).not.toBeInTheDocument()
   })
 })

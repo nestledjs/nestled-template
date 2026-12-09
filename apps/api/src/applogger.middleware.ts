@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express'
 import { Injectable, Logger, NestMiddleware } from '@nestjs/common'
+import { redactUrl } from '@nestled-template/api/config'
 
 @Injectable()
 export class LoggerMiddleware implements NestMiddleware {
@@ -13,8 +14,9 @@ export class LoggerMiddleware implements NestMiddleware {
       const { statusCode } = response
       const contentLength = response.get('content-length')
 
+      // Never the raw URL: an OAuth callback carries its `code` in the query string.
       this.logger.log(
-        `${method} ${originalUrl} ${statusCode} ${contentLength} - ${userAgent} ${ip}`,
+        `${method} ${redactUrl(originalUrl)} ${statusCode} ${contentLength} - ${userAgent} ${ip}`,
       )
     })
 

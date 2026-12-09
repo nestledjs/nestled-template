@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DESTINATION_OVERRIDES,
   allowedDatabaseHosts,
+  assertE2eFixtureEnvironment,
   assertSafeE2eEnvironment,
   assertDisposableTestDatabase,
   databaseProbe,
@@ -165,6 +166,67 @@ describe('test database guards', () => {
     const env = { ...IN_CI, E2E_ALLOWED_DB_HOSTS: ' Postgres , ci-db' }
     expect(allowedDatabaseHosts(env).has('postgres')).toBe(true)
     expect(assertDisposableTestDatabase(url, env)).toBe('disposable')
+  })
+
+  // A fixture (src/support/*.fixture.ts) ships with every project made from the template and
+  // writes to whatever DATABASE_URL is set, so it must refuse anything that is not an e2e run.
+  describe('assertE2eFixtureEnvironment', () => {
+    const LOCAL_TEST_DB = 'postgresql://prisma:prisma@localhost:5433/nestled_template_test'
+    const run = (env: NodeJS.ProcessEnv) => () => assertE2eFixtureEnvironment(env)
+
+    it('returns the database URL inside an e2e run', () => {
+      expect(
+        assertE2eFixtureEnvironment({ ...IN_CI, NODE_ENV: 'test', DATABASE_URL: LOCAL_TEST_DB }),
+      ).toBe(LOCAL_TEST_DB)
+    })
+
+    it.each([[undefined], ['development'], ['production'], ['Test'], ['']])(
+      'refuses NODE_ENV=%s, whatever the database',
+      nodeEnv => {
+        expect(run({ ...IN_CI, NODE_ENV: nodeEnv, DATABASE_URL: LOCAL_TEST_DB })).toThrow(
+          /NODE_ENV=test/,
+        )
+      },
+    )
+
+    it('refuses a database on another host, opt-out or not, naming no password', () => {
+      const env = {
+        ...IN_CI,
+        NODE_ENV: 'test',
+        DATABASE_URL: 'postgresql://u:secret@db.production.example.com:5432/app_test',
+        E2E_ALLOW_NON_DISPOSABLE_DB: '1',
+      }
+      expect(run(env)).toThrow(/Refusing to run/)
+      expect(run(env)).not.toThrow(/secret/)
+    })
+
+    it('refuses a local database that is not a test database', () => {
+      expect(
+        run({ ...IN_CI, NODE_ENV: 'test', DATABASE_URL: 'postgresql://u:p@localhost:5433/app' }),
+      ).toThrow(/does not end in _test/)
+    })
+
+    it('refuses the development server, and a missing DATABASE_URL', () => {
+      expect(
+        run({
+          NODE_ENV: 'test',
+          POSTGRES_PORT: '5432',
+          DATABASE_URL: 'postgresql://u:p@localhost:5432/app_test',
+        }),
+      ).toThrow(/development Postgres/)
+      expect(run({ ...IN_CI, NODE_ENV: 'test' })).toThrow(/DATABASE_URL is not set/)
+    })
+
+    it('refuses when another connection setting points at a remote database', () => {
+      expect(
+        run({
+          ...IN_CI,
+          NODE_ENV: 'test',
+          DATABASE_URL: LOCAL_TEST_DB,
+          DIRECT_URL: 'postgresql://u:p@db.example.com:5432/app',
+        }),
+      ).toThrow(/DIRECT_URL/)
+    })
   })
 
   describe('assertSafeE2eEnvironment', () => {
