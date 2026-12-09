@@ -96,7 +96,7 @@ releases:
   - id: 2026.10.2
     date: 2026-10-04
     title: Doctor 0.6.2 and audit records for sensitive mutations
-    templateCommit: 2a76a31
+    templateCommit: b1d7b9e
     notes:
       - id: 2026-10-04-sensitive-mutations-write-audit-records
         title: Doctor 0.6.2 (hard-fail checks, --full) and audit records for the sensitive mutations that had none
@@ -133,7 +133,7 @@ releases:
   - id: 2026.10.3
     date: 2026-10-04
     title: Authentication hardening
-    templateCommit: 57af158
+    templateCommit: 95c6ef6
     notes:
       - id: 2026-10-04-auth-tokens-verified-before-claims-are-trusted
         title: Logout and end-emulation verify the token before trusting its claims
@@ -153,7 +153,7 @@ releases:
   - id: 2026.10.4
     date: 2026-10-05
     title: Authentication and authorization hardening
-    templateCommit: d44b9c3
+    templateCommit: d8daa21
     notes:
       - id: 2026-10-05-auth-email-and-guard-hardening
         title: Email verification writes, staff email edits, the global auth guard and rejected 2FA codes
@@ -266,7 +266,7 @@ releases:
   - id: 2026.10.5
     date: 2026-10-06
     title: Members keep plan features
-    templateCommit: da27492
+    templateCommit: 068861f
     notes:
       - id: 2026-10-06-members-keep-plan-features
         title: Members keep their organization's plan features; e2e setup handles a test database built by db push
@@ -298,7 +298,7 @@ releases:
   - id: 2026.10.6
     date: 2026-10-07
     title: Authentication record maintenance invariants
-    templateCommit: "4429822"
+    templateCommit: 53b145b
     notes:
       - id: 2026-10-06-auth-record-invariants
         title: Keep authentication records consistent across administrative maintenance
@@ -337,7 +337,7 @@ releases:
   - id: 2026.10.7
     date: 2026-10-08
     title: Organization context refresh
-    templateCommit: "2158492"
+    templateCommit: 4b0d1fc
     notes:
       - id: 2026-10-07-organization-context-refresh
         title: Resolve organization permissions from current membership on each request
@@ -362,7 +362,7 @@ releases:
   - id: 2026.10.8
     date: 2026-10-08
     title: Preserve explicit authentication and membership workflows
-    templateCommit: 5bef40d
+    templateCommit: cf73c96
     notes:
       - id: 2026-10-08-auth-workflow-boundaries
         title: Preserve explicit authentication and membership workflows
@@ -382,7 +382,7 @@ releases:
   - id: 2026.10.9
     date: 2026-10-08
     title: Doctor 0.6.4 and reliable API test cleanup
-    templateCommit: e22b927
+    templateCommit: 74e56e2
     notes:
       - id: 2026-10-08-doctor-063-analysis-and-e2e-cleanup
         title: Doctor 0.6.4 precise checks and reliable e2e cleanup
@@ -422,7 +422,7 @@ releases:
   - id: 2026.10.10
     date: 2026-10-12
     title: Truthful typecheck, lint and e2e gates
-    templateCommit: 6c81714
+    templateCommit: 0d9cecd
     notes:
       - id: 2026-10-10-truthful-test-and-typecheck-gates
         title: Typecheck, lint and e2e gates that check what they claim
@@ -486,7 +486,7 @@ releases:
   - id: 2026.10.11
     date: 2026-10-12
     title: Typecheck runner completeness
-    templateCommit: f5fb705
+    templateCommit: 043ff2f
     notes:
       - id: 2026-10-12-typecheck-runner-completeness
         title: Typecheck runner reports every error in one run, and test tooling passes static analysis
@@ -505,7 +505,7 @@ releases:
   - id: 2026.10.12
     date: 2026-10-13
     title: Test and typecheck gate follow-ups
-    templateCommit: 992070c
+    templateCommit: c957c15
     notes:
       - id: 2026-10-13-test-gate-follow-ups
         title: Test and typecheck gate follow-ups, and a unit-test run that never starts the e2e suite
@@ -561,7 +561,7 @@ releases:
   - id: 2026.10.13
     date: 2026-10-14
     title: Test gate follow-ups 2 and worktree-safe dev tooling
-    templateCommit: f28f8b7
+    templateCommit: dfc0b8e
     notes:
       - id: 2026-10-14-test-gate-follow-ups-2
         title: "Test gate follow-ups 2: no password in test logs, a stricter test-database guard, workspace typecheck fixes, and a worktree-safe dev Docker stack"
@@ -624,7 +624,7 @@ releases:
   - id: 2026.10.14
     date: 2026-10-16
     title: Release 2026.10.14
-    templateCommit: ad6f189
+    templateCommit: 246070f
     notes:
       - id: 2026-10-15-ci-develop-runs-finish-and-serial-typecheck
         title: CI cancels superseded runs only on pull requests, and the local typecheck runs one project at a time
@@ -706,7 +706,7 @@ releases:
   - id: 2026.10.15
     date: 2026-10-16
     title: Release 2026.10.15
-    templateCommit: 482d61f
+    templateCommit: 1a5d670
     notes:
       - id: 2026-10-16-template-script-sonar-smells
         title: The dev-checkout and test-db scripts from release 2026.10.14 no longer raise SonarCloud smells
@@ -728,7 +728,7 @@ releases:
   - id: 2026.10.16
     date: 2026-10-18
     title: Release 2026.10.16
-    templateCommit: 3d47541
+    templateCommit: 996ec9f
     notes:
       - id: 2026-10-18-data-browser-1-0-24-shared-components-1-0-18-svg-names
         title: "@nestledjs/data-browser 1.0.24 and @nestledjs/shared-components 1.0.18 give every inline SVG an accessible name or hide it"
@@ -792,7 +792,7 @@ releases:
   - id: 2026.10.17
     date: 2026-10-20
     title: "R1: db-update, Redis fail-fast, billing read access, runtime advisories, Railway IaC retired"
-    templateCommit: 19e901e
+    templateCommit: 0d8be12
     notes:
       - id: 2026-10-19-billing-page-read-only-for-billing-read
         title: "The billing settings page opens read-only for billing:read, and only billing:manage can act"
@@ -899,7 +899,7 @@ releases:
   - id: 2026.10.18
     date: 2026-10-23
     title: Node 22.23.4 security pin
-    templateCommit: 131607a
+    templateCommit: 18f199b
     notes:
       - id: 2026-10-23-node-22-23-4-security-pin
         title: Node moves to the 22.23.4 security release, pinned exactly where builds run and as a floor in engines
@@ -925,7 +925,7 @@ releases:
   - id: 2026.10.19
     date: 2026-10-26
     title: "R2: MCP OAuth consent, data-browser 1.0.25, dependency audit, forms 0.9.1"
-    templateCommit: 4b16b8c
+    templateCommit: 2d3cac0
     notes:
       - id: 2026-10-25-data-browser-1-0-25-filter-layout-and-tailwind-source
         title: "@nestledjs/data-browser 1.0.25 aligns the filter panel, and the app's Tailwind build must scan the data-browser and shared-components packages"
@@ -1042,7 +1042,7 @@ releases:
   - id: 2026.10.20
     date: 2026-10-26
     title: Tailwind package @source path correction
-    templateCommit: aca533b
+    templateCommit: 57262aa
     notes:
       - id: 2026-10-26-tailwind-package-source-path
         title: Correct the Tailwind @source paths for the data-browser and shared-components packages
@@ -1058,7 +1058,7 @@ releases:
   - id: 2026.10.21
     date: 2026-10-26
     title: MCP v2 SDK and protocol 2026-07-28
-    templateCommit: 4aab0bf
+    templateCommit: 2ad6ad2
     notes:
       - id: 2026-10-25-mcp-sdk-v2-and-2026-07-28
         title: The MCP plugin moves to the v2 SDK and serves MCP 2026-07-28 (server/discover, Client ID Metadata Documents) next to the 2025-era flow
@@ -1101,7 +1101,7 @@ releases:
   - id: 2026.10.22
     date: 2026-10-27
     title: MCP OAuth last-used accounting
-    templateCommit: 5715b0e
+    templateCommit: a81973c
     notes:
       - id: 2026-10-27-mcp-oauth-last-used-accounting
         title: Count MCP OAuth clients and API tokens as used only once they are accepted
@@ -1127,7 +1127,7 @@ releases:
   - id: 2026.10.23
     date: 2026-10-28
     title: Client session cookie decoding
-    templateCommit: cd0da96
+    templateCommit: 077d5b8
     notes:
       - id: 2026-10-28-client-cookie-decoding
         title: Decode session cookies safely in the browser, and survive a badly encoded cookie
@@ -1154,7 +1154,7 @@ releases:
   - id: 2026.10.24
     date: 2026-10-29
     title: Release 2026.10.24
-    templateCommit: ba3ecea
+    templateCommit: 6c18ecc
     notes:
       - id: 2026-10-29-refuse-deactivated-api-tokens
         title: Refuse a deactivated user's API token on the MCP path, and their session at MCP OAuth
@@ -1219,7 +1219,7 @@ releases:
   - id: 2026.10.25
     date: 2026-10-30
     title: Release 2026.10.25
-    templateCommit: "9212883"
+    templateCommit: db7a4aa
     notes:
       - id: 2026-10-30-service-unavailable-recovers
         title: The "API Unavailable" screen recovers by itself, ignores one-off failures, and says when you are offline
@@ -1248,7 +1248,7 @@ releases:
   - id: 2026.11.1
     date: 2026-11-02
     title: Release 2026.11.1
-    templateCommit: d4a4311
+    templateCommit: d1ca750
     notes:
       - id: 2026-10-30-drop-graphql-scalars-and-audit-pins
         title: Remove the unused graphql-scalars dependency, and fix the qs, morgan and vitest audit moderates within their current majors
@@ -1331,7 +1331,7 @@ releases:
   - id: 2026.11.2
     date: 2026-11-05
     title: Error-recovery follow-ups
-    templateCommit: 2d9be86
+    templateCommit: 5526df7
     notes:
       - id: 2026-11-04-error-recovery-followups
         title: "Error recovery follow-ups: refetch only connectivity failures, sign the user back in after a blip, refetch on window focus, keep the route status on the root error screen"
@@ -1390,7 +1390,7 @@ releases:
   - id: 2026.11.3
     date: 2026-11-09
     title: "R3: parallel CI, commit and session hooks, Sonar rules digest, error recovery"
-    templateCommit: e5d448e
+    templateCommit: 0d0b57c
     notes:
       - id: 2026-11-09-ci-parallel-jobs
         title: CI runs as parallel jobs with per-process heaps, an aggregate CI check, an affected gate on the API e2e job, a gitleaks job, and a configurable e2e readiness wait
@@ -1482,7 +1482,7 @@ releases:
   - id: 2026.11.4
     date: 2026-11-10
     title: "R5b: Nx 24, TypeScript 6, ESLint 10, R3 follow-ups"
-    templateCommit: 7c0f1c0
+    templateCommit: 89a72a6
     notes:
       - id: 2026-11-10-data-browser-offline-copy
         title: The admin data browser tells "you're offline" from "our servers are in trouble", like the app shell (@nestledjs/data-browser 1.0.27)
@@ -1666,7 +1666,7 @@ releases:
   - id: 2026.11.5
     date: 2026-11-11
     title: Release 2026.11.5
-    templateCommit: a103119
+    templateCommit: f5fe966
     notes:
       - id: 2026-11-10-r5b-pilot-followups
         title: "R5b follow-ups: an invitation is accepted once however often its effect re-runs, the last two react-hooks rules become errors, and lint caches hash the lint plugins"
@@ -1773,7 +1773,7 @@ releases:
   - id: 2026.11.6
     date: 2026-11-12
     title: Release 2026.11.6
-    templateCommit: 5f348d5
+    templateCommit: 888631f
     notes:
       - id: 2026-11-12-logout-session-rule-cleanup
         title: "Finish the logout rule: never read message text as a dead session, keep the Me retry alive under StrictMode, judge only the Me query's own failure, count an in-flight retry of an unreachable call as an outage, split signalApiOutage, and ship AppCodeErrorMarker"
@@ -1863,7 +1863,7 @@ releases:
   - id: 2026.11.7
     date: 2026-11-15
     title: Release 2026.11.7
-    templateCommit: d1ba990
+    templateCommit: 78a3fc4
     notes:
       - id: 2026-11-12-service-unavailable-dark-mode
         title: The "trouble reaching our servers" / "You're offline" screen is readable in dark mode (@nestledjs/shared-components 1.0.21)
@@ -2002,7 +2002,7 @@ releases:
   - id: 2026.11.8
     date: 2026-11-16
     title: Sign-out during outages, organization consistency, API internal errors
-    templateCommit: b1d42fd
+    templateCommit: 450d312
     notes:
       - id: 2026-11-16-api-internal-errors-not-401
         title: "The API stops turning internal failures into 401s: a failed API-token lookup is a 503, a GraphQL context with no request a 500, and the 401 audit recipe covers passport's fail(…, 401) and catch blocks around token checks"
@@ -2169,7 +2169,7 @@ releases:
   - id: 2026.11.9
     date: 2026-11-18
     title: "2026.11.9: mutations reject on refusal, auth 401/403/503 clarity, session follow-ups, dev tooling"
-    templateCommit: 77f0621
+    templateCommit: 63fefa4
     notes:
       - id: 2026-11-19-mutation-errorpolicy-none
         title: Make a refused mutation reject by default (the web Apollo client's mutation errorPolicy becomes 'none'), audit every mutation call site for it, and give the web service its own /healthz
@@ -2351,7 +2351,7 @@ releases:
   - id: 2026.11.10
     date: 2026-11-20
     title: "2026.11.10: session decided on the server; cookie-domain rule; Me never null; test-DB guard; mutation follow-ups"
-    templateCommit: cba3109
+    templateCommit: 20f315f
     notes:
       - id: 2026-11-20-mutation-errorpolicy-follow-ups
         title: "Mutation errorPolicy follow-ups: find the call sites that still read a refusal from the result, and declare the client's default error policies to TypeScript (Apollo Client 4.2+)"
@@ -2592,7 +2592,7 @@ releases:
   - id: 2026.11.11
     date: 2026-11-21
     title: "2026.11.11: Sonar analyses two TypeScript programs (stops heap exhaustion); three reliability fixes it surfaced"
-    templateCommit: fdb30f2
+    templateCommit: 5092032
     notes:
       - id: 2026-11-21-sonar-two-typescript-programs
         title: "SonarCloud: build two TypeScript programs written for analysis instead of one per project, so the scan stops running out of Node heap"
@@ -2645,7 +2645,7 @@ releases:
   - id: 2026.11.12
     date: 2026-11-23
     title: "2026.11.12: session files Sonar cleanup; failed queries retried once the server confirms the session"
-    templateCommit: c97a757
+    templateCommit: d89a875
     notes:
       - id: 2026-11-21-retry-queries-after-confirmed-session
         title: After a transient browser 401, retry once the active queries that failed with it when the server confirms the session is signed in
@@ -2696,7 +2696,7 @@ releases:
   - id: 2026.11.13
     date: 2026-11-24
     title: Session hardening, typed queries and dependency fixes
-    templateCommit: b7ae7ca
+    templateCommit: 8c84cc0
     notes:
       - id: 2026-11-24-dependency-alerts
         title: "Dependency hardening: effect 3.22.1 under @prisma/config, fast-xml-parser 5.12.0, glob 13.0.7"
@@ -3064,7 +3064,7 @@ releases:
   - id: 2026.11.14
     date: 2026-11-25
     title: Restored pages hidden before reload
-    templateCommit: c26f015
+    templateCommit: 67e9155
     notes:
       - id: 2026-11-24-restored-document-hidden-before-reload
         title: A document that is being loaded again is hidden until the new one is there, and cannot stay blank; the pricing page returns the user to it after signing in
@@ -3102,7 +3102,7 @@ releases:
   - id: 2026.11.15
     date: 2026-11-28
     title: "2026.11.15: local development services on 127.0.0.1 only"
-    templateCommit: 45e007a
+    templateCommit: 7b3bd94
     notes:
       - id: 2026-11-28-dev-services-bind-loopback
         title: Local development services (Postgres, test Postgres, Redis, MailHog) are published on 127.0.0.1 only, not on every network interface
@@ -3123,7 +3123,7 @@ releases:
   - id: 2026.11.16
     date: 2026-11-28
     title: Session follow-ups, invitation sign-in, throttler tool, small fixes
-    templateCommit: 89d4d7b
+    templateCommit: 46cb96c
     notes:
       - id: 2026-11-28-dev-redis-restart-policy
         title: The development Redis comes back after a reboot like the other dev services; the dev Dockerfile says how a container reaches them now that they are on 127.0.0.1
@@ -3320,7 +3320,7 @@ releases:
   - id: 2026.11.17
     date: 2026-11-29
     title: Dev service version pins, doctor 0.8.0
-    templateCommit: be1a00a
+    templateCommit: 7e84893
     notes:
       - id: 2026-11-28-dev-service-version-pins
         title: Local and CI Postgres and Redis are pinned to the versions production runs, and nestled-doctor checks the pins and that every dev port stays on 127.0.0.1
@@ -3356,7 +3356,7 @@ releases:
   - id: 2026.11.18
     date: 2026-11-30
     title: Session credential hardening
-    templateCommit: 4f6ad70
+    templateCommit: 06ec372
     notes:
       - id: 2026-11-30-session-credential-claims
         title: "Only session tokens authenticate: the 2FA hand-off token and tokens signed for another purpose are refused"
@@ -3385,7 +3385,7 @@ releases:
   - id: 2026.11.19
     date: 2026-11-30
     title: Core MCP package (@nestledjs/mcp 0.1.0) and MCP hardening
-    templateCommit: e6df5a4
+    templateCommit: edfb91a
     notes:
       - id: 2026-11-29-mcp-core-hardening
         title: "MCP hardening: OAuth codes and consent requests move to the database, OAuth tokens expire, and tools refuse undeclared arguments"
@@ -3452,7 +3452,7 @@ releases:
   - id: 2026.12.1
     date: 2026-12-02
     title: "@nestledjs/mcp 0.2.0: trusted public origin, strict registration policy with per-app opt-in, /authorize redirect re-check"
-    templateCommit: 8b20b69
+    templateCommit: 9220b78
     notes:
       - id: 2026-12-01-mcp-0-2-0
         title: "@nestledjs/mcp 0.2.0: a trusted public origin for every OAuth URL, a stricter registration policy with an app hook, and a redirect re-check at /authorize"
@@ -3504,7 +3504,7 @@ releases:
   - id: 2026.12.2
     date: 2026-12-02
     title: Release 2026.12.2
-    templateCommit: 896991e
+    templateCommit: f316395
     notes:
       - id: 2026-12-02-mcp-0-3-0
         title: "@nestledjs/mcp 0.3.0: an external authorization-server mode, per-user consent throttling, rate limits on every OAuth route, the client handed to createAccessToken, and reference stores for more than one API instance"
@@ -3547,7 +3547,7 @@ releases:
   - id: 2026.12.3
     date: 2026-12-03
     title: "MCP 0.4.0: superadmin data tools"
-    templateCommit: 6efbb3e
+    templateCommit: 1eddc59
     notes:
       - id: 2026-12-03-mcp-0-4-0-admin-data
         title: "@nestledjs/mcp 0.4.0: superadmin data tools over MCP, minted admin data tokens with scopes, and OAuth that never grants an admin: scope"
@@ -3614,7 +3614,7 @@ releases:
   - id: 2026.12.4
     date: 2026-12-04
     title: zod 4.6.7 and @nestledjs/forms 0.10.0 (GHSA-mrhx-c7xc-m3w5)
-    templateCommit: 7037ebf
+    templateCommit: e4ec50e
     notes:
       - id: 2026-12-03-zod-4-forms-0-10
         title: Move to zod 4.6.7 and @nestledjs/forms 0.10.0, drop the zod-v4 alias and the zod 3 override (clears GHSA-mrhx-c7xc-m3w5)
@@ -3669,7 +3669,7 @@ releases:
   - id: 2026.12.5
     date: 2026-12-04
     title: "data-browser 1.0.31: @dateOnly dates stay on their day in the edit page"
-    templateCommit: 66c69cb
+    templateCommit: 72b0bbc
     notes:
       - id: 2026-12-04-data-browser-edit-date-only
         title: The admin data browser's edit page no longer moves `/// @dateOnly` dates back a day (@nestledjs/data-browser 1.0.31)
@@ -3692,7 +3692,7 @@ releases:
   - id: 2026.12.6
     date: 2026-12-04
     title: "mcp 0.4.1: data tools never re-point rows at read-only models"
-    templateCommit: c6baefa
+    templateCommit: 27cf18c
     notes:
       - id: 2026-12-04-mcp-0-4-1-read-only-foreign-keys
         title: "@nestledjs/mcp 0.4.1: the superadmin data tools no longer re-point rows at read-only models, and only a superadmin sees a user's API tokens in admin"
@@ -3724,7 +3724,7 @@ releases:
   - id: 2026.12.7
     date: 2026-12-05
     title: API tokens report whether they work
-    templateCommit: cc29e10
+    templateCommit: c22d91a
     notes:
       - id: 2026-12-05-api-token-status
         title: API tokens report whether they work (`status`), so token lists stop calling expired, superseded or out-of-organization tokens active
@@ -3762,7 +3762,7 @@ releases:
   - id: 2026.12.8
     date: 2026-12-06
     title: Token membership order, forms 0.10.1, data-browser 1.0.32, mcp 0.5.0
-    templateCommit: 3cba22f
+    templateCommit: 0e42253
     notes:
       - id: 2026-12-06-mcp-0-5-0-redaction-words-tenant-warning
         title: "@nestledjs/mcp 0.5.0: the superadmin data tools redact by whole words, and dry runs can warn about cross-tenant links"
@@ -3868,7 +3868,7 @@ releases:
   - id: 2026.12.9
     date: 2026-12-07
     title: "Signup hardening: verification options, unused-account sweep, login limits, bot traps"
-    templateCommit: b68c4d7
+    templateCommit: cfc062e
     notes:
       - id: 2026-12-06-signup-hardening
         title: "Signup hardening: optional email verification before an account works (off by default), a 6-digit code in every verification email, an optional verify-before-sensitive-actions gate with a reusable @RequireVerifiedEmail() decorator, provider-signup checks, login rate limit in Redis, public-signup switch, register bot traps, an optional unused-account sweep (deactivate and email at day 7, delete at day 30)"
@@ -3996,7 +3996,7 @@ releases:
   - id: 2026.12.10
     date: 2026-12-07
     title: Signup bot trap answers silently
-    templateCommit: 258e8a9
+    templateCommit: 4201a95
     notes:
       - id: 2026-12-07-signup-trap-silent
         title: A register the bot traps refuse answers like a signup again when email verification is off, instead of a GraphQL error on `user`
@@ -4029,7 +4029,7 @@ releases:
   - id: 2026.12.11
     date: 2026-12-08
     title: "Maintenance: Node 24, security refresh, secret redaction"
-    templateCommit: 8b663c2
+    templateCommit: c80b5d0
     notes:
       - id: 2026-12-08-node-24-lts
         title: Node moves from 22.23.4 to the Node 24 LTS line (24.23.0), pinned exactly where builds run and as a floor in engines
@@ -4175,7 +4175,7 @@ releases:
   - id: 2026.12.12
     date: 2026-12-09
     title: Redaction and TRUST_PROXY_HOPS follow-ups
-    templateCommit: b060849
+    templateCommit: d39d3f2
     notes:
       - id: 2026-12-08-redaction-and-proxy-hops-followups
         title: "Follow-ups to 2026.12.11: redactConfig masks every connection-URL password, and the web server reads TRUST_PROXY_HOPS strictly"
