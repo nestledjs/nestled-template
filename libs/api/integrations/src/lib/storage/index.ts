@@ -1,3 +1,6 @@
+export * from './file-types'
 export * from './interfaces'
+export * from './local-uploads-static'
 export * from './providers'
+export * from './storage-path'
 export * from './storage.module'

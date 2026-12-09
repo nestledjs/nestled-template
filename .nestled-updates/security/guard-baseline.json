@@ -22,7 +22,11 @@
     "acceptOrganizationInvitation": ["GqlAuthGuard"],
     "rejectOrganizationInvitation": ["GqlAuthGuard"],
     "switchActiveOrganization": ["GqlAuthGuard"],
-    "transferOrganizationOwnership": ["AccessPolicyGuard", "GqlAuthGuard"],
+    "transferOrganizationOwnership": [
+      "AccessPolicyGuard",
+      "AccountConfirmationGuard",
+      "GqlAuthGuard"
+    ],
     "myOrganizations": ["GqlAuthGuard"],
     "userOrganizationMembers": ["AccessPolicyGuard", "GqlAuthGuard"],
     "organizationInvitations": ["AccessPolicyGuard", "GqlAuthGuard"],
@@ -77,10 +81,10 @@
     "adminForcePasswordReset": ["AccessPolicyGuard", "GqlAuthGuard"]
   },
   "libs/api/custom/src/lib/plugins/api-tokens/api-tokens.resolver.ts": {
-    "generateApiToken": ["GqlAuthGuard"],
+    "generateApiToken": ["AccountConfirmationGuard", "GqlAuthGuard"],
     "listApiTokens": ["GqlAuthGuard"],
     "revokeApiToken": ["GqlAuthGuard"],
-    "rotateApiToken": ["GqlAuthGuard"]
+    "rotateApiToken": ["AccountConfirmationGuard", "GqlAuthGuard"]
   },
   "libs/api/custom/src/lib/plugins/auth/auth.resolver.ts": {
     "me": ["GqlAuthGuard"],
@@ -106,19 +110,20 @@
     "disable2FA": ["GqlAuthGuard"],
     "verify2FACode": ["GqlAuthGuard"],
     "availableOAuthProviders": [],
-    "linkOAuthAccount": ["GqlAuthGuard"],
-    "unlinkOAuthAccount": ["GqlAuthGuard"],
+    "linkOAuthAccount": ["AccountConfirmationGuard", "GqlAuthGuard"],
+    "unlinkOAuthAccount": ["AccountConfirmationGuard", "GqlAuthGuard"],
     "getUserSessions": ["GqlAuthGuard"],
     "invalidateSession": ["GqlAuthGuard"],
     "invalidateAllSessions": ["GqlAuthGuard"],
     "user": [],
     "exportUserData": ["GqlAuthGuard"],
-    "deleteUserAccount": ["GqlAuthGuard"],
-    "transferOrganizationOwnership": ["GqlAuthGuard"],
+    "deleteUserAccount": ["AccountConfirmationGuard", "GqlAuthGuard"],
+    "transferOrganizationOwnership": ["AccountConfirmationGuard", "GqlAuthGuard"],
     "signupSettings": [],
     "verifyEmailCode": ["GqlThrottlerGuard"],
     "verifyMyEmailCode": ["GqlAuthGuard", "GqlUserThrottlerGuard"],
-    "keepAccount": []
+    "keepAccount": [],
+    "requestAccountConfirmationCode": ["GqlAuthGuard"]
   },
   "libs/api/custom/src/lib/plugins/auth/oauth.controller.ts": {
     "googleCallback": [],
@@ -129,7 +134,8 @@
   "libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts": {
     "isEmulating": ["GqlAuthGuard"],
     "originalAdminId": ["GqlAuthGuard"],
-    "emailVerificationPending": []
+    "emailVerificationPending": [],
+    "hasPassword": []
   },
   "libs/api/custom/src/lib/plugins/billing/billing.resolver.ts": {
     "syncStripeProducts": ["AccessPolicyGuard", "GqlAuthAdminGuard"],

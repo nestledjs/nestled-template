@@ -183,11 +183,13 @@ describe('CRITICAL: Permission Enforcement', () => {
         `Failed to create member invitation: ${JSON.stringify(memberInviteResponse.data.errors)}`,
       )
     }
-    const adminToken = adminInviteResponse.data.data.createOrganizationInvitation
-    const memberToken = memberInviteResponse.data.data.createOrganizationInvitation
-    console.log('\n🔍 Invitation tokens:')
-    console.log(`  - Admin token: ${adminToken}`)
-    console.log(`  - Member token: ${memberToken}`)
+    // The mutation answers with the invitation id; the token is only in the mailed link.
+    const adminToken = TestHelpers.invitationTokenFor(
+      adminInviteResponse.data.data.createOrganizationInvitation,
+    )
+    const memberToken = TestHelpers.invitationTokenFor(
+      memberInviteResponse.data.data.createOrganizationInvitation,
+    )
     console.log(`  - Expected admin role ID: ${roleIds.admin}`)
     console.log(`  - Expected member role ID: ${roleIds.member}`)
     // Check invitation details before acceptance
@@ -355,7 +357,9 @@ describe('CRITICAL: Permission Enforcement', () => {
         ...tempUserRegUser,
       }
       // Accept invitation
-      const tempToken = inviteResponse.data.data.createOrganizationInvitation
+      const tempToken = TestHelpers.invitationTokenFor(
+        inviteResponse.data.data.createOrganizationInvitation,
+      )
       await TestHelpers.authenticatedGraphql(
         `mutation AcceptInvitation($input: AcceptInvitationInput!) {
           acceptOrganizationInvitation(input: $input) { id }

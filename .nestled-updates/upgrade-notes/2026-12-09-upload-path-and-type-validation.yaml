@@ -1,0 +1,171 @@
+id: 2026-12-09-upload-path-and-type-validation
+title: >-
+  Uploads: the server decides where a file lands and what type it is, and local files are served
+  as sandboxed downloads
+priority: high
+area: api
+type: security
+delivery: code-patch
+
+intent: >
+  The storage plugin trusted three things a client sends with an upload: the `folder` argument of
+  the uploadFile mutation, the file name, and the declared MIME type. None of them may decide
+  anything. Adapt by intent if the patch does not apply: every upload path in the app must end up
+  with these four properties.
+
+  1. The client never chooses where a file lands
+  (libs/api/custom/src/lib/plugins/storage/storage.service.ts, storage.resolver.ts). The
+  uploadFile resolver now calls `StorageService.uploadUserFile(file, userId, folder)`, which stores
+  under `user_files/<userId>` and treats the client's `folder` only as a sub-folder below it, at
+  most four segments and 128 characters. `StorageService.uploadFile` (the server-side entry point,
+  still used for avatars and logos) holds every folder to `assertSafeStorageFolder`
+  (libs/api/integrations/src/lib/storage/storage-path.ts): segments matching
+  `^[A-Za-z0-9_-]{1,64}$` joined by `/`, at most eight segments and 255 characters, so no `..`, no
+  leading or trailing slash, no backslash, no dot, no NUL. A refused folder is a 400 and nothing
+  is stored. User and organization ids are used as folder segments and must match the same
+  segment pattern (UUIDs do); an upload for an id that does not is refused. The stored file name
+  is rebuilt from the original name's stem reduced to `[A-Za-z0-9_-]` plus the detected type's
+  extension; the original name is kept only as the `originalName` label, without directory parts
+  or control characters. The S3, GCS, Cloudinary and ImageKit providers apply the folder rule and
+  the name rebuild themselves (`safeStorageObjectParts`) when they build an object key.
+
+  2. The local provider contains every path
+  (libs/api/integrations/src/lib/storage/providers/local-storage.service.ts). `upload` applies
+  the folder rule and the name rebuild, gives the file a full random UUID suffix, and resolves the
+  final path with `resolveInsideStorageRoot`. Before it creates any folder it resolves symbolic
+  links in the deepest existing part of the path and refuses a result outside the root's real
+  path; it checks again after creating the folder and writes with the `wx` flag.
+  A folder that cannot be resolved or created (a link loop, a dangling link, a file where a folder
+  should be) is refused with the provider's own error, which StorageService answers as a plain
+  400. `delete`, `exists`, `getUrl` and `getSignedUrl` resolve the stored id the same way and refuse one outside
+  `LOCAL_STORAGE_PATH`, lexically or through a link (`delete` checks the parent folder and only
+  ever unlinks the entry itself). These are containment checks only, not the upload allowlist, so
+  files stored earlier under any folder inside the root stay readable and deletable.
+
+  3. The type comes from the file's content
+  (libs/api/integrations/src/lib/storage/file-types.ts). `detectStorageFileType` reads the leading
+  bytes and knows png, jpeg, gif, webp, avif, pdf, zip, mp3, wav and mp4; docx, xlsx and pptx,
+  told apart from a plain zip by the entry names in the archive's central directory (nothing
+  decompressed; the scan is bounded, so an Office file that is zip64 or has its marker entries
+  after the first 2000 entries is treated as zip); and txt, csv and json, meaning any valid UTF-8 text in a file with
+  that extension (json must also parse). SVG, HTML and XML are not types, so they can never be
+  allowed; markup saved as `.txt` is accepted only where `txt` is allowed and is stored as
+  text/plain. The stored extension and MIME type are the detected type's; the client's are
+  ignored. Avatars and organization logos accept raster images only (`STORAGE_IMAGE_TYPE_IDS`).
+  uploadFile accepts the types named in the new `STORAGE_ALLOWED_UPLOAD_TYPES` variable
+  (comma-separated ids), images only when it is unset; the API refuses to start on an unknown id.
+  A refused type is a 400 and nothing is stored. StorageService now injects ConfigService from
+  @nestjs/config (already used by StorageFactory in the same module).
+
+  4. Local files are served so they cannot run (apps/api/src/main.ts, one call on the `/uploads`
+  route: `mountLocalUploads(app, express.static, uploadsPath)` from
+  libs/api/integrations/src/lib/storage/local-uploads-static.ts). Every response gets
+  `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`,
+  replacing the API-wide policy for that route. Files with a png, jpg, jpeg, gif, webp or avif
+  extension are served inline, so avatars still display; every other file, including an HTML or
+  SVG file already on disk, gets `Content-Disposition: attachment`. The route serves no directory
+  index and does not redirect directories. Its handler (`localUploadsHandler`) decides from the
+  decoded path alone for anything outside the uploads directory, so it never touches a path
+  outside it; inside the directory it resolves symbolic links and refuses a file a link places
+  outside, or a link it cannot resolve. A refused request is passed on exactly as serve-static
+  passes on a missing file, so it gets the API's ordinary not-found response.
+
+  5. A stored file's location is not editable through generated CRUD
+  (libs/api/prisma/src/lib/schemas/schema.prisma). `provider`, `providerFileId`, `url` and
+  `publicUrl` on `StoredFile` are marked `/// @crudReadOnly`, and CRUD, models, API schema and SDK
+  are regenerated (`pnpm db-update`): the four fields leave `CreateStoredFileInput` and
+  `UpdateStoredFileInput` and are read-only in the data browser. Three of them are required, so
+  a StoredFile can no longer be created from the data browser; its create page says so. No
+  database change: the annotations are comments.
+
+  The avatar picker (libs/web-ui/src/lib/components/avatar/avatar-upload.tsx) now offers and
+  accepts only PNG, JPEG, GIF, WebP and AVIF, matching the server.
+
+  What operators and users will notice. (a) uploadFile refuses anything that is not an image
+  until `STORAGE_ALLOWED_UPLOAD_TYPES` lists it: an app that uploads documents through uploadFile
+  must set it, for example `png,jpeg,gif,webp,avif,pdf,docx`. (b) Files sent through uploadFile are
+  stored under `user_files/<userId>/<folder>` and their `StoredFile.folder` says so; code that
+  looks files up by the bare client folder must look for the new value for new files. Existing
+  rows are unchanged. (c) A client `folder` with dots, spaces, more than four segments or more
+  than 128 characters is now a 400. (d) SVG, BMP, HEIC and other non-listed avatars are refused.
+  (e) A stored file's extension and MIME type now follow its content, so a JPEG uploaded as
+  `photo.png` is stored as `.jpg`. (f) Server-side code that calls `StorageService.uploadFile`
+  with its own folder must build it from `[A-Za-z0-9_-]` segments, and pass `allowedTypes` if it
+  stores non-image files and should not depend on the environment variable. (g) On local storage,
+  non-image files now download instead of opening in the browser, and new file names end in a
+  full UUID. (h) Admins can no longer create a StoredFile row, or edit a row's provider, key or
+  URLs, in the data browser or through the generated createStoredFile and updateStoredFile
+  mutations; an app whose own code sends those fields to these mutations must stop.
+
+  No migration. Nothing is deleted or moved: files already stored keep their ids and URLs. This
+  note does not add an access check to `/uploads`; a local file is still reachable by anyone who
+  has its URL, which docs/storage.md now states.
+
+why: >
+  Where an upload is stored and what type it is stored as are decisions for the server. The
+  folder, file name and MIME type sent with an upload are client input, and files served from the
+  API's own origin must never be able to run there.
+
+affectedPaths:
+  - libs/api/integrations/src/lib/storage/storage-path.ts
+  - libs/api/integrations/src/lib/storage/storage-path.spec.ts
+  - libs/api/integrations/src/lib/storage/file-types.ts
+  - libs/api/integrations/src/lib/storage/file-types.spec.ts
+  - libs/api/integrations/src/lib/storage/local-uploads-static.ts
+  - libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts
+  - libs/api/integrations/src/lib/storage/index.ts
+  - libs/api/integrations/src/lib/storage/providers/local-storage.service.ts
+  - libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts
+  - libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+  - libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts
+  - libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts
+  - libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts
+  - libs/api/integrations/src/lib/storage/providers/cloud-storage-keys.spec.ts
+  - libs/api/custom/src/lib/plugins/storage/storage.service.ts
+  - libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+  - libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
+  - libs/api/custom/src/lib/plugins/storage/storage.resolver.spec.ts
+  - libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts
+  - libs/api/prisma/src/lib/schemas/schema.prisma
+  - libs/api/generated-crud/data-access/src/lib/dto/index.ts
+  - libs/api/generated-crud/data-access/src/lib/database-models.ts
+  - libs/shared/sdk/src/lib/database-models.ts
+  - libs/shared/sdk/src/generated/graphql.ts
+  - api-schema.graphql
+  - apps/api/src/main.ts
+  - apps/api-e2e/src/security/uploads.spec.ts
+  - libs/web-ui/src/lib/components/avatar/avatar-upload.tsx
+  - libs/web-ui/src/lib/components/avatar/avatar-upload.spec.tsx
+  - docs/storage.md
+  - .env.example
+
+skipIf:
+  - >-
+    The app has no storage plugin and serves no uploads (no uploadFile, uploadUserAvatar or
+    uploadOrganizationLogo mutation and no `/uploads` route): record `not-applicable`.
+
+agentHints:
+  - >-
+    Search the app for its own callers of `StorageService.uploadFile` and of the uploadFile
+    mutation. Each server-side caller needs a folder made of `[A-Za-z0-9_-]` segments and, when it
+    stores anything but images, an explicit `allowedTypes`. Each client caller that relied on the
+    stored folder being exactly what it sent must expect `user_files/<userId>/<folder>`.
+  - >-
+    If the app uploads a type that is not in file-types.ts, add its signature there with a test;
+    do not fall back to the client's MIME type or extension. Never add svg, html or xml.
+  - >-
+    If the app has its own storage provider or its own route that serves stored files, give it the
+    same treatment: containment on every path built from a stored id, and nosniff, a sandbox CSP
+    and attachment for non-images on the serving route.
+  - >-
+    apps/api/src/main.ts changes in one place only (the express.static call for `/uploads`
+    becomes mountLocalUploads, plus its import); keep any local changes around it.
+  - >-
+    Do not hand-edit the generated files. Add the four `/// @crudReadOnly` annotations to
+    StoredFile in the app's own schema.prisma and run `pnpm db-update`; the regenerated output
+    will differ from this patch wherever the app's models differ.
+
+verification:
+  - pnpm exec nx test integrations --skip-nx-cache
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx test web-ui --skip-nx-cache

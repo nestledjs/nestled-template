@@ -33,8 +33,27 @@ export function clientAddress(req: Record<string, any>): string {
 }
 
 /**
+ * The account a 2FA hand-off token names, read WITHOUT checking its signature. Good enough for a
+ * rate-limit key and nothing else: a forged token only chooses which bucket its own request
+ * counts against, and the operation itself refuses it.
+ */
+function tempTokenSubject(tempToken: string): string {
+  try {
+    const payload: unknown = JSON.parse(
+      Buffer.from(tempToken.split('.')[1] ?? '', 'base64url').toString('utf8'),
+    )
+    const userId = (payload as { userId?: unknown } | null)?.userId
+    if (typeof userId === 'string' && userId) return `user:${userId.slice(0, 64)}`
+  } catch {
+    // Not a token at all: every such request shares one bucket per address.
+  }
+  return 'user:unknown'
+}
+
+/**
  * The account a login-throttled operation is about: the address it names (`input.email` or
- * `email`), normalized, else the signed-in user, else null.
+ * `email`), normalized, else the account its 2FA hand-off token names (`tempToken`), else the
+ * signed-in user, else null.
  */
 export function loginThrottleSubject(
   req: Record<string, any>,
@@ -48,6 +67,8 @@ export function loginThrottleSubject(
   }
   const email = args['input']?.['email'] ?? args['email']
   if (typeof email === 'string' && email.trim()) return `email:${email.trim().toLowerCase()}`
+  const tempToken = args['tempToken']
+  if (typeof tempToken === 'string' && tempToken) return tempTokenSubject(tempToken)
   const userId = (req['user'] as { id?: string } | undefined)?.id
   return userId ? `user:${userId}` : null
 }

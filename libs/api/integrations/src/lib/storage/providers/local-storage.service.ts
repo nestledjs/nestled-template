@@ -2,9 +2,28 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { PublicUrlService } from '@nestled-template/api/config'
 import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
+import {
+  isInsideOrEqual,
+  resolveInsideStorageRoot,
+  safeStorageObjectParts,
+  UnsafeStoragePathError,
+} from '../storage-path'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { v4 as uuidv4 } from 'uuid'
+
+function isMissing(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+  )
+}
+
+function unusablePath(): UnsafeStoragePathError {
+  return new UnsafeStoragePathError('Storage path cannot be used')
+}
 
 /**
  * ⚠️ WARNING: FOR DEVELOPMENT ONLY
@@ -51,20 +70,73 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
     }
   }
 
-  async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
-    let fullPath = this.storagePath
-    if (options.folder) {
-      fullPath = path.join(fullPath, options.folder)
-      await this.ensureDirectory(fullPath)
+  /**
+   * The absolute path of a stored file, refused unless it is inside the storage root. Containment
+   * only: a file stored under a folder that today's upload rules would not accept is still
+   * readable and deletable, as long as it never leaves the root.
+   */
+  private resolveStoredPath(providerFileId: string): string {
+    return resolveInsideStorageRoot(this.storagePath, providerFileId)
+  }
+
+  /**
+   * Refuses a path that leaves the storage root through a symbolic link. `target` is already
+   * inside the root as written; this resolves links in the deepest part of it that exists and
+   * checks the result is still inside the root's real path. The part that does not exist yet has
+   * no links to follow.
+   */
+  private async assertNoLinkOutOfRoot(target: string): Promise<void> {
+    const root = path.resolve(this.storagePath)
+    let realRoot: string
+    try {
+      realRoot = await fs.realpath(root)
+    } catch (error) {
+      if (isMissing(error)) return // no root yet, so nothing under it either
+      throw error
     }
 
-    const ext = path.extname(options.filename)
-    const name = path.basename(options.filename, ext)
-    const uniqueFilename = `${name}-${uuidv4().split('-')[0]}${ext}`
-    const filePath = path.join(fullPath, uniqueFilename)
-    const relativeFilePath = options.folder ? `${options.folder}/${uniqueFilename}` : uniqueFilename
+    let current = target
+    while (current !== root && isInsideOrEqual(root, current)) {
+      let real: string
+      try {
+        real = await fs.realpath(current)
+      } catch (error) {
+        // Anything but "not there yet" (a link loop, say) is a path that cannot be used.
+        if (!isMissing(error)) throw unusablePath()
+        current = path.dirname(current)
+        continue
+      }
+      if (!isInsideOrEqual(realRoot, real)) {
+        throw new UnsafeStoragePathError('Storage path leaves the storage root through a link')
+      }
+      return
+    }
+  }
 
-    await fs.writeFile(filePath, buffer)
+  async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+    // The folder and file name become a filesystem path, so neither is taken as given, whoever
+    // the caller is: the folder must pass the allowlist and the name is rebuilt from safe parts.
+    // The files are served without an access check, so the name carries a full random UUID.
+    const { folder, stem, extension } = safeStorageObjectParts(options)
+    const uniqueFilename = `${stem}-${uuidv4()}${extension}`
+    const relativeFilePath = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
+    const filePath = this.resolveStoredPath(relativeFilePath)
+
+    // Checked before anything is created (a link among the existing folders must not get a
+    // directory made outside the root) and again once the directory exists.
+    const directory = path.dirname(filePath)
+    await fs.mkdir(this.storagePath, { recursive: true })
+    await this.assertNoLinkOutOfRoot(directory)
+    try {
+      await fs.mkdir(directory, { recursive: true })
+    } catch {
+      // A dangling link or a file where a folder should be: no errno text for the caller.
+      throw unusablePath()
+    }
+    await this.assertNoLinkOutOfRoot(directory)
+
+    // `wx` never follows or replaces an existing entry at the destination.
+    await fs.writeFile(filePath, buffer, { flag: 'wx' })
     const stats = await fs.stat(filePath)
 
     return {
@@ -76,7 +148,7 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
       filename: uniqueFilename,
       mimeType: options.mimeType,
       size: stats.size,
-      folder: options.folder,
+      folder,
       width: options.width,
       height: options.height,
       metadata: options.metadata,
@@ -84,18 +156,19 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
   }
 
   async delete(providerFileId: string): Promise<void> {
-    const filePath = path.join(this.storagePath, providerFileId)
+    const filePath = this.resolveStoredPath(providerFileId)
+    // The parent only: unlink removes a link itself, never what it points to.
+    await this.assertNoLinkOutOfRoot(path.dirname(filePath))
     try {
       await fs.unlink(filePath)
     } catch (error) {
       // Ignore ENOENT (file not found) errors, throw others
-      if (error && typeof error === 'object' && 'code' in error && error.code !== 'ENOENT') {
-        throw error
-      }
+      if (!isMissing(error)) throw error
     }
   }
 
   async getUrl(providerFileId: string): Promise<string> {
+    await this.assertNoLinkOutOfRoot(this.resolveStoredPath(providerFileId))
     return `${this.baseUrl}/uploads/${providerFileId}`
   }
 
@@ -105,7 +178,9 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
 
   async exists(providerFileId: string): Promise<boolean> {
     try {
-      await fs.access(path.join(this.storagePath, providerFileId))
+      const filePath = this.resolveStoredPath(providerFileId)
+      await this.assertNoLinkOutOfRoot(filePath)
+      await fs.access(filePath)
       return true
     } catch {
       return false

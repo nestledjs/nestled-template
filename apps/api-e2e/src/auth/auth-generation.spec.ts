@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { randomBytes } from 'node:crypto'
 import * as speakeasy from 'speakeasy'
 import { TestHelpers, type TestUser } from '../support/test-helpers'
-import { UserFactory } from '../support/factories/user.factory'
+import { DEFAULT_TEST_PASSWORD, UserFactory } from '../support/factories/user.factory'
 import { sql } from '../support/test-db'
 
 /**
@@ -60,11 +60,11 @@ describe('Authentication: password reset retires earlier credentials', () => {
     const generated = await TestHelpers.authenticatedGraphql<{
       generateApiToken: { token: string }
     }>(
-      `mutation GenerateApiToken($input: GenerateApiTokenInput!) {
-        generateApiToken(input: $input) { token }
+      `mutation GenerateApiToken($input: GenerateApiTokenInput!, $confirmation: AccountConfirmationInput) {
+        generateApiToken(input: $input, confirmation: $confirmation) { token }
       }`,
       user,
-      { input: { name: 'e2e' } },
+      { input: { name: 'e2e' }, confirmation: { currentPassword: DEFAULT_TEST_PASSWORD } },
     )
     expect(generated.data.errors).toBeUndefined()
     const apiTokenUser: TestUser = {
@@ -98,7 +98,7 @@ describe('Authentication: password reset retires earlier credentials', () => {
     const enable = await TestHelpers.authenticatedGraphql(
       `mutation Enable2FA($input: Verify2FAInput!) { enable2FA(input: $input) { success } }`,
       user,
-      { input: { code: code() } },
+      { input: { code: code(), currentPassword: userData.password } },
     )
     expect(enable.data.errors).toBeUndefined()
 

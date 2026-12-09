@@ -19,6 +19,7 @@ fragment AuthUserDetails on User {
   emailValidated
   emailVerificationPending
   twoFactorEnabled
+  hasPassword
   createdAt
   updatedAt
   isEmulating

@@ -17,6 +17,7 @@
     "vite.config.ts",
     "react-router.config.ts",
     "trust-proxy.d.ts",
+    "access-log.d.ts",
     "src/**/*.test.ts",
     "src/**/*.spec.ts",
     "src/**/*.test.tsx",

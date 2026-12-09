@@ -2,8 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import ImageKit from 'imagekit'
 import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
+import { safeStorageObjectParts } from '../storage-path'
 import { v4 as uuidv4 } from 'uuid'
-import * as path from 'node:path'
 
 /**
  * ImageKit Storage Provider
@@ -68,15 +68,15 @@ export class ImageKitStorageService implements IStorageService, OnModuleInit {
   }
 
   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
-    const ext = path.extname(options.filename)
-    const name = path.basename(options.filename, ext)
+    // The folder and file name become part of the object key, so neither is taken as given.
+    const { folder, stem: name, extension: ext } = safeStorageObjectParts(options)
     const uniqueFilename = `${name}-${uuidv4().split('-')[0]}${ext}`
 
     try {
       const result = await this.imagekit.upload({
         file: buffer,
         fileName: uniqueFilename,
-        folder: options.folder,
+        folder,
         useUniqueFileName: false, // We already made it unique
         isPrivateFile: !options.isPublic,
         // Note: customMetadata and transformation are omitted
@@ -94,7 +94,7 @@ export class ImageKitStorageService implements IStorageService, OnModuleInit {
         filename: uniqueFilename,
         mimeType: options.mimeType,
         size: result.size,
-        folder: options.folder,
+        folder,
         width: result.width,
         height: result.height,
         metadata: {

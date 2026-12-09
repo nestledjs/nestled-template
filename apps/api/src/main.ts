@@ -2,7 +2,12 @@ import 'dotenv/config' // Load environment variables before anything else
 import { BadRequestException, Logger, ValidationError, ValidationPipe } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { NestExpressApplication } from '@nestjs/platform-express'
-import { ConfigService, redactConfig } from '@nestled-template/api/config'
+import {
+  ConfigService,
+  redactConfig,
+  redactUrl,
+  secretsStartupWarnings,
+} from '@nestled-template/api/config'
 import cookieParser from 'cookie-parser'
 import { graphqlUploadExpress } from 'graphql-upload-minimal'
 import * as express from 'express'
@@ -11,6 +16,7 @@ import helmet from 'helmet'
 import { NextFunction, Request, Response } from 'express'
 
 import { mcpRootWellKnownRewrite } from '@nestled-template/api/custom'
+import { mountLocalUploads } from '@nestled-template/api/integrations'
 import { AppModule } from './app.module'
 
 const GLOBAL_PREFIX = 'api'
@@ -38,7 +44,7 @@ const httpsRedirectMiddleware = (req: Request, res: Response, next: NextFunction
   // Check if X-Forwarded-Proto header is set to http (Heroku/load balancer specific)
   if (req.headers['x-forwarded-proto'] === 'http') {
     const host = req.headers.host || req.hostname
-    Logger.debug(`[HttpsRedirect] Redirecting to HTTPS: ${req.url}`)
+    Logger.debug(`[HttpsRedirect] Redirecting to HTTPS: ${redactUrl(req.url)}`)
     return res.redirect(301, `https://${host}${req.originalUrl}`)
   }
   return next()
@@ -125,6 +131,8 @@ async function bootstrap() {
   const host = configService.host || 'localhost'
 
   configureTrustProxy(app, configService)
+  // Too-short or unset secrets (a placeholder has already stopped startup, in validation.ts).
+  for (const warning of secretsStartupWarnings()) Logger.warn(`[Secrets] ${warning}`)
 
   // Add HTTPS redirection middleware first to ensure all requests are properly redirected
   app.use(httpsRedirectMiddleware)
@@ -218,13 +226,17 @@ async function bootstrap() {
     next()
   })
 
-  app.use(cookieParser(configService.cookie.secret || 'secret'))
+  // No built-in secret: with API_COOKIE_SECRET empty, cookies are parsed and none can be signed.
+  app.use(cookieParser(configService.cookie.secret))
 
   // Serve uploaded files from local storage (only when no storage provider is configured)
   const storageProvider = configService.config.get<string>('STORAGE_PROVIDER')
   if (!storageProvider || storageProvider === 'local') {
     const uploadsPath = configService.config.get<string>('LOCAL_STORAGE_PATH') || './uploads'
-    app.use('/uploads', express.static(path.resolve(uploadsPath)))
+    // Uploaded bytes never run on the API origin: nosniff, a sandboxed CSP for this route, a
+    // download for everything that is not a plain raster image, and no link out of the directory
+    // (see mountLocalUploads).
+    mountLocalUploads(app, express.static, uploadsPath)
     Logger.log(`📁 Serving static files from: ${path.resolve(uploadsPath)}`)
   }
 

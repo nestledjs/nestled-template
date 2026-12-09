@@ -2,8 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { v2 as cloudinary } from 'cloudinary'
 import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
+import { safeStorageObjectParts } from '../storage-path'
 import { v4 as uuidv4 } from 'uuid'
-import * as path from 'node:path'
 
 function toError(value: unknown, fallbackMessage: string): Error {
   if (value instanceof Error) return value
@@ -77,18 +77,18 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
   }
 
   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
-    const ext = path.extname(options.filename)
-    const name = path.basename(options.filename, ext)
+    // The folder and file name become part of the object key, so neither is taken as given.
+    const { folder, stem: name, extension: ext } = safeStorageObjectParts(options)
     const uniqueFilename = `${name}-${uuidv4().split('-')[0]}`
 
     // Build public_id (path in Cloudinary)
-    const publicId = options.folder ? `${options.folder}/${uniqueFilename}` : uniqueFilename
+    const publicId = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
 
     return new Promise((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(
         {
           public_id: publicId,
-          folder: options.folder,
+          folder,
           resource_type: this.getResourceType(options.mimeType),
           type: options.isPublic ? 'upload' : 'authenticated',
           context: {
@@ -122,7 +122,7 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
             filename: `${uniqueFilename}${ext}`,
             mimeType: options.mimeType,
             size: result.bytes,
-            folder: options.folder,
+            folder,
             width: result.width,
             height: result.height,
             metadata: {

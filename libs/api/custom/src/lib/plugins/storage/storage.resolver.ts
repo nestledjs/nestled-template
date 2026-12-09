@@ -23,7 +23,8 @@ export class StorageResolver {
   constructor(private readonly storageService: StorageService) {}
 
   /**
-   * Upload a file
+   * Upload a file. It is stored under the caller's own folder; `folder` only names an optional
+   * sub-folder there (see StorageService.uploadUserFile).
    */
   @Mutation(() => UploadedFile)
   async uploadFile(
@@ -31,7 +32,7 @@ export class StorageResolver {
     @Args('folder', { type: () => String, nullable: true }) folder: string | undefined,
     @CtxUser() user: User,
   ): Promise<StoredFile> {
-    return this.storageService.uploadFile(file, user.id, { folder })
+    return this.storageService.uploadUserFile(file, user.id, folder)
   }
 
   /**

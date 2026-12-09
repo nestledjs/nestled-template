@@ -204,7 +204,12 @@ model Invite {
   updatedAt      DateTime     @updatedAt
   expiresAt      DateTime
   email          String
-  token          String       @unique
+  // The bearer secret in the mailed invitation link. Never returned by the API, and not a field of
+  // any API input: the invitation flow sets it, and the database default gives a row written by
+  // anything else (the generic admin create) a random one nobody was shown. The default is spelled
+  // the way Postgres stores it; any other spelling makes `prisma migrate dev` see a change each time.
+  /// @graphqlOmit
+  token          String       @unique @default(dbgenerated("replace(((gen_random_uuid())::text || (gen_random_uuid())::text), '-'::text, ''::text)"))
   inviterId      String
   inviter        User         @relation("Invite_sentBy_User", fields: [inviterId], references: [id])
   organizationId String
@@ -463,8 +468,12 @@ model StoredFile {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  // Storage info
+  // Storage info. Where a file lives is written only by the storage plugin's upload: a row that
+  // names another provider or key would point the plugin's delete and signed-URL paths at an
+  // object the row's owner never uploaded.
+  /// @crudReadOnly
   provider       StorageProvider
+  /// @crudReadOnly
   providerFileId String // Provider-specific ID/key
   folder         String?
 
@@ -475,7 +484,9 @@ model StoredFile {
   size         Int
 
   // URLs
+  /// @crudReadOnly
   url       String
+  /// @crudReadOnly
   publicUrl String?
 
   // Image metadata (if applicable)
@@ -548,6 +559,10 @@ model User {
   // The id of the one "keep my account" link that is still unused. Cleared when it is followed.
   /// @graphqlOmit
   keepAccountTokenId            String?
+  // When an admin last cleared the account's second-factor attempt limits (unlockAccount). The
+  // limits are keyed by it, so a new value starts clean counts.
+  /// @graphqlOmit
+  twoFactorLimitsResetAt        DateTime?
   emails                        Email[]                  @relation("Email_belongsTo_User")
   links                         Link[]                   @relation("Link_belongsTo_User")
   phoneNumbers                  PhoneNumber[]            @relation("PhoneNumber_belongsTo_User")

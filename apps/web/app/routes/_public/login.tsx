@@ -24,6 +24,7 @@ import { useMutation } from '@apollo/client/react'
 import {
   isAccountPausedUnusedError,
   isEmailNotVerifiedError,
+  isTwoFactorAttemptsExceededError,
   usePublicSignupEnabled,
 } from '../../signup-settings'
 import { EmailCodeForm } from '../../components/email-code-form'
@@ -38,6 +39,10 @@ export const ACCOUNT_PAUSED_UNUSED_MESSAGE =
 /** EMAIL_NOT_VERIFIED: the password was right, and the API has sent a fresh link (at most once every 15 minutes). */
 export const EMAIL_NOT_VERIFIED_MESSAGE =
   'Please verify your email address before signing in. We have sent a new verification link and code to your inbox.'
+
+/** TWO_FACTOR_ATTEMPTS_EXCEEDED: the pending sign-in used up its code attempts and is void. */
+export const TWO_FACTOR_ATTEMPTS_EXCEEDED_MESSAGE =
+  'Too many incorrect codes. Please sign in again to get a new attempt.'
 
 // A request the session middleware judged signed in goes straight on; any other verdict (signed
 // out, or unknown during an outage) renders the form. The verdict is the API's own answer, so this
@@ -192,6 +197,14 @@ export default function LoginPage() {
         setFormError('Invalid 2FA code')
       }
     } catch (error) {
+      // Too many wrong codes void the pending sign-in: back to the first step, with the reason.
+      if (isTwoFactorAttemptsExceededError(error)) {
+        setRequires2FA(false)
+        setTempToken(null)
+        setTwoFACode('')
+        setFormError(TWO_FACTOR_ATTEMPTS_EXCEEDED_MESSAGE)
+        return
+      }
       setFormError((error as Error)?.message ?? 'Invalid 2FA code. Please try again.')
     }
   }

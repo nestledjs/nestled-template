@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import axios from 'axios'
 import { TestHelpers, type TestUser } from '../support/test-helpers'
-import { UserFactory } from '../support/factories/user.factory'
+import { DEFAULT_TEST_PASSWORD, UserFactory } from '../support/factories/user.factory'
 import { sql } from '../support/test-db'
 
 // REQUIRE_EMAIL_VERIFICATION (off by default; global-setup turns it on for this suite): a new password signup gets no session and no
@@ -248,11 +248,14 @@ describe('An unverified account can only verify', () => {
     const generated = await TestHelpers.authenticatedGraphql<{
       generateApiToken: { token: string }
     }>(
-      `mutation Generate($input: GenerateApiTokenInput!) {
-        generateApiToken(input: $input) { token }
+      `mutation Generate($input: GenerateApiTokenInput!, $confirmation: AccountConfirmationInput) {
+        generateApiToken(input: $input, confirmation: $confirmation) { token }
       }`,
       owner,
-      { input: { name: 'verification check' } },
+      {
+        input: { name: 'verification check' },
+        confirmation: { currentPassword: DEFAULT_TEST_PASSWORD },
+      },
     )
     expect(generated.data.errors).toBeUndefined()
     const tokenUser: TestUser = {

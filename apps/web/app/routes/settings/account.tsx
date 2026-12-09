@@ -180,8 +180,8 @@ export default function AccountSettings() {
       </div>
 
       <ExportDataSection />
-      <TransferOwnershipSection />
-      <DangerZoneSection />
+      <TransferOwnershipSection hasPassword={user?.hasPassword} />
+      <DangerZoneSection hasPassword={user?.hasPassword} />
     </div>
   )
 }

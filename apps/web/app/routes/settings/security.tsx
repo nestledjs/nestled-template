@@ -25,6 +25,14 @@ import {
   Disable2Fa,
 } from '@nestled-template/shared/sdk'
 import { useReadQuery, useMutation } from '@apollo/client/react'
+import {
+  AccountConfirmationFields,
+  type AccountConfirmationValue,
+  accountConfirmationInput,
+  confirmsByEmailCode,
+  EMPTY_ACCOUNT_CONFIRMATION,
+  isAccountConfirmationComplete,
+} from '../../components/account-confirmation'
 
 export const loader = apolloLoader()(({ preloadQuery }) => {
   const meQueryRef = preloadQuery<MeQuery>(Me)
@@ -58,7 +66,12 @@ export default function SecuritySettings() {
   const [qrCode, setQrCode] = useState<string | null>(null)
   const [secret, setSecret] = useState<string | null>(null)
   const [verificationCode, setVerificationCode] = useState('')
-  const [disablePassword, setDisablePassword] = useState('')
+  // Enabling or disabling 2FA is confirmed with the current password, or for an account with no
+  // password a code mailed to its address.
+  const [confirmation, setConfirmation] = useState<AccountConfirmationValue>(
+    EMPTY_ACCOUNT_CONFIRMATION,
+  )
+  const hasPassword = user?.hasPassword
   const [backupCodes, setBackupCodes] = useState<string[]>([])
 
   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
@@ -164,6 +177,7 @@ export default function SecuritySettings() {
       if (data?.setup2FA) {
         setQrCode(data.setup2FA.qrCode)
         setSecret(data.setup2FA.secret)
+        setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
         setShow2FASetup(true)
       }
     } catch (error) {
@@ -176,11 +190,22 @@ export default function SecuritySettings() {
       showError('Please enter a valid 6-digit code')
       return
     }
+    if (!isAccountConfirmationComplete(hasPassword, confirmation)) {
+      showError(
+        confirmsByEmailCode(hasPassword)
+          ? 'Please enter the confirmation code we emailed you'
+          : 'Please enter your current password',
+      )
+      return
+    }
 
     try {
       const { data } = await enable2FA({
         variables: {
-          input: { code: verificationCode },
+          input: {
+            code: verificationCode,
+            ...accountConfirmationInput(hasPassword, confirmation),
+          },
         },
         refetchQueries: [{ query: Me }],
       })
@@ -190,6 +215,7 @@ export default function SecuritySettings() {
         setShow2FASetup(false)
         setShowBackupCodes(true)
         setVerificationCode('')
+        setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
         showSuccess('2FA enabled successfully!')
       }
     } catch (error) {
@@ -198,21 +224,27 @@ export default function SecuritySettings() {
   }
 
   async function handleDisable2FA() {
-    if (!disablePassword) {
-      showError('Please enter your password')
+    if (!isAccountConfirmationComplete(hasPassword, confirmation)) {
+      showError(
+        confirmsByEmailCode(hasPassword)
+          ? 'Please enter the confirmation code we emailed you'
+          : 'Please enter your password',
+      )
       return
     }
 
     try {
       await disable2FA({
         variables: {
-          input: { password: disablePassword },
+          input: confirmsByEmailCode(hasPassword)
+            ? { emailCode: confirmation.emailCode }
+            : { password: confirmation.currentPassword },
         },
         refetchQueries: [{ query: Me }],
       })
 
       setShow2FADisable(false)
-      setDisablePassword('')
+      setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
       showSuccess('2FA disabled successfully')
     } catch (error) {
       showError((error as Error)?.message ?? 'Failed to disable 2FA. Please check your password.')
@@ -295,12 +327,20 @@ export default function SecuritySettings() {
           <h3 className="text-lg font-semibold text-zinc-900 dark:text-white">Change Password</h3>
         </div>
 
-        <Form
-          id="change-password-form"
-          theme={formTheme}
-          fields={passwordFields}
-          submit={handleChangePassword}
-        />
+        {confirmsByEmailCode(hasPassword) ? (
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            This account signs in through a provider and has no password. To set one, sign out and
+            use <span className="font-medium">Forgot your password?</span> on the sign-in page: we
+            will email you a link.
+          </p>
+        ) : (
+          <Form
+            id="change-password-form"
+            theme={formTheme}
+            fields={passwordFields}
+            submit={handleChangePassword}
+          />
+        )}
       </div>
 
       {/* Two-Factor Authentication */}
@@ -340,6 +380,7 @@ export default function SecuritySettings() {
             className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-medium transition-colors"
             onClick={() => {
               if (user?.twoFactorEnabled) {
+                setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
                 setShow2FADisable(true)
               } else {
                 handleSetup2FA()
@@ -480,6 +521,7 @@ export default function SecuritySettings() {
                   setQrCode(null)
                   setSecret(null)
                   setVerificationCode('')
+                  setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
                 }}
                 className="text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
               >
@@ -527,10 +569,20 @@ export default function SecuritySettings() {
                 />
               </div>
 
+              <AccountConfirmationFields
+                hasPassword={hasPassword}
+                value={confirmation}
+                onChange={setConfirmation}
+                purpose="to confirm it is you"
+              />
+
               <div className="flex gap-3">
                 <button
                   onClick={handleVerifyAndEnable2FA}
-                  disabled={verificationCode.length !== 6}
+                  disabled={
+                    verificationCode.length !== 6 ||
+                    !isAccountConfirmationComplete(hasPassword, confirmation)
+                  }
                   className="flex-1 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-300 disabled:cursor-not-allowed text-white rounded-lg text-sm font-medium transition-colors"
                 >
                   Verify and Enable
@@ -563,7 +615,7 @@ export default function SecuritySettings() {
               <button
                 onClick={() => {
                   setShow2FADisable(false)
-                  setDisablePassword('')
+                  setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
                 }}
                 className="text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
               >
@@ -577,28 +629,17 @@ export default function SecuritySettings() {
                 log in.
               </p>
 
-              <div>
-                <label
-                  htmlFor="disable-2fa-password"
-                  className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2"
-                >
-                  Enter your password to confirm
-                </label>
-                <input
-                  id="disable-2fa-password"
-                  type="password"
-                  value={disablePassword}
-                  onChange={e => setDisablePassword(e.target.value)}
-                  placeholder="Your password"
-                  className="w-full px-4 py-2 rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white focus:ring-2 focus:ring-rose-500 focus:border-transparent"
-                  autoFocus
-                />
-              </div>
+              <AccountConfirmationFields
+                hasPassword={hasPassword}
+                value={confirmation}
+                onChange={setConfirmation}
+                purpose="to confirm"
+              />
 
               <div className="flex gap-3">
                 <button
                   onClick={handleDisable2FA}
-                  disabled={!disablePassword}
+                  disabled={!isAccountConfirmationComplete(hasPassword, confirmation)}
                   className="flex-1 px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-rose-300 disabled:cursor-not-allowed text-white rounded-lg text-sm font-medium transition-colors"
                 >
                   Disable 2FA
@@ -606,7 +647,7 @@ export default function SecuritySettings() {
                 <button
                   onClick={() => {
                     setShow2FADisable(false)
-                    setDisablePassword('')
+                    setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
                   }}
                   className="px-4 py-2 bg-zinc-200 dark:bg-zinc-700 hover:bg-zinc-300 dark:hover:bg-zinc-600 text-zinc-900 dark:text-white rounded-lg text-sm font-medium transition-colors"
                 >

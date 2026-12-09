@@ -28,8 +28,23 @@ import {
 } from './dto'
 import { EmailService } from '@nestled-template/api/integrations'
 import { ConfigService } from '@nestjs/config'
-import { randomBytes, randomInt } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { AuthCacheService } from '@nestled-template/api/utils'
+import {
+  findOrganizationRole,
+  isOrganizationOwnerRole,
+  lockOrganizationMemberships,
+  ORGANIZATION_MEMBER_USER_SELECT,
+  OWNER_ROLE_NAME,
+  retryMembershipTransaction,
+  type OrganizationRole,
+} from '../../shared/organization-role'
+
+/**
+ * Asks the acting owner to confirm their account (password, or the mailed code). Run only when
+ * the role being handed out is the organization's Owner role; rejects when not confirmed.
+ */
+export type OwnerGrantConfirmation = () => Promise<void>
 
 @Injectable()
 export class OrganizationService {
@@ -40,25 +55,12 @@ export class OrganizationService {
     @Optional() private readonly authCache?: AuthCacheService,
   ) {}
 
-  private async retryMembershipTransaction<T>(
+  // Memberships can change after the owner snapshot. Each retry is a fresh transaction, so its
+  // owner set is refreshed and every write is repeated only after Prisma rolled it all back.
+  private retryMembershipTransaction<T>(
     work: (tx: Prisma.TransactionClient) => Promise<T>,
-    attempt = 0,
   ): Promise<T> {
-    try {
-      return await this.data.$transaction(work)
-    } catch (error) {
-      if (
-        attempt >= 5 ||
-        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        error.code !== 'P2034'
-      ) {
-        throw error
-      }
-      // Memberships can change after the owner snapshot. Start a fresh transaction so its
-      // owner set is refreshed, and repeat every write only after Prisma rolled it all back.
-      await new Promise(resolve => setTimeout(resolve, 50 * 2 ** attempt + randomInt(50)))
-      return this.retryMembershipTransaction(work, attempt + 1)
-    }
+    return retryMembershipTransaction(this.data, work)
   }
 
   private async recordAuditLog(input: {
@@ -134,7 +136,8 @@ export class OrganizationService {
   }
 
   /**
-   * Check if user is owner of organization
+   * Check if user is owner of organization: their membership carries this organization's own
+   * Owner role, not merely a role that is called Owner.
    */
   private async isOwner(userId: string, organizationId: string): Promise<boolean> {
     const member = await this.data.organizationMember.findFirst({
@@ -147,25 +150,63 @@ export class OrganizationService {
       },
     })
 
-    return member?.role.name === 'Owner'
+    return isOrganizationOwnerRole(member?.role, organizationId)
   }
 
+  /**
+   * The one gate for every path that puts a role on a member or on an invitation. The role must
+   * belong to the organization (an unknown id is refused, never waved through), only an owner
+   * hands out the Owner role, and only after confirming their account (`confirmOwnerGrant`, run
+   * for the Owner role alone), and nobody hands out a role holding permissions they lack.
+   */
   private async assertCanAssignRole(
     userId: string,
     organizationId: string,
     roleId: string,
-  ): Promise<void> {
-    const role = await this.data.role.findFirst({
-      where: { id: roleId, organizationId },
-      select: { name: true },
-    })
-
-    if (role?.name !== 'Owner') return
-
-    const inviterIsOwner = await this.isOwner(userId, organizationId)
-    if (!inviterIsOwner) {
-      throw new ForbiddenException('Only organization owners can assign the Owner role')
+    confirmOwnerGrant?: OwnerGrantConfirmation,
+  ): Promise<OrganizationRole> {
+    const role = await findOrganizationRole(this.data, organizationId, roleId)
+    if (!role) {
+      throw new BadRequestException('Role not found in this organization')
     }
+
+    if (role.name === OWNER_ROLE_NAME) {
+      const actorIsOwner = await this.isOwner(userId, organizationId)
+      if (!actorIsOwner) {
+        throw new ForbiddenException('Only organization owners can assign the Owner role')
+      }
+      // Making someone an owner lasts beyond the session that did it, like transferring the
+      // organization does, so the owner confirms it is them. Without a way to ask, refuse.
+      if (!confirmOwnerGrant) {
+        throw new ForbiddenException('Assigning the Owner role needs the owner to confirm it')
+      }
+      await confirmOwnerGrant()
+      return role
+    }
+
+    await this.assertOrganizationGrantCeiling(
+      userId,
+      organizationId,
+      role.permissions.map(permission => `${permission.subject}:${permission.action}`),
+    )
+    return role
+  }
+
+  /**
+   * An invitation is only usable while its role still belongs to its organization. Refuses one
+   * whose role was removed, or that was stored with another organization's role.
+   */
+  private async requireInvitationRole(invite: {
+    organizationId: string
+    roleId: string | null
+  }): Promise<OrganizationRole> {
+    const role = invite.roleId
+      ? await findOrganizationRole(this.data, invite.organizationId, invite.roleId)
+      : null
+    if (!role) {
+      throw new BadRequestException('Invitation is missing a role')
+    }
+    return role
   }
 
   /**
@@ -378,7 +419,11 @@ export class OrganizationService {
   /**
    * Add member to organization (requires member:invite permission)
    */
-  async addOrganizationMember(userId: string, input: AddOrganizationMemberInput): Promise<boolean> {
+  async addOrganizationMember(
+    userId: string,
+    input: AddOrganizationMemberInput,
+    confirmOwnerGrant?: OwnerGrantConfirmation,
+  ): Promise<boolean> {
     // Check if user has permission to invite members
     const canInvite = await this.hasPermission(userId, input.organizationId, 'member', 'invite')
 
@@ -386,25 +431,30 @@ export class OrganizationService {
       throw new ForbiddenException('You do not have permission to add members to this organization')
     }
 
-    // Check if user is already a member
-    const existingMember = await this.data.organizationMember.findFirst({
-      where: {
-        userId: input.userId,
-        organizationId: input.organizationId,
-      },
-    })
+    await this.assertCanAssignRole(userId, input.organizationId, input.roleId, confirmOwnerGrant)
 
-    if (existingMember) {
-      throw new BadRequestException('User is already a member of this organization')
-    }
+    // The membership check and the insert are one step: two requests for the same user wait on
+    // the lock, and the second one finds the first one's row.
+    const member = await this.retryMembershipTransaction(async tx => {
+      await lockOrganizationMemberships(tx, input.organizationId, [input.userId])
+      const existingMember = await tx.organizationMember.findFirst({
+        where: {
+          userId: input.userId,
+          organizationId: input.organizationId,
+        },
+      })
 
-    // Add the member
-    const member = await this.data.organizationMember.create({
-      data: {
-        userId: input.userId,
-        organizationId: input.organizationId,
-        roleId: input.roleId,
-      },
+      if (existingMember) {
+        throw new BadRequestException('User is already a member of this organization')
+      }
+
+      return tx.organizationMember.create({
+        data: {
+          userId: input.userId,
+          organizationId: input.organizationId,
+          roleId: input.roleId,
+        },
+      })
     })
 
     await this.recordAuditLog({
@@ -448,42 +498,41 @@ export class OrganizationService {
       throw new BadRequestException('You cannot remove yourself from the organization')
     }
 
-    // Cannot remove the owner
-    const targetIsOwner = await this.isOwner(input.userId, input.organizationId)
-    if (targetIsOwner) {
-      throw new BadRequestException('Cannot remove the organization owner')
-    }
-
-    // Remove the member
-    const member = await this.data.organizationMember.findFirst({
-      where: {
-        userId: input.userId,
-        organizationId: input.organizationId,
-      },
-    })
-
-    if (!member) {
-      throw new NotFoundException('Member not found in this organization')
-    }
-
-    // The membership and the removed user's active organization (when it is this one) go together.
-    await this.data.$transaction(async tx => {
-      // Lock even when another organization is active: the membership trigger locks its owner
-      // unconditionally. Waiting here holds no membership lock and cannot invert that order.
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${input.userId} FOR NO KEY UPDATE`
-      await tx.organizationMember.delete({
+    // Every membership row the user has here goes, together with their active organization (when
+    // it is this one). Read under the lock: an ownership transfer or a role change that finished
+    // first is seen, so the owner is never removed and no row is left behind.
+    const memberships = await this.retryMembershipTransaction(async tx => {
+      await lockOrganizationMemberships(tx, input.organizationId, [input.userId])
+      const rows = await tx.organizationMember.findMany({
         where: {
-          id: member.id,
           userId: input.userId,
           organizationId: input.organizationId,
-          role: { name: { not: 'Owner' } },
+        },
+        include: { role: true },
+      })
+
+      if (rows.length === 0) {
+        throw new NotFoundException('Member not found in this organization')
+      }
+      if (rows.some(row => isOrganizationOwnerRole(row.role, input.organizationId))) {
+        throw new BadRequestException('Cannot remove the organization owner')
+      }
+
+      await tx.organizationMember.deleteMany({
+        where: {
+          userId: input.userId,
+          organizationId: input.organizationId,
+          // Never this organization's owner. A role merely called Owner does not protect a member.
+          NOT: { role: { name: OWNER_ROLE_NAME, organizationId: input.organizationId } },
         },
       })
       await tx.user.updateMany({
         where: { id: input.userId, activeOrganizationId: input.organizationId },
         data: { activeOrganizationId: null },
       })
+      return rows
     })
+    const member = memberships[0]
 
     await this.recordAuditLog({
       actorUserId: userId,
@@ -516,6 +565,7 @@ export class OrganizationService {
   async updateOrganizationMemberRole(
     userId: string,
     input: UpdateMemberRoleInput,
+    confirmOwnerGrant?: OwnerGrantConfirmation,
   ): Promise<boolean> {
     // Check if user has permission to update members
     const canUpdate = await this.hasPermission(userId, input.organizationId, 'member', 'update')
@@ -526,30 +576,37 @@ export class OrganizationService {
       )
     }
 
-    await this.assertCanAssignRole(userId, input.organizationId, input.roleId)
+    await this.assertCanAssignRole(userId, input.organizationId, input.roleId, confirmOwnerGrant)
 
-    // Cannot change owner's role
-    const targetIsOwner = await this.isOwner(input.userId, input.organizationId)
-    if (targetIsOwner) {
-      throw new BadRequestException('Cannot change the role of the organization owner')
-    }
+    // Every membership row the user has here gets the role. Read under the lock, so an ownership
+    // transfer that finished first is seen and the owner's role is never changed this way.
+    const memberships = await this.retryMembershipTransaction(async tx => {
+      await lockOrganizationMemberships(tx, input.organizationId, [input.userId])
+      const rows = await tx.organizationMember.findMany({
+        where: {
+          userId: input.userId,
+          organizationId: input.organizationId,
+        },
+        include: { role: true },
+      })
 
-    // Update the member's role
-    const member = await this.data.organizationMember.findFirst({
-      where: {
-        userId: input.userId,
-        organizationId: input.organizationId,
-      },
+      if (rows.length === 0) {
+        throw new NotFoundException('Member not found in this organization')
+      }
+      if (rows.some(row => isOrganizationOwnerRole(row.role, input.organizationId))) {
+        throw new BadRequestException('Cannot change the role of the organization owner')
+      }
+
+      await tx.organizationMember.updateMany({
+        where: {
+          userId: input.userId,
+          organizationId: input.organizationId,
+        },
+        data: { roleId: input.roleId },
+      })
+      return rows
     })
-
-    if (!member) {
-      throw new NotFoundException('Member not found in this organization')
-    }
-
-    await this.data.organizationMember.update({
-      where: { id: member.id },
-      data: { roleId: input.roleId },
-    })
+    const member = memberships[0]
 
     await this.recordAuditLog({
       actorUserId: userId,
@@ -585,6 +642,7 @@ export class OrganizationService {
   async createOrganizationInvitation(
     userId: string,
     input: CreateInvitationInput,
+    confirmOwnerGrant?: OwnerGrantConfirmation,
   ): Promise<string> {
     // Check if user has permission to invite members
     const canInvite = await this.hasPermission(userId, input.organizationId, 'member', 'invite')
@@ -595,7 +653,7 @@ export class OrganizationService {
       )
     }
 
-    await this.assertCanAssignRole(userId, input.organizationId, input.roleId)
+    await this.assertCanAssignRole(userId, input.organizationId, input.roleId, confirmOwnerGrant)
 
     // Check if email already has a pending invitation
     const existingInvite = await this.data.invite.findFirst({
@@ -670,9 +728,9 @@ export class OrganizationService {
 
     Logger.log(`User ${userId} invited ${input.email} to organization ${input.organizationId}`)
 
-    // Return the token so it can be used to accept the invitation
-    // In production, users get this token from the email link
-    return token
+    // The invitation id, for resending or cancelling it. The token is a bearer secret that only
+    // the mailed link carries: it is never returned, not even to the inviter.
+    return invitation.id
   }
 
   /**
@@ -734,6 +792,7 @@ export class OrganizationService {
   async resendOrganizationInvitation(
     userId: string,
     input: ResendInvitationInput,
+    confirmOwnerGrant?: OwnerGrantConfirmation,
   ): Promise<boolean> {
     // Find the invitation
     const invite = await this.data.invite.findUnique({
@@ -758,6 +817,13 @@ export class OrganizationService {
     if (invite.status !== 'PENDING') {
       throw new BadRequestException('Can only resend pending invitations')
     }
+
+    // Resending renews the offer of the role, so it needs everything making the offer needed:
+    // a role of this organization, an owner for the Owner role, and the caller's grant ceiling.
+    if (!invite.roleId) {
+      throw new BadRequestException('Invitation is missing a role')
+    }
+    await this.assertCanAssignRole(userId, invite.organizationId, invite.roleId, confirmOwnerGrant)
 
     // Generate new invitation token
     const token = randomBytes(32).toString('hex')
@@ -837,7 +903,7 @@ export class OrganizationService {
       )
     }
 
-    if (invite.role?.name === 'Owner') {
+    if (invite.role?.name === OWNER_ROLE_NAME) {
       const userIsOwner = await this.isOwner(userId, invite.organizationId)
       if (!userIsOwner) {
         throw new ForbiddenException('Only organization owners can cancel Owner invitations')
@@ -913,39 +979,42 @@ export class OrganizationService {
       throw new BadRequestException('This invitation was sent to a different email address')
     }
 
-    // Check if already a member
-    const existingMember = await this.data.organizationMember.findFirst({
-      where: {
-        userId,
-        organizationId: invite.organizationId,
-      },
-    })
-
-    if (existingMember) {
-      throw new BadRequestException('You are already a member of this organization')
-    }
-
-    // Add user to organization
+    // Add user to organization, with the invitation's role only while it is this organization's
+    const { id: roleId, name: roleName } = await this.requireInvitationRole(invite)
     Logger.log(
-      `Adding user ${userId} to organization ${invite.organizationId} with role ${invite.roleId} (${invite.role?.name})`,
+      `Adding user ${userId} to organization ${invite.organizationId} with role ${roleId} (${roleName})`,
     )
-    const roleId = invite.roleId ?? invite.role?.id
-    if (!roleId) {
-      throw new BadRequestException('Invitation is missing a role')
-    }
 
-    const membership = await this.data.organizationMember.create({
-      data: {
-        userId,
-        organizationId: invite.organizationId,
-        roleId,
-      },
-    })
+    // One step under the lock: the membership check, the single use of the invitation and the
+    // insert. A double submit, or an add-member racing this, ends with one membership.
+    const membership = await this.retryMembershipTransaction(async tx => {
+      await lockOrganizationMemberships(tx, invite.organizationId, [userId])
+      const existingMember = await tx.organizationMember.findFirst({
+        where: {
+          userId,
+          organizationId: invite.organizationId,
+        },
+      })
 
-    // Mark invitation as accepted
-    await this.data.invite.update({
-      where: { id: invite.id },
-      data: { status: 'ACCEPTED' },
+      if (existingMember) {
+        throw new BadRequestException('You are already a member of this organization')
+      }
+
+      const claimed = await tx.invite.updateMany({
+        where: { id: invite.id, status: 'PENDING' },
+        data: { status: 'ACCEPTED' },
+      })
+      if (claimed.count !== 1) {
+        throw new BadRequestException('This invitation has already been used or expired')
+      }
+
+      return tx.organizationMember.create({
+        data: {
+          userId,
+          organizationId: invite.organizationId,
+          roleId,
+        },
+      })
     })
 
     // Set as active organization if user doesn't have a usable one
@@ -1119,11 +1188,8 @@ export class OrganizationService {
     const members = await this.data.organizationMember.findMany({
       where: { organizationId },
       include: {
-        user: {
-          include: {
-            emails: { where: { primary: true } },
-          },
-        },
+        // Members see who their colleagues are, not how their accounts are secured.
+        user: { select: ORGANIZATION_MEMBER_USER_SELECT },
         role: {
           include: {
             permissions: true,
@@ -1153,12 +1219,19 @@ export class OrganizationService {
         organizationId,
         status: 'PENDING',
       },
-      include: {
-        inviter: {
-          include: {
-            emails: { where: { primary: true } },
-          },
-        },
+      // An explicit list: the token is a bearer secret and never leaves the service, and the
+      // inviter is shown as a colleague, not as an account.
+      select: {
+        id: true,
+        createdAt: true,
+        updatedAt: true,
+        expiresAt: true,
+        email: true,
+        status: true,
+        organizationId: true,
+        inviterId: true,
+        roleId: true,
+        inviter: { select: ORGANIZATION_MEMBER_USER_SELECT },
         role: true,
       },
     })
@@ -1446,89 +1519,96 @@ export class OrganizationService {
     userId: string,
     input: TransferOrganizationOwnershipInput,
   ): Promise<boolean> {
-    // Verify current user is the owner
-    const isCurrentOwner = await this.isOwner(userId, input.organizationId)
-    if (!isCurrentOwner) {
-      throw new ForbiddenException('Only the organization owner can transfer ownership')
-    }
+    const { organizationId, newOwnerUserId } = input
 
-    // Verify target user is a member of the organization
-    const targetMember = await this.data.organizationMember.findFirst({
-      where: {
-        userId: input.newOwnerUserId,
-        organizationId: input.organizationId,
-      },
-      include: {
-        role: true,
-      },
-    })
+    // Everything is read and written under the membership lock. Two transfers, or a transfer
+    // racing a removal or a role change, run one after the other, and the later one sees what
+    // the earlier one did: never two owners by accident, never none.
+    await this.retryMembershipTransaction(async tx => {
+      await lockOrganizationMemberships(tx, organizationId, [userId, newOwnerUserId])
 
-    if (!targetMember) {
-      throw new BadRequestException('Target user is not a member of this organization')
-    }
+      const currentOwnerRows = await tx.organizationMember.findMany({
+        where: { userId, organizationId },
+        include: { role: true },
+      })
+      if (!currentOwnerRows.some(row => isOrganizationOwnerRole(row.role, organizationId))) {
+        throw new ForbiddenException('Only the organization owner can transfer ownership')
+      }
 
-    // Get the owner role for this organization
-    const ownerRole = await this.data.role.findFirst({
-      where: {
-        name: 'Owner',
-        organizationId: input.organizationId,
-      },
-    })
+      const targetRows = await tx.organizationMember.findMany({
+        where: { userId: newOwnerUserId, organizationId },
+        include: { role: true },
+      })
+      const targetMember = targetRows[0]
+      if (!targetMember) {
+        throw new BadRequestException('Target user is not a member of this organization')
+      }
 
-    if (!ownerRole) {
-      throw new Error('Owner role not found for this organization')
-    }
+      const ownerRole = await tx.role.findFirst({
+        where: { name: OWNER_ROLE_NAME, organizationId },
+      })
+      if (!ownerRole) {
+        throw new Error('Owner role not found for this organization')
+      }
 
-    // Get current owner member record
-    const currentOwnerMember = await this.data.organizationMember.findFirst({
-      where: {
-        userId,
-        organizationId: input.organizationId,
-      },
-    })
+      // The previous owner takes the new owner's previous role, when that is a role of this
+      // organization. A membership stored with another organization's role is not handed on:
+      // the previous owner then gets this organization's Admin role, or its Member role.
+      let previousOwnerRoleId: string | undefined =
+        targetMember.role.organizationId === organizationId ? targetMember.roleId : undefined
+      if (!previousOwnerRoleId) {
+        const fallbackRoles = await tx.role.findMany({
+          where: { organizationId, name: { in: ['Admin', 'Member'] } },
+          select: { id: true, name: true },
+        })
+        previousOwnerRoleId = (
+          fallbackRoles.find(role => role.name === 'Admin') ??
+          fallbackRoles.find(role => role.name === 'Member')
+        )?.id
+      }
+      if (!previousOwnerRoleId) {
+        throw new BadRequestException(
+          'The new owner holds a role that is not one of this organization, and the organization has no Admin or Member role to give the previous owner. Give the member a role of this organization first.',
+        )
+      }
 
-    if (!currentOwnerMember) {
-      throw new Error('Current owner member record not found')
-    }
-
-    // Transfer ownership: Update both members' roles
-    await this.data.$transaction([
-      // Update target user to Owner role
-      this.data.organizationMember.update({
-        where: { id: targetMember.id },
+      // All rows of each user, so a duplicated membership cannot keep a stale role.
+      await tx.organizationMember.updateMany({
+        where: { userId: newOwnerUserId, organizationId },
         data: { roleId: ownerRole.id },
-      }),
-      // Update current owner to their previous role (or default to Member role)
-      this.data.organizationMember.update({
-        where: { id: currentOwnerMember.id },
-        data: { roleId: targetMember.roleId }, // Give current owner the new owner's previous role
-      }),
-      this.data.auditLog.create({
+      })
+      if (newOwnerUserId !== userId) {
+        await tx.organizationMember.updateMany({
+          where: { userId, organizationId },
+          data: { roleId: previousOwnerRoleId },
+        })
+      }
+      await tx.auditLog.create({
         data: {
           userId,
-          organizationId: input.organizationId,
-          entityId: input.organizationId,
+          organizationId,
+          entityId: organizationId,
           entityType: 'Organization',
           action: 'ORGANIZATION_OWNERSHIP_TRANSFERRED',
           changes: {
             previousOwnerUserId: userId,
-            newOwnerUserId: input.newOwnerUserId,
-            previousOwnerNewRoleId: targetMember.roleId,
+            newOwnerUserId,
+            previousOwnerNewRoleId: previousOwnerRoleId,
           },
         },
-      }),
-    ])
+      })
+    })
 
     // Invalidate cached memberships for both users
     if (this.authCache?.isEnabled()) {
       await Promise.all([
-        this.authCache.invalidateMembership(userId, input.organizationId),
-        this.authCache.invalidateMembership(input.newOwnerUserId, input.organizationId),
+        this.authCache.invalidateMembership(userId, organizationId),
+        this.authCache.invalidateMembership(newOwnerUserId, organizationId),
       ])
     }
 
     Logger.log(
-      `Organization ownership transferred from ${userId} to ${input.newOwnerUserId} for organization ${input.organizationId}`,
+      `Organization ownership transferred from ${userId} to ${newOwnerUserId} for organization ${organizationId}`,
     )
 
     return true
