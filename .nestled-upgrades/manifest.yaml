@@ -1,7 +1,7 @@
 schemaVersion: 1
 generatedAt: 2026-12-09
 channels:
-  canary: 2026.12.12
+  canary: 2026.12.13
   stable: 2026.12.12
 releases:
   - id: 2026.08.0
@@ -96,7 +96,7 @@ releases:
   - id: 2026.10.2
     date: 2026-10-04
     title: Doctor 0.6.2 and audit records for sensitive mutations
-    templateCommit: 2a76a31
+    templateCommit: b1d7b9e
     notes:
       - id: 2026-10-04-sensitive-mutations-write-audit-records
         title: Doctor 0.6.2 (hard-fail checks, --full) and audit records for the sensitive mutations that had none
@@ -133,7 +133,7 @@ releases:
   - id: 2026.10.3
     date: 2026-10-04
     title: Authentication hardening
-    templateCommit: 57af158
+    templateCommit: 95c6ef6
     notes:
       - id: 2026-10-04-auth-tokens-verified-before-claims-are-trusted
         title: Logout and end-emulation verify the token before trusting its claims
@@ -153,7 +153,7 @@ releases:
   - id: 2026.10.4
     date: 2026-10-05
     title: Authentication and authorization hardening
-    templateCommit: d44b9c3
+    templateCommit: d8daa21
     notes:
       - id: 2026-10-05-auth-email-and-guard-hardening
         title: Email verification writes, staff email edits, the global auth guard and rejected 2FA codes
@@ -266,7 +266,7 @@ releases:
   - id: 2026.10.5
     date: 2026-10-06
     title: Members keep plan features
-    templateCommit: da27492
+    templateCommit: 068861f
     notes:
       - id: 2026-10-06-members-keep-plan-features
         title: Members keep their organization's plan features; e2e setup handles a test database built by db push
@@ -298,7 +298,7 @@ releases:
   - id: 2026.10.6
     date: 2026-10-07
     title: Authentication record maintenance invariants
-    templateCommit: "4429822"
+    templateCommit: 53b145b
     notes:
       - id: 2026-10-06-auth-record-invariants
         title: Keep authentication records consistent across administrative maintenance
@@ -337,7 +337,7 @@ releases:
   - id: 2026.10.7
     date: 2026-10-08
     title: Organization context refresh
-    templateCommit: "2158492"
+    templateCommit: 4b0d1fc
     notes:
       - id: 2026-10-07-organization-context-refresh
         title: Resolve organization permissions from current membership on each request
@@ -362,7 +362,7 @@ releases:
   - id: 2026.10.8
     date: 2026-10-08
     title: Preserve explicit authentication and membership workflows
-    templateCommit: 5bef40d
+    templateCommit: cf73c96
     notes:
       - id: 2026-10-08-auth-workflow-boundaries
         title: Preserve explicit authentication and membership workflows
@@ -382,7 +382,7 @@ releases:
   - id: 2026.10.9
     date: 2026-10-08
     title: Doctor 0.6.4 and reliable API test cleanup
-    templateCommit: e22b927
+    templateCommit: 74e56e2
     notes:
       - id: 2026-10-08-doctor-063-analysis-and-e2e-cleanup
         title: Doctor 0.6.4 precise checks and reliable e2e cleanup
@@ -422,7 +422,7 @@ releases:
   - id: 2026.10.10
     date: 2026-10-12
     title: Truthful typecheck, lint and e2e gates
-    templateCommit: 6c81714
+    templateCommit: 0d9cecd
     notes:
       - id: 2026-10-10-truthful-test-and-typecheck-gates
         title: Typecheck, lint and e2e gates that check what they claim
@@ -486,7 +486,7 @@ releases:
   - id: 2026.10.11
     date: 2026-10-12
     title: Typecheck runner completeness
-    templateCommit: f5fb705
+    templateCommit: 043ff2f
     notes:
       - id: 2026-10-12-typecheck-runner-completeness
         title: Typecheck runner reports every error in one run, and test tooling passes static analysis
@@ -505,7 +505,7 @@ releases:
   - id: 2026.10.12
     date: 2026-10-13
     title: Test and typecheck gate follow-ups
-    templateCommit: 992070c
+    templateCommit: c957c15
     notes:
       - id: 2026-10-13-test-gate-follow-ups
         title: Test and typecheck gate follow-ups, and a unit-test run that never starts the e2e suite
@@ -561,7 +561,7 @@ releases:
   - id: 2026.10.13
     date: 2026-10-14
     title: Test gate follow-ups 2 and worktree-safe dev tooling
-    templateCommit: f28f8b7
+    templateCommit: dfc0b8e
     notes:
       - id: 2026-10-14-test-gate-follow-ups-2
         title: "Test gate follow-ups 2: no password in test logs, a stricter test-database guard, workspace typecheck fixes, and a worktree-safe dev Docker stack"
@@ -624,7 +624,7 @@ releases:
   - id: 2026.10.14
     date: 2026-10-16
     title: Release 2026.10.14
-    templateCommit: ad6f189
+    templateCommit: 246070f
     notes:
       - id: 2026-10-15-ci-develop-runs-finish-and-serial-typecheck
         title: CI cancels superseded runs only on pull requests, and the local typecheck runs one project at a time
@@ -706,7 +706,7 @@ releases:
   - id: 2026.10.15
     date: 2026-10-16
     title: Release 2026.10.15
-    templateCommit: 482d61f
+    templateCommit: 1a5d670
     notes:
       - id: 2026-10-16-template-script-sonar-smells
         title: The dev-checkout and test-db scripts from release 2026.10.14 no longer raise SonarCloud smells
@@ -728,7 +728,7 @@ releases:
   - id: 2026.10.16
     date: 2026-10-18
     title: Release 2026.10.16
-    templateCommit: 3d47541
+    templateCommit: 996ec9f
     notes:
       - id: 2026-10-18-data-browser-1-0-24-shared-components-1-0-18-svg-names
         title: "@nestledjs/data-browser 1.0.24 and @nestledjs/shared-components 1.0.18 give every inline SVG an accessible name or hide it"
@@ -792,7 +792,7 @@ releases:
   - id: 2026.10.17
     date: 2026-10-20
     title: "R1: db-update, Redis fail-fast, billing read access, runtime advisories, Railway IaC retired"
-    templateCommit: 19e901e
+    templateCommit: 0d8be12
     notes:
       - id: 2026-10-19-billing-page-read-only-for-billing-read
         title: "The billing settings page opens read-only for billing:read, and only billing:manage can act"
@@ -899,7 +899,7 @@ releases:
   - id: 2026.10.18
     date: 2026-10-23
     title: Node 22.23.4 security pin
-    templateCommit: 131607a
+    templateCommit: 18f199b
     notes:
       - id: 2026-10-23-node-22-23-4-security-pin
         title: Node moves to the 22.23.4 security release, pinned exactly where builds run and as a floor in engines
@@ -925,7 +925,7 @@ releases:
   - id: 2026.10.19
     date: 2026-10-26
     title: "R2: MCP OAuth consent, data-browser 1.0.25, dependency audit, forms 0.9.1"
-    templateCommit: 4b16b8c
+    templateCommit: 2d3cac0
     notes:
       - id: 2026-10-25-data-browser-1-0-25-filter-layout-and-tailwind-source
         title: "@nestledjs/data-browser 1.0.25 aligns the filter panel, and the app's Tailwind build must scan the data-browser and shared-components packages"
@@ -1042,7 +1042,7 @@ releases:
   - id: 2026.10.20
     date: 2026-10-26
     title: Tailwind package @source path correction
-    templateCommit: aca533b
+    templateCommit: 57262aa
     notes:
       - id: 2026-10-26-tailwind-package-source-path
         title: Correct the Tailwind @source paths for the data-browser and shared-components packages
@@ -1058,7 +1058,7 @@ releases:
   - id: 2026.10.21
     date: 2026-10-26
     title: MCP v2 SDK and protocol 2026-07-28
-    templateCommit: 4aab0bf
+    templateCommit: 2ad6ad2
     notes:
       - id: 2026-10-25-mcp-sdk-v2-and-2026-07-28
         title: The MCP plugin moves to the v2 SDK and serves MCP 2026-07-28 (server/discover, Client ID Metadata Documents) next to the 2025-era flow
@@ -1101,7 +1101,7 @@ releases:
   - id: 2026.10.22
     date: 2026-10-27
     title: MCP OAuth last-used accounting
-    templateCommit: 5715b0e
+    templateCommit: a81973c
     notes:
       - id: 2026-10-27-mcp-oauth-last-used-accounting
         title: Count MCP OAuth clients and API tokens as used only once they are accepted
@@ -1127,7 +1127,7 @@ releases:
   - id: 2026.10.23
     date: 2026-10-28
     title: Client session cookie decoding
-    templateCommit: cd0da96
+    templateCommit: 077d5b8
     notes:
       - id: 2026-10-28-client-cookie-decoding
         title: Decode session cookies safely in the browser, and survive a badly encoded cookie
@@ -1154,7 +1154,7 @@ releases:
   - id: 2026.10.24
     date: 2026-10-29
     title: Release 2026.10.24
-    templateCommit: ba3ecea
+    templateCommit: 6c18ecc
     notes:
       - id: 2026-10-29-refuse-deactivated-api-tokens
         title: Refuse a deactivated user's API token on the MCP path, and their session at MCP OAuth
@@ -1219,7 +1219,7 @@ releases:
   - id: 2026.10.25
     date: 2026-10-30
     title: Release 2026.10.25
-    templateCommit: "9212883"
+    templateCommit: db7a4aa
     notes:
       - id: 2026-10-30-service-unavailable-recovers
         title: The "API Unavailable" screen recovers by itself, ignores one-off failures, and says when you are offline
@@ -1248,7 +1248,7 @@ releases:
   - id: 2026.11.1
     date: 2026-11-02
     title: Release 2026.11.1
-    templateCommit: d4a4311
+    templateCommit: d1ca750
     notes:
       - id: 2026-10-30-drop-graphql-scalars-and-audit-pins
         title: Remove the unused graphql-scalars dependency, and fix the qs, morgan and vitest audit moderates within their current majors
@@ -1331,7 +1331,7 @@ releases:
   - id: 2026.11.2
     date: 2026-11-05
     title: Error-recovery follow-ups
-    templateCommit: 2d9be86
+    templateCommit: 5526df7
     notes:
       - id: 2026-11-04-error-recovery-followups
         title: "Error recovery follow-ups: refetch only connectivity failures, sign the user back in after a blip, refetch on window focus, keep the route status on the root error screen"
@@ -1390,7 +1390,7 @@ releases:
   - id: 2026.11.3
     date: 2026-11-09
     title: "R3: parallel CI, commit and session hooks, Sonar rules digest, error recovery"
-    templateCommit: e5d448e
+    templateCommit: 0d0b57c
     notes:
       - id: 2026-11-09-ci-parallel-jobs
         title: CI runs as parallel jobs with per-process heaps, an aggregate CI check, an affected gate on the API e2e job, a gitleaks job, and a configurable e2e readiness wait
@@ -1482,7 +1482,7 @@ releases:
   - id: 2026.11.4
     date: 2026-11-10
     title: "R5b: Nx 24, TypeScript 6, ESLint 10, R3 follow-ups"
-    templateCommit: 7c0f1c0
+    templateCommit: 89a72a6
     notes:
       - id: 2026-11-10-data-browser-offline-copy
         title: The admin data browser tells "you're offline" from "our servers are in trouble", like the app shell (@nestledjs/data-browser 1.0.27)
@@ -1666,7 +1666,7 @@ releases:
   - id: 2026.11.5
     date: 2026-11-11
     title: Release 2026.11.5
-    templateCommit: a103119
+    templateCommit: f5fe966
     notes:
       - id: 2026-11-10-r5b-pilot-followups
         title: "R5b follow-ups: an invitation is accepted once however often its effect re-runs, the last two react-hooks rules become errors, and lint caches hash the lint plugins"
@@ -1773,7 +1773,7 @@ releases:
   - id: 2026.11.6
     date: 2026-11-12
     title: Release 2026.11.6
-    templateCommit: 5f348d5
+    templateCommit: 888631f
     notes:
       - id: 2026-11-12-logout-session-rule-cleanup
         title: "Finish the logout rule: never read message text as a dead session, keep the Me retry alive under StrictMode, judge only the Me query's own failure, count an in-flight retry of an unreachable call as an outage, split signalApiOutage, and ship AppCodeErrorMarker"
@@ -1863,7 +1863,7 @@ releases:
   - id: 2026.11.7
     date: 2026-11-15
     title: Release 2026.11.7
-    templateCommit: d1ba990
+    templateCommit: 78a3fc4
     notes:
       - id: 2026-11-12-service-unavailable-dark-mode
         title: The "trouble reaching our servers" / "You're offline" screen is readable in dark mode (@nestledjs/shared-components 1.0.21)
@@ -2002,7 +2002,7 @@ releases:
   - id: 2026.11.8
     date: 2026-11-16
     title: Sign-out during outages, organization consistency, API internal errors
-    templateCommit: b1d42fd
+    templateCommit: 450d312
     notes:
       - id: 2026-11-16-api-internal-errors-not-401
         title: "The API stops turning internal failures into 401s: a failed API-token lookup is a 503, a GraphQL context with no request a 500, and the 401 audit recipe covers passport's fail(…, 401) and catch blocks around token checks"
@@ -2169,7 +2169,7 @@ releases:
   - id: 2026.11.9
     date: 2026-11-18
     title: "2026.11.9: mutations reject on refusal, auth 401/403/503 clarity, session follow-ups, dev tooling"
-    templateCommit: 77f0621
+    templateCommit: 63fefa4
     notes:
       - id: 2026-11-19-mutation-errorpolicy-none
         title: Make a refused mutation reject by default (the web Apollo client's mutation errorPolicy becomes 'none'), audit every mutation call site for it, and give the web service its own /healthz
@@ -2351,7 +2351,7 @@ releases:
   - id: 2026.11.10
     date: 2026-11-20
     title: "2026.11.10: session decided on the server; cookie-domain rule; Me never null; test-DB guard; mutation follow-ups"
-    templateCommit: cba3109
+    templateCommit: 20f315f
     notes:
       - id: 2026-11-20-mutation-errorpolicy-follow-ups
         title: "Mutation errorPolicy follow-ups: find the call sites that still read a refusal from the result, and declare the client's default error policies to TypeScript (Apollo Client 4.2+)"
@@ -2592,7 +2592,7 @@ releases:
   - id: 2026.11.11
     date: 2026-11-21
     title: "2026.11.11: Sonar analyses two TypeScript programs (stops heap exhaustion); three reliability fixes it surfaced"
-    templateCommit: fdb30f2
+    templateCommit: "5092032"
     notes:
       - id: 2026-11-21-sonar-two-typescript-programs
         title: "SonarCloud: build two TypeScript programs written for analysis instead of one per project, so the scan stops running out of Node heap"
@@ -2645,7 +2645,7 @@ releases:
   - id: 2026.11.12
     date: 2026-11-23
     title: "2026.11.12: session files Sonar cleanup; failed queries retried once the server confirms the session"
-    templateCommit: c97a757
+    templateCommit: d89a875
     notes:
       - id: 2026-11-21-retry-queries-after-confirmed-session
         title: After a transient browser 401, retry once the active queries that failed with it when the server confirms the session is signed in
@@ -2696,7 +2696,7 @@ releases:
   - id: 2026.11.13
     date: 2026-11-24
     title: Session hardening, typed queries and dependency fixes
-    templateCommit: b7ae7ca
+    templateCommit: 8c84cc0
     notes:
       - id: 2026-11-24-dependency-alerts
         title: "Dependency hardening: effect 3.22.1 under @prisma/config, fast-xml-parser 5.12.0, glob 13.0.7"
@@ -3064,7 +3064,7 @@ releases:
   - id: 2026.11.14
     date: 2026-11-25
     title: Restored pages hidden before reload
-    templateCommit: c26f015
+    templateCommit: "67e9155"
     notes:
       - id: 2026-11-24-restored-document-hidden-before-reload
         title: A document that is being loaded again is hidden until the new one is there, and cannot stay blank; the pricing page returns the user to it after signing in
@@ -3102,7 +3102,7 @@ releases:
   - id: 2026.11.15
     date: 2026-11-28
     title: "2026.11.15: local development services on 127.0.0.1 only"
-    templateCommit: 45e007a
+    templateCommit: 7b3bd94
     notes:
       - id: 2026-11-28-dev-services-bind-loopback
         title: Local development services (Postgres, test Postgres, Redis, MailHog) are published on 127.0.0.1 only, not on every network interface
@@ -3123,7 +3123,7 @@ releases:
   - id: 2026.11.16
     date: 2026-11-28
     title: Session follow-ups, invitation sign-in, throttler tool, small fixes
-    templateCommit: 89d4d7b
+    templateCommit: 46cb96c
     notes:
       - id: 2026-11-28-dev-redis-restart-policy
         title: The development Redis comes back after a reboot like the other dev services; the dev Dockerfile says how a container reaches them now that they are on 127.0.0.1
@@ -3320,7 +3320,7 @@ releases:
   - id: 2026.11.17
     date: 2026-11-29
     title: Dev service version pins, doctor 0.8.0
-    templateCommit: be1a00a
+    templateCommit: "7e84893"
     notes:
       - id: 2026-11-28-dev-service-version-pins
         title: Local and CI Postgres and Redis are pinned to the versions production runs, and nestled-doctor checks the pins and that every dev port stays on 127.0.0.1
@@ -3356,7 +3356,7 @@ releases:
   - id: 2026.11.18
     date: 2026-11-30
     title: Session credential hardening
-    templateCommit: 4f6ad70
+    templateCommit: 06ec372
     notes:
       - id: 2026-11-30-session-credential-claims
         title: "Only session tokens authenticate: the 2FA hand-off token and tokens signed for another purpose are refused"
@@ -3385,7 +3385,7 @@ releases:
   - id: 2026.11.19
     date: 2026-11-30
     title: Core MCP package (@nestledjs/mcp 0.1.0) and MCP hardening
-    templateCommit: e6df5a4
+    templateCommit: edfb91a
     notes:
       - id: 2026-11-29-mcp-core-hardening
         title: "MCP hardening: OAuth codes and consent requests move to the database, OAuth tokens expire, and tools refuse undeclared arguments"
@@ -3452,7 +3452,7 @@ releases:
   - id: 2026.12.1
     date: 2026-12-02
     title: "@nestledjs/mcp 0.2.0: trusted public origin, strict registration policy with per-app opt-in, /authorize redirect re-check"
-    templateCommit: 8b20b69
+    templateCommit: 9220b78
     notes:
       - id: 2026-12-01-mcp-0-2-0
         title: "@nestledjs/mcp 0.2.0: a trusted public origin for every OAuth URL, a stricter registration policy with an app hook, and a redirect re-check at /authorize"
@@ -3504,7 +3504,7 @@ releases:
   - id: 2026.12.2
     date: 2026-12-02
     title: Release 2026.12.2
-    templateCommit: 896991e
+    templateCommit: f316395
     notes:
       - id: 2026-12-02-mcp-0-3-0
         title: "@nestledjs/mcp 0.3.0: an external authorization-server mode, per-user consent throttling, rate limits on every OAuth route, the client handed to createAccessToken, and reference stores for more than one API instance"
@@ -3547,7 +3547,7 @@ releases:
   - id: 2026.12.3
     date: 2026-12-03
     title: "MCP 0.4.0: superadmin data tools"
-    templateCommit: 6efbb3e
+    templateCommit: 1eddc59
     notes:
       - id: 2026-12-03-mcp-0-4-0-admin-data
         title: "@nestledjs/mcp 0.4.0: superadmin data tools over MCP, minted admin data tokens with scopes, and OAuth that never grants an admin: scope"
@@ -3614,7 +3614,7 @@ releases:
   - id: 2026.12.4
     date: 2026-12-04
     title: zod 4.6.7 and @nestledjs/forms 0.10.0 (GHSA-mrhx-c7xc-m3w5)
-    templateCommit: 7037ebf
+    templateCommit: e4ec50e
     notes:
       - id: 2026-12-03-zod-4-forms-0-10
         title: Move to zod 4.6.7 and @nestledjs/forms 0.10.0, drop the zod-v4 alias and the zod 3 override (clears GHSA-mrhx-c7xc-m3w5)
@@ -3669,7 +3669,7 @@ releases:
   - id: 2026.12.5
     date: 2026-12-04
     title: "data-browser 1.0.31: @dateOnly dates stay on their day in the edit page"
-    templateCommit: 66c69cb
+    templateCommit: 72b0bbc
     notes:
       - id: 2026-12-04-data-browser-edit-date-only
         title: The admin data browser's edit page no longer moves `/// @dateOnly` dates back a day (@nestledjs/data-browser 1.0.31)
@@ -3692,7 +3692,7 @@ releases:
   - id: 2026.12.6
     date: 2026-12-04
     title: "mcp 0.4.1: data tools never re-point rows at read-only models"
-    templateCommit: c6baefa
+    templateCommit: 27cf18c
     notes:
       - id: 2026-12-04-mcp-0-4-1-read-only-foreign-keys
         title: "@nestledjs/mcp 0.4.1: the superadmin data tools no longer re-point rows at read-only models, and only a superadmin sees a user's API tokens in admin"
@@ -3724,7 +3724,7 @@ releases:
   - id: 2026.12.7
     date: 2026-12-05
     title: API tokens report whether they work
-    templateCommit: cc29e10
+    templateCommit: c22d91a
     notes:
       - id: 2026-12-05-api-token-status
         title: API tokens report whether they work (`status`), so token lists stop calling expired, superseded or out-of-organization tokens active
@@ -3762,7 +3762,7 @@ releases:
   - id: 2026.12.8
     date: 2026-12-06
     title: Token membership order, forms 0.10.1, data-browser 1.0.32, mcp 0.5.0
-    templateCommit: 3cba22f
+    templateCommit: "0e42253"
     notes:
       - id: 2026-12-06-mcp-0-5-0-redaction-words-tenant-warning
         title: "@nestledjs/mcp 0.5.0: the superadmin data tools redact by whole words, and dry runs can warn about cross-tenant links"
@@ -3868,7 +3868,7 @@ releases:
   - id: 2026.12.9
     date: 2026-12-07
     title: "Signup hardening: verification options, unused-account sweep, login limits, bot traps"
-    templateCommit: b68c4d7
+    templateCommit: cfc062e
     notes:
       - id: 2026-12-06-signup-hardening
         title: "Signup hardening: optional email verification before an account works (off by default), a 6-digit code in every verification email, an optional verify-before-sensitive-actions gate with a reusable @RequireVerifiedEmail() decorator, provider-signup checks, login rate limit in Redis, public-signup switch, register bot traps, an optional unused-account sweep (deactivate and email at day 7, delete at day 30)"
@@ -3996,7 +3996,7 @@ releases:
   - id: 2026.12.10
     date: 2026-12-07
     title: Signup bot trap answers silently
-    templateCommit: 258e8a9
+    templateCommit: 4201a95
     notes:
       - id: 2026-12-07-signup-trap-silent
         title: A register the bot traps refuse answers like a signup again when email verification is off, instead of a GraphQL error on `user`
@@ -4029,7 +4029,7 @@ releases:
   - id: 2026.12.11
     date: 2026-12-08
     title: "Maintenance: Node 24, security refresh, secret redaction"
-    templateCommit: 8b663c2
+    templateCommit: c80b5d0
     notes:
       - id: 2026-12-08-node-24-lts
         title: Node moves from 22.23.4 to the Node 24 LTS line (24.23.0), pinned exactly where builds run and as a floor in engines
@@ -4175,7 +4175,7 @@ releases:
   - id: 2026.12.12
     date: 2026-12-09
     title: Redaction and TRUST_PROXY_HOPS follow-ups
-    templateCommit: b060849
+    templateCommit: d39d3f2
     notes:
       - id: 2026-12-08-redaction-and-proxy-hops-followups
         title: "Follow-ups to 2026.12.11: redactConfig masks every connection-URL password, and the web server reads TRUST_PROXY_HOPS strictly"
@@ -4193,3 +4193,302 @@ releases:
         skipIf:
           - "The app already masks those three URL shapes and parses TRUST_PROXY_HOPS this strictly (many adopted both while taking 2026.12.11): record `superseded` with a note naming where."
         patch: patches/2026-12-08-redaction-and-proxy-hops-followups.diff
+  - id: 2026.12.13
+    date: 2026-12-09
+    title: "Security: role binding, upload validation, sign-in hardening, placeholder-secret refusal"
+    templateCommit: d7655c4
+    notes:
+      - id: 2026-12-09-refuse-placeholder-secrets-and-redact-logs
+        title: The API refuses placeholder secrets outside local development, no secret has a built-in fallback, the 2FA key can be changed without locking anyone out, request logs redact secrets in query strings, Prisma query logging is off in production, and a .dockerignore keeps .env, .git and local data out of images
+        delivery: code-patch
+        intent: "This note is one of four published together (the placeholder-secrets, upload, organization-role and sign-in notes dated 2026-12-09). They change some of the same files, and each changed file ships in only one of the four patches, so a single patch does not build on its own: apply all four, in their applyAfter order, and run each note's verification only after the last one. The Prisma schema (libs/api/prisma/src/lib/schemas/schema.prisma) ships in the upload note's patch and carries the fields of all four, including User.twoFactorLimitsResetAt for sign-in and the Invite.token change for organizations. An app that records one note as not-applicable still takes, from that note's patch, the hunks the other notes need. Configuration and logging fixes. Follow \"Before and after deploying\" in order. 1. Secrets (libs/api/config/src/lib/secrets.ts, validation.ts, configuration.ts, apps/api/src/main.ts). JWT_SECRET, API_COOKIE_SECRET and TWO_FACTOR_ENCRYPTION_KEY are checked at startup by a rule on the Joi schema (`secretsReport`), the same way a typo in a signup switch stops startup. The rule is enforced unless NODE_ENV is `development` or `test`; a production build of the API always enforces it (webpack compiles NODE_ENV in), whatever NODE_ENV says when it is started. - Startup FAILS, naming the variable and never printing its value, when JWT_SECRET is not set, or when any of the three holds a placeholder value the template has published. Those are the example values of `.env.example` and the setup docs (`JWT_SECRET`, `secret`, `change-this-in-production`, `change-this-to-a-random-32-character-key`, `replace-with-a-real-secret`, `replace-with-a-real-cookie-secret`), the values the template's own CI, e2e suite and `pnpm db-update` run with (they are in public files), the variable's own name, the development value below, and anything starting `change-this`, `change-me`, `changeme`, `replace-with` or `your-`. Case, surrounding white space and quotes are ignored, and a placeholder repeated to reach a length (`secretsecretsecret`, `secret-secret-secret`) is the placeholder. - Startup only WARNS (`[Secrets] ...` in the API log) when a secret is the installation's own but shorter than 32 characters, and when TWO_FACTOR_ENCRYPTION_KEY is not set. An unset API_COOKIE_SECRET is not mentioned at all. This is the rollout rule: a working installation whose secrets are real is never stopped by this upgrade, however short they are. Only a missing JWT_SECRET (which already stopped startup) and placeholder values are fatal. - No built-in fallback remains. `api.cookie.secret` was `API_COOKIE_SECRET ?? 'secret'` and main.ts added `|| 'secret'`: it is now undefined when the variable is empty, and `cookieParser(undefined)` parses cookies and signs none. `twoFactor.encryptionKey` is TWO_FACTOR_ENCRYPTION_KEY, or JWT_SECRET when that is empty or blank. - Local development and tests need no setup: under NODE_ENV=development or test an empty JWT_SECRET is given a development-only value (`DEVELOPMENT_ONLY_JWT_SECRET`, applied when the config library is first imported, logged as a warning at startup). That value is itself a refused placeholder, and the branch cannot run in a production build. 2. Changing the 2FA key without a lockout (secrets.ts `twoFactorPreviousEncryptionKeys`, libs/api/custom/src/lib/plugins/auth/twofa-key-rotation.ts, three call sites in auth.service.ts). New optional variable TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY. When the current key cannot read a stored 2FA secret, the API reads it with the previous key (`readTwoFactorSecret`), and after a successful authenticator or backup-code sign-in, or a successful enable, stores it encrypted with the current key (`storeUnderCurrentKey`, written only over the value that was read). The previous key never encrypts and is exempt from the placeholder rule, because it is often the placeholder being replaced. A stored secret that no key reads no longer throws during sign-in: the authenticator code is rejected and a backup code still works. A TWO_FACTOR_ENCRYPTION_KEY that is set but empty or only white space: earlier releases took that value as the key itself, a fixed and guessable one. The key is now JWT_SECRET, and the blank value is kept as an implicit previous key, so those users keep signing in and their secrets are re-encrypted as they do. A specific `[Secrets]` warning says so at startup. `pnpm auth:rotate-two-factor-key` (scripts/rotate-two-factor-key.ts) re-encrypts the secrets of the users who have not signed in. Both keys are named on the command line as shell variables (`--new-key-env NAME --old-key-env NAME`); a key is never taken from a `.env` file. It prints which variable supplied each key and the first 8 hex digits of its SHA-256, in dry run and with `--apply`. Dry run by default; writes are conditional on the stored value being unchanged. The stored format is unchanged (`iv:tag:ciphertext`, AES-256-GCM), but twofa.helper.ts now pins the authentication tag to 16 bytes when encrypting and decrypting, and refuses a stored value whose tag is not 32 hex characters. Every value the template has written has a 16-byte tag, so existing secrets decrypt as before. 3. .env.example. JWT_SECRET and API_COOKIE_SECRET are empty and TWO_FACTOR_ENCRYPTION_KEY is a commented-out line (an assignment of nothing would switch on the blank-key handling above for every new installation), each with `openssl rand -hex 32` beside it; LOG_PRISMA_QUERIES=false. docs/template/README.md no longer shows example values for them. An existing local `.env` that still holds the old example values keeps working under NODE_ENV=development. 4. Prisma query logging (libs/api/core/data-access/src/lib/api-core-data-access.service.ts, `logsPrismaQueries`). LOG_PRISMA_QUERIES=true prints every query with its parameters. It is now ignored, with one warning at startup, when NODE_ENV=production or in a production build. COUNT_PRISMA_QUERIES is unchanged. 5. Request logs. apps/web/access-log.js `accessLog(morgan, format)` replaces morgan's `:url` token, so every format prints the path and query with the value of each secret-bearing parameter replaced by `[redacted]`; server.js builds its logger only through it. Redacted: `token`, `code`, `state`, `request`, `session_id`, `oauth_2fa`, `key`, `sig`, `nonce`, `ticket`, `assertion`, and any name containing `token`, `secret`, `passw`, `signature`, `code_`, `otp`, `jwt`, `auth`, `session`, `assertion`, `saml`, or ending in `key`. A URL or query string carried inside a parameter (`return_url=/accept-invitation?token=...`) is redacted too, however many times it was percent-encoded; a value that cannot be decoded, or is nested more than three levels deep, is replaced whole. Requests are still logged. The API's request log (apps/api/src/applogger.middleware.ts) and its HTTPS-redirect debug line pass the URL through `redactUrl` (libs/api/config/src/lib/redact-url.ts), which applies the same rules. 6. Docker and Railway builds. New root .dockerignore: `.env*` (except `.env.example`), key material (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `service-account*.json`), `.git`, `.dev/tmp` (the dev Postgres, test Postgres and Redis data), `node_modules`, and three local settings files. RAILWAY'S BUILDER (RAILPACK) HONOURS THIS FILE: whatever matches is left out of the api and web builds too. That is why it is narrow and matches no tracked file of the template. .dev/Dockerfile ran `pnpm build` and `pnpm start`, which do not exist: it now runs `pnpm build:api`, starts `pnpm start:api`, runs as the `node` user, and sets HOST=0.0.0.0 so a published port reaches the API. 7. Pre-deploy preflight. `pnpm prisma:deploy`, the documented pre-deploy command, is now `pnpm secrets:preflight && prisma migrate deploy`. scripts/secrets-preflight.ts runs the startup rule and exits non-zero, naming the variable, so a configuration the API would refuse stops the deploy BEFORE its migrations are applied. Without it the order is: migrations run, then the new release refuses to start, and the previous release keeps serving against the migrated database. The preflight ALWAYS enforces, as the deployed (production) build does, whatever NODE_ENV the service sets. It is skipped, printing that it was, only on a developer machine: NODE_ENV exactly `development` or `test` AND no hosting-platform variable in the environment (any `RAILWAY_*` variable, or one of the names in HOSTING_SIGNALS in the script, which cover the common platforms and Kubernetes). Before and after deploying. Do these in order. 1. In the app, run `git ls-files -ci --exclude-from=.dockerignore`. It must print nothing: on Railway whatever it prints is left out of the api and web builds. See the first agent hint for what to do with each file it prints. 2. Look at JWT_SECRET, API_COOKIE_SECRET and TWO_FACTOR_ENCRYPTION_KEY on the API service. A value copied from an old `.env.example` or the setup docs is refused: the deploy stops at the pre-deploy step (or, where the pre-deploy command is not `pnpm prisma:deploy`, the new release does not start; with a health check the previous release keeps serving). Replace each such value with its own `openssl rand -hex 32`. A value of your own shorter than 32 characters only warns; replace it when convenient. Replacing JWT_SECRET signs every user out and invalidates emailed codes and links that are still pending. 3. Decide whether step 2 changes the 2FA key. The key is TWO_FACTOR_ENCRYPTION_KEY, or JWT_SECRET when that variable is not set. It changes when you replace TWO_FACTOR_ENCRYPTION_KEY; when you replace JWT_SECRET and TWO_FACTOR_ENCRYPTION_KEY is not set; when you set TWO_FACTOR_ENCRYPTION_KEY for the first time (the old key is the JWT_SECRET); and when you REMOVE a placeholder TWO_FACTOR_ENCRYPTION_KEY instead of replacing it (the key becomes JWT_SECRET, and the old key is the placeholder you removed). If it changes, set the new value AND TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY=<the old key> in the SAME deploy. Without the previous key every user who has set up 2FA is locked out until it is set. If you are not sure whether anybody has set up 2FA, set it anyway: it costs nothing when nobody has. 4. Deploy. 5. If step 3 applied, run the rotation script against the database, as a dry run first: `NEW_KEY=... OLD_KEY=... pnpm auth:rotate-two-factor-key --new-key-env NEW_KEY --old-key-env OLD_KEY`. It prints how many users have a stored 2FA secret and under which key (so it also answers whether anybody has set up 2FA at all), and a fingerprint of each key: compare the new key's with the service's. Then run it again with `--apply`. 6. When the script reports none left under the old key, remove TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY and deploy. Do this promptly: while a published placeholder is accepted as the previous key, the encryption protects nothing, and anyone able to write to the database can plant a 2FA secret the API accepts. The API warns at every start while the variable is set. 7. An installation whose TWO_FACTOR_ENCRYPTION_KEY is set but blank keeps working without steps 3 to 6, with a startup warning. Clear it the same way: run the script (old key: the blank variable itself), then remove the variable or give it a value as in step 3. What changes afterwards: new `[Secrets]` warnings at startup (a short secret, an unset or blank TWO_FACTOR_ENCRYPTION_KEY, a previous key while it is set), none of which stops the API. LOG_PRISMA_QUERIES=true no longer prints in production and gives one warning; remove the variable. Log lines show `[redacted]` where a query-string secret was, so log-based alerts or dashboards that matched a full URL with its token need their pattern changed. `pnpm prisma:deploy` run from a machine that has a hosting-platform variable set (a `RAILWAY_*` one, for example), or no NODE_ENV=development, is checked like a deploy and stops without the service's secrets; use `pnpm exec prisma migrate deploy` there. No migration. No new required variable. One new optional variable: TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY."
+        area: infra
+        affectedPaths:
+          - libs/api/config/src/lib/secrets.ts
+          - libs/api/config/src/lib/secrets.spec.ts
+          - libs/api/config/src/lib/validation.ts
+          - libs/api/config/src/lib/configuration.ts
+          - libs/api/config/src/lib/config.service.ts
+          - libs/api/config/src/lib/redact-url.ts
+          - libs/api/config/src/lib/redact-url.spec.ts
+          - libs/api/config/src/lib/redact-config.spec.ts
+          - libs/api/config/src/index.ts
+          - apps/api/src/main.ts
+          - apps/api/src/applogger.middleware.ts
+          - libs/api/core/data-access/src/lib/api-core-data-access.service.ts
+          - libs/api/core/data-access/src/lib/api-core-data-access.service.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.service.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/twofa.helper.ts
+          - libs/api/custom/src/lib/plugins/auth/twofa.helper.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/twofa-key-rotation.ts
+          - libs/api/custom/src/lib/plugins/auth/twofa-key-rotation.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/twofa-key-rotation-args.ts
+          - libs/api/custom/src/lib/plugins/auth/twofa-key-rotation-args.spec.ts
+          - scripts/rotate-two-factor-key.ts
+          - scripts/secrets-preflight.ts
+          - scripts/secrets-preflight.spec.mjs
+          - scripts/api-request-log.spec.mjs
+          - apps/web/access-log.js
+          - apps/web/access-log.d.ts
+          - apps/web/server.js
+          - apps/web/tsconfig.spec.json
+          - apps/web/tests/server-access-log.spec.ts
+          - .env.example
+          - .dockerignore
+          - .dev/Dockerfile
+          - scripts/dockerignore.spec.mjs
+          - scripts/env-example-secrets.spec.mjs
+          - docs/template/README.md
+          - AGENTS.md
+          - package.json
+        verification:
+          - pnpm exec nx test config --skip-nx-cache
+          - pnpm exec nx test api-core-data-access --skip-nx-cache
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - pnpm exec nx test web --skip-nx-cache
+          - node --test scripts/dockerignore.spec.mjs scripts/env-example-secrets.spec.mjs scripts/secrets-preflight.spec.mjs scripts/api-request-log.spec.mjs
+          - git ls-files -ci --exclude-from=.dockerignore
+          - pnpm typecheck
+        skipIf:
+          - Never skip the whole note. An app that already refuses placeholder secrets at startup, redacts query-string secrets in both request logs, gates query logging and has a .dockerignore records `superseded` with a note naming where each lives; otherwise adapt the missing parts.
+        agentHints:
+          - ".dockerignore reaches production: Railway's builder (Railpack) reads the root .dockerignore for the api and web builds. BEFORE rollout run `git ls-files -ci --exclude-from=.dockerignore` in the app. It must print nothing. For each file it prints, decide: a secret that should not be tracked (remove it from git and rotate it), or a file the build or the app needs (narrow the pattern, or add an exact `!path` exception for that one file, never a wildcard). An app with its own .dockerignore merges the entries; it does not replace the file. Do not add broad patterns (`tmp`, `uploads`, `*.db`, `*.json`, `dist`): they can remove source or fixtures."
+          - "Search the app for other built-in secret fallbacks and remove them the same way: `?? 'secret'`, `|| 'secret'`, `process.env.X || '<literal>'` for anything that signs or encrypts, and a web server session or cookie secret with a default. A secret the app adds gets a rule in SECRET_RULES (secrets.ts); mark it `required` only if the app could never start without it, so an upgrade cannot stop an installation that runs today."
+          - "Cookie signing: grep the app for `signed: true` and `signedCookies`. The template has neither. An app that signs cookies ran on the built-in secret `secret` wherever API_COOKIE_SECRET was unset; after this change such an app throws at the first `res.cookie(..., { signed: true })` until the variable is set, and setting it (to anything) invalidates the signed cookies browsers already hold. Set API_COOKIE_SECRET before deploying, expect those cookies to be re-issued, and add `required: true` to its rule in that app."
+          - "Do not make a short secret fatal, and do not make API_COOKIE_SECRET or TWO_FACTOR_ENCRYPTION_KEY required in the template: installations deployed from the documented checklist never set them."
+          - Keep the 2FA key's fallback to JWT_SECRET. Removing it changes the key under every enrolled user. If the app derives or pads that key differently, keep its derivation. An app that decrypts stored 2FA secrets in places of its own (an admin reset, an export, another sign-in path) replaces each `decryptSecret(stored, key)` there with `readTwoFactorSecret(stored, twoFactorKeys(config))`, or those places fail while a previous key is in use. Never pass a previous key to `encryptSecret`.
+          - "Order of a deploy: the pre-deploy command runs first, then the new release starts. The preflight is what stops a refused configuration before migrations. If the app's pre-deploy command is not `pnpm prisma:deploy` (a custom script, or `prisma migrate deploy` typed into the host's settings), put `pnpm secrets:preflight &&` in front of it. Without that, a refused start happens AFTER the migrations ran, and the previous release serves a migrated database: harmless for additive migrations, not for destructive ones. The preflight is skipped only on a developer machine (NODE_ENV development or test and no hosting-platform variable). An app hosted somewhere that sets neither a `RAILWAY_*` variable nor one of HOSTING_SIGNALS adds that platform's variable to the list in scripts/secrets-preflight.ts, or a service there with NODE_ENV=development would skip the check."
+          - "Add every query parameter of the app's own that carries a credential (magic links, share links, webhook signatures, preview tokens) to SECRET_PARAMETERS in BOTH apps/web/access-log.js and libs/api/config/src/lib/redact-url.ts, with a spec line each. Any other place that logs `req.url` or `req.originalUrl` goes through `redactUrl` as well. server.js must build its logger with `accessLog(morgan, format)` and never call `morgan(...)` itself (apps/web/tests/server-access-log.spec.ts fails otherwise); a custom format uses `:url` and no token that reads the raw URL."
+          - If the app has its own Dockerfile(s), check each still builds with the .dockerignore in place and that none passes a secret with ARG or ENV.
+          - "CI or scripts that start a PRODUCTION build of the API (or run without NODE_ENV=development or test) need a JWT_SECRET that is not public: the values in the template's ci.yml, e2e support files and db-update are refused there, like the development value. Generate one per run (`JWT_SECRET=$(openssl rand -hex 32)`); the e2e suite reads the same variable, so the API and the specs still share it. The template's own CI, e2e and db-update flows serve a development build under NODE_ENV=test and need no change. There is no opt-out variable on purpose: one would be a second way to run production on a public secret."
+          - If the app's own `.env.example` differs, apply the same value changes by hand; never edit a real `.env`. TWO_FACTOR_ENCRYPTION_KEY is commented out there, not assigned an empty value.
+        patch: patches/2026-12-09-refuse-placeholder-secrets-and-redact-logs.diff
+      - id: 2026-12-09-upload-path-and-type-validation
+        title: "Uploads: the server decides where a file lands and what type it is, and local files are served as sandboxed downloads"
+        delivery: code-patch
+        intent: "This note is one of four published together (the placeholder-secrets, upload, organization-role and sign-in notes dated 2026-12-09). They change some of the same files, and each changed file ships in only one of the four patches, so a single patch does not build on its own: apply all four, in their applyAfter order, and run each note's verification only after the last one. The Prisma schema (libs/api/prisma/src/lib/schemas/schema.prisma) ships in the upload note's patch and carries the fields of all four, including User.twoFactorLimitsResetAt for sign-in and the Invite.token change for organizations. An app that records one note as not-applicable still takes, from that note's patch, the hunks the other notes need. The storage plugin trusted three things a client sends with an upload: the `folder` argument of the uploadFile mutation, the file name, and the declared MIME type. None of them may decide anything. Adapt by intent if the patch does not apply: every upload path in the app must end up with these four properties. 1. The client never chooses where a file lands (libs/api/custom/src/lib/plugins/storage/storage.service.ts, storage.resolver.ts). The uploadFile resolver now calls `StorageService.uploadUserFile(file, userId, folder)`, which stores under `user_files/<userId>` and treats the client's `folder` only as a sub-folder below it, at most four segments and 128 characters. `StorageService.uploadFile` (the server-side entry point, still used for avatars and logos) holds every folder to `assertSafeStorageFolder` (libs/api/integrations/src/lib/storage/storage-path.ts): segments matching `^[A-Za-z0-9_-]{1,64}$` joined by `/`, at most eight segments and 255 characters, so no `..`, no leading or trailing slash, no backslash, no dot, no NUL. A refused folder is a 400 and nothing is stored. User and organization ids are used as folder segments and must match the same segment pattern (UUIDs do); an upload for an id that does not is refused. The stored file name is rebuilt from the original name's stem reduced to `[A-Za-z0-9_-]` plus the detected type's extension; the original name is kept only as the `originalName` label, without directory parts or control characters. The S3, GCS, Cloudinary and ImageKit providers apply the folder rule and the name rebuild themselves (`safeStorageObjectParts`) when they build an object key. 2. The local provider contains every path (libs/api/integrations/src/lib/storage/providers/local-storage.service.ts). `upload` applies the folder rule and the name rebuild, gives the file a full random UUID suffix, and resolves the final path with `resolveInsideStorageRoot`. Before it creates any folder it resolves symbolic links in the deepest existing part of the path and refuses a result outside the root's real path; it checks again after creating the folder and writes with the `wx` flag. A folder that cannot be resolved or created (a link loop, a dangling link, a file where a folder should be) is refused with the provider's own error, which StorageService answers as a plain 400. `delete`, `exists`, `getUrl` and `getSignedUrl` resolve the stored id the same way and refuse one outside `LOCAL_STORAGE_PATH`, lexically or through a link (`delete` checks the parent folder and only ever unlinks the entry itself). These are containment checks only, not the upload allowlist, so files stored earlier under any folder inside the root stay readable and deletable. 3. The type comes from the file's content (libs/api/integrations/src/lib/storage/file-types.ts). `detectStorageFileType` reads the leading bytes and knows png, jpeg, gif, webp, avif, pdf, zip, mp3, wav and mp4; docx, xlsx and pptx, told apart from a plain zip by the entry names in the archive's central directory (nothing decompressed; the scan is bounded, so an Office file that is zip64 or has its marker entries after the first 2000 entries is treated as zip); and txt, csv and json, meaning any valid UTF-8 text in a file with that extension (json must also parse). SVG, HTML and XML are not types, so they can never be allowed; markup saved as `.txt` is accepted only where `txt` is allowed and is stored as text/plain. The stored extension and MIME type are the detected type's; the client's are ignored. Avatars and organization logos accept raster images only (`STORAGE_IMAGE_TYPE_IDS`). uploadFile accepts the types named in the new `STORAGE_ALLOWED_UPLOAD_TYPES` variable (comma-separated ids), images only when it is unset; the API refuses to start on an unknown id. A refused type is a 400 and nothing is stored. StorageService now injects ConfigService from @nestjs/config (already used by StorageFactory in the same module). 4. Local files are served so they cannot run (apps/api/src/main.ts, one call on the `/uploads` route: `mountLocalUploads(app, express.static, uploadsPath)` from libs/api/integrations/src/lib/storage/local-uploads-static.ts). Every response gets `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, replacing the API-wide policy for that route. Files with a png, jpg, jpeg, gif, webp or avif extension are served inline, so avatars still display; every other file, including an HTML or SVG file already on disk, gets `Content-Disposition: attachment`. The route serves no directory index and does not redirect directories. Its handler (`localUploadsHandler`) decides from the decoded path alone for anything outside the uploads directory, so it never touches a path outside it; inside the directory it resolves symbolic links and refuses a file a link places outside, or a link it cannot resolve. A refused request is passed on exactly as serve-static passes on a missing file, so it gets the API's ordinary not-found response. 5. A stored file's location is not editable through generated CRUD (libs/api/prisma/src/lib/schemas/schema.prisma). `provider`, `providerFileId`, `url` and `publicUrl` on `StoredFile` are marked `/// @crudReadOnly`, and CRUD, models, API schema and SDK are regenerated (`pnpm db-update`): the four fields leave `CreateStoredFileInput` and `UpdateStoredFileInput` and are read-only in the data browser. Three of them are required, so a StoredFile can no longer be created from the data browser; its create page says so. No database change: the annotations are comments. The avatar picker (libs/web-ui/src/lib/components/avatar/avatar-upload.tsx) now offers and accepts only PNG, JPEG, GIF, WebP and AVIF, matching the server. What operators and users will notice. (a) uploadFile refuses anything that is not an image until `STORAGE_ALLOWED_UPLOAD_TYPES` lists it: an app that uploads documents through uploadFile must set it, for example `png,jpeg,gif,webp,avif,pdf,docx`. (b) Files sent through uploadFile are stored under `user_files/<userId>/<folder>` and their `StoredFile.folder` says so; code that looks files up by the bare client folder must look for the new value for new files. Existing rows are unchanged. (c) A client `folder` with dots, spaces, more than four segments or more than 128 characters is now a 400. (d) SVG, BMP, HEIC and other non-listed avatars are refused. (e) A stored file's extension and MIME type now follow its content, so a JPEG uploaded as `photo.png` is stored as `.jpg`. (f) Server-side code that calls `StorageService.uploadFile` with its own folder must build it from `[A-Za-z0-9_-]` segments, and pass `allowedTypes` if it stores non-image files and should not depend on the environment variable. (g) On local storage, non-image files now download instead of opening in the browser, and new file names end in a full UUID. (h) Admins can no longer create a StoredFile row, or edit a row's provider, key or URLs, in the data browser or through the generated createStoredFile and updateStoredFile mutations; an app whose own code sends those fields to these mutations must stop. No migration. Nothing is deleted or moved: files already stored keep their ids and URLs. This note does not add an access check to `/uploads`; a local file is still reachable by anyone who has its URL, which docs/storage.md now states."
+        area: api
+        affectedPaths:
+          - libs/api/integrations/src/lib/storage/storage-path.ts
+          - libs/api/integrations/src/lib/storage/storage-path.spec.ts
+          - libs/api/integrations/src/lib/storage/file-types.ts
+          - libs/api/integrations/src/lib/storage/file-types.spec.ts
+          - libs/api/integrations/src/lib/storage/local-uploads-static.ts
+          - libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts
+          - libs/api/integrations/src/lib/storage/index.ts
+          - libs/api/integrations/src/lib/storage/providers/local-storage.service.ts
+          - libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts
+          - libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+          - libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts
+          - libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts
+          - libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts
+          - libs/api/integrations/src/lib/storage/providers/cloud-storage-keys.spec.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.service.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.resolver.spec.ts
+          - libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts
+          - libs/api/prisma/src/lib/schemas/schema.prisma
+          - libs/api/generated-crud/data-access/src/lib/dto/index.ts
+          - libs/api/generated-crud/data-access/src/lib/database-models.ts
+          - libs/shared/sdk/src/lib/database-models.ts
+          - libs/shared/sdk/src/generated/graphql.ts
+          - api-schema.graphql
+          - apps/api/src/main.ts
+          - apps/api-e2e/src/security/uploads.spec.ts
+          - libs/web-ui/src/lib/components/avatar/avatar-upload.tsx
+          - libs/web-ui/src/lib/components/avatar/avatar-upload.spec.tsx
+          - docs/storage.md
+          - .env.example
+        verification:
+          - pnpm exec nx test integrations --skip-nx-cache
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - pnpm exec nx test web-ui --skip-nx-cache
+        skipIf:
+          - "The app has no storage plugin and serves no uploads (no uploadFile, uploadUserAvatar or uploadOrganizationLogo mutation and no `/uploads` route): record `not-applicable`."
+          - Even when this note is not-applicable, take the schema.prisma hunks from its patch that belong to the other three notes published with it (User.twoFactorLimitsResetAt, Invite.token), then regenerate the Prisma client.
+        agentHints:
+          - Search the app for its own callers of `StorageService.uploadFile` and of the uploadFile mutation. Each server-side caller needs a folder made of `[A-Za-z0-9_-]` segments and, when it stores anything but images, an explicit `allowedTypes`. Each client caller that relied on the stored folder being exactly what it sent must expect `user_files/<userId>/<folder>`.
+          - If the app uploads a type that is not in file-types.ts, add its signature there with a test; do not fall back to the client's MIME type or extension. Never add svg, html or xml.
+          - "If the app has its own storage provider or its own route that serves stored files, give it the same treatment: containment on every path built from a stored id, and nosniff, a sandbox CSP and attachment for non-images on the serving route."
+          - apps/api/src/main.ts changes in one place only (the express.static call for `/uploads` becomes mountLocalUploads, plus its import); keep any local changes around it.
+          - Do not hand-edit the generated files. Add the four `/// @crudReadOnly` annotations to StoredFile in the app's own schema.prisma and run `pnpm db-update`; the regenerated output will differ from this patch wherever the app's models differ.
+        applyAfter:
+          - 2026-12-09-refuse-placeholder-secrets-and-redact-logs
+        patch: patches/2026-12-09-upload-path-and-type-validation.diff
+      - id: 2026-12-09-org-role-binding-and-invite-token
+        title: Organization role assignment is bound to the organization, the invitation token is never returned by the API, member lists return a colleague profile only, and membership changes are atomic
+        delivery: code-patch
+        intent: "This note is one of four published together (the placeholder-secrets, upload, organization-role and sign-in notes dated 2026-12-09). They change some of the same files, and each changed file ships in only one of the four patches, so a single patch does not build on its own: apply all four, in their applyAfter order, and run each note's verification only after the last one. The Prisma schema (libs/api/prisma/src/lib/schemas/schema.prisma) ships in the upload note's patch and carries the fields of all four, including User.twoFactorLimitsResetAt for sign-in and the Invite.token change for organizations. An app that records one note as not-applicable still takes, from that note's patch, the hunks the other notes need. Fixes to organization membership, in the organization module (libs/api/custom/src/lib/default/organization), one shared helper (libs/api/custom/src/lib/shared/organization-role.ts), the generic list filter (libs/api/core/data-access) and one migration. Operators: read the \"OPERATOR STEP\" agent hints before closing this note. 1. Role assignment is bound to the organization. Every path that puts a role on a member or on an invitation goes through `OrganizationService.assertCanAssignRole`: `addOrganizationMember` (which had no role check), `updateOrganizationMemberRole`, `createOrganizationInvitation` and `resendOrganizationInvitation`. The role is looked up with `{ id, organizationId }` (`findOrganizationRole`) and an id that is not one of this organization's roles is refused with \"Role not found in this organization\"; before, an unknown id was accepted. Only an owner may assign the Owner role. Any other role is checked against the caller's own permissions with the existing `assertOrganizationGrantCeiling`, the rule role editing already used: nobody assigns a role holding a permission they lack. `acceptOrganizationInvitation` and `registerWithInvitation` (libs/api/custom/src/lib/plugins/auth/auth.service.ts) refuse an invitation whose role is not a role of the invitation's organization; registration checks before the account is created. \"Is an owner\" now means the membership's role is this organization's own Owner role (`isOrganizationOwnerRole`: name and organizationId), not any role called Owner. 2. The invitation token never leaves the API. `Invite.token` is `/// @graphqlOmit` in schema.prisma, so the regenerated model, CRUD inputs, filters, admin SDK documents and DATABASE_MODELS (the data browser and the MCP admin data tools read that catalog) no longer carry it. `getOrganizationInvitations` uses an explicit `select` without it. `createOrganizationInvitation` still returns `String!`, but the value is now the invitation id (usable with resend and cancel), not the token. The link is only in the invitation email, which is unchanged. The column has a database default (a random 64-hex value), so the generic superadmin `createInvite`, whose input can no longer carry a token, still creates a row: with a token nobody was shown. 3. Generic lists cannot search a column the API does not return. `ApiCoreDataAccessService.filter()` turned every `searchFields` name into a `contains` filter. When there is a search term it now answers 400 \"searchFields names a field that cannot be searched\" for a name DATABASE_MODELS (generated without `@graphqlOmit` fields) does not have: an omitted column or an unknown name. A readable field that is not a text column (a Boolean, a date, a relation) is left out of the search, not refused; without a search term the names are not looked at. The lists are the union across models, like the existing `orderBy` one, because the generated callers do not pass their model; the spec fails if schema.prisma ever gives an omitted column the name of a readable one. The data browser's list page (libs/data-browser, for apps that carry its source) offers only single text columns as search fields and rewrites a stored selection that names anything else. 4. Member lists return a colleague profile. `getOrganizationMembers` (the `userOrganizationMembers` query and the `Organization.members` field) and the `inviter` of `organizationInvitations` select only `ORGANIZATION_MEMBER_USER_SELECT`: id, firstName, lastName, displayName, avatar (id, url, publicUrl, filename, mimeType, createdAt) and the primary email (id, email, primary). The GraphQL type is still `User`, so a client that asks for another field there gets null for a nullable field and an error for a non-null one (`isSuperAdmin`, `twoFactorEnabled`, `twoFactorMethod`, `failedLoginCount`, `isActive`, `emailValidated`, `createdAt`, `updatedAt`, `emails.verified`, ...). `User.emailVerificationPending` is now nullable and answers null when the parent did not load `accountVerifiedAt` (it answered false). The template's `OrganizationMemberList` fragment no longer asks for `emails.verified`. The superadmin CRUD views are unchanged. 5. Membership changes are atomic. `lockOrganizationMemberships(tx, organizationId, userIds)` locks the accounts (in id order) and then the organization row, `FOR NO KEY UPDATE`. Add member, accept invitation, register with invitation, remove member, change role and both ownership transfer implementations (the organization service's and the auth service's) take it first and read memberships again inside the transaction. Adding and accepting check-and-insert under the lock, and an invitation is claimed with a compare-and-set on `status = 'PENDING'`, so a double submit ends with one membership. Remove and change role act on every row the user has in the organization. A transfer re-checks ownership under the lock; the organization service's transfer gives the previous owner the Admin role (or Member) when the new owner held a role that is not one of this organization. No unique index on (organizationId, userId) is added: it would fail on a database that already holds duplicates. 6. Migration 20261209120000_organization_role_binding (triggers and one column default; no data is changed; safe to run again). `OrganizationMember` and `Invite`: an insert or a change of roleId/organizationId is rejected when the role does not belong to the row's organization. `TeamMember`: the role must belong to the team's organization. `Role`: a role that members, invitations or team members use cannot move to another organization (clearing its organization, as deleting the organization does, is allowed). `Team`: a team with members cannot move to another organization. The binding checks share-lock the role (and the team) they read, so a concurrent move cannot pass between the check and the write. `Invite.token` gets its default. `registerWithInvitation` removes the account it just created when the invitation can no longer be used, and it and the auth-service ownership transfer retry a write conflict (P2034) like the organization service does (`retryMembershipTransaction` in shared/organization-role.ts). 7. The members page offers only the roles the signed-in member may grant (apps/web/app/routes/settings/members.tsx `getAssignableRoles`), from data already on the page."
+        area: auth
+        affectedPaths:
+          - libs/api/prisma/src/lib/schemas/schema.prisma
+          - libs/api/prisma/src/lib/migrations/20261209120000_organization_role_binding/migration.sql
+          - libs/api/core/data-access/src/lib/api-core-data-access.service.ts
+          - libs/api/core/data-access/src/lib/api-core-data-access.service.spec.ts
+          - libs/data-browser/src/lib/pages/AdminDataListPage.tsx
+          - libs/data-browser/src/lib/pages/AdminDataPages.spec.tsx
+          - libs/api/custom/src/lib/shared/organization-role.ts
+          - libs/api/custom/src/lib/shared/organization-role.spec.ts
+          - libs/api/custom/src/lib/default/organization/organization.service.ts
+          - libs/api/custom/src/lib/default/organization/organization.service.spec.ts
+          - libs/api/custom/src/lib/default/organization/organization.resolver.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.service.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts
+          - libs/api/custom/src/lib/plugins/auth/user-extension.resolver.spec.ts
+          - libs/shared/sdk/src/graphql/organization-member/organization-member-fragments.graphql
+          - libs/shared/sdk/src/__admin/invite/invite-fragments.graphql
+          - libs/shared/sdk/src/generated/graphql.ts
+          - libs/shared/sdk/src/lib/database-models.ts
+          - libs/api/core/models/src/lib/models/models.ts
+          - libs/api/generated-crud/data-access/src/lib/database-models.ts
+          - libs/api/generated-crud/data-access/src/lib/dto/index.ts
+          - api-schema.graphql
+          - apps/web/app/routes/settings/members.tsx
+          - apps/web/tests/routes/settings/members.spec.tsx
+          - apps/api-e2e/src/security/organization-role-binding.spec.ts
+          - apps/api-e2e/src/security/permissions.spec.ts
+          - apps/api-e2e/src/auth/defaults-and-invitations.spec.ts
+          - apps/api-e2e/src/support/test-helpers.ts
+        verification:
+          - pnpm db-update
+          - pnpm exec nx test api-core-data-access --skip-nx-cache
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - pnpm exec nx test web --skip-nx-cache
+          - pnpm exec nx e2e api-e2e
+          - pnpm nestled-doctor
+        skipIf:
+          - "The app has no organizations or invitations (a single-user product that removed the organization module): the organization parts are `not-applicable`, but still take part 3 (the `searchFields` allow-list in libs/api/core/data-access), which protects every generated list."
+          - Even when the organization parts are not-applicable, keep the files from this patch that the other three notes published with it import (the shared organization-role helper among them).
+        agentHints:
+          - "OPERATOR STEP 1, pending invitations (a decision for the operator, not done by the migration): every invitation that was pending before this release has a token that members allowed to list invitations could read. Unless only fully trusted staff could ever list invitations, replace or cancel them. Replace the tokens (old links stop working; each invitee needs \"Resend\" from the members page, which mails a new link): `UPDATE \"Invite\" SET token = replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), \"updatedAt\" = now() WHERE status = 'PENDING';` Or cancel them (each invitee must be invited again): `UPDATE \"Invite\" SET status = 'DECLINED', \"updatedAt\" = now() WHERE status = 'PENDING';`"
+          - "OPERATOR STEP 2, review past Owner grants: list every recorded ownership transfer and every recorded assignment of an Owner role, with the role's organization and the role the actor holds today, and check each one was meant (an Owner role granted by someone who is not an owner, or a role whose organization differs from the row's organization, was not). A row with a role_id and no role_name used a role that was deleted since, so it cannot be shown whether it was an Owner role; review those too: `SELECT a.\"createdAt\", a.action, a.\"organizationId\", a.\"userId\" AS actor, a.\"entityId\", a.changes->>'newOwnerUserId' AS new_owner, COALESCE(a.changes->'roleId'->>'after', a.changes->>'roleId') AS role_id, r.name AS role_name, r.\"organizationId\" AS role_organization, actor_role.name AS actor_role_now FROM \"AuditLog\" a LEFT JOIN \"Role\" r ON r.id = COALESCE(a.changes->'roleId'->>'after', a.changes->>'roleId') LEFT JOIN \"OrganizationMember\" actor_member ON actor_member.\"userId\" = a.\"userId\" AND actor_member.\"organizationId\" = a.\"organizationId\" LEFT JOIN \"Role\" actor_role ON actor_role.id = actor_member.\"roleId\" WHERE a.action = 'ORGANIZATION_OWNERSHIP_TRANSFERRED' OR (a.action IN ('ORGANIZATION_MEMBER_ADDED', 'ORGANIZATION_MEMBER_ROLE_UPDATED', 'ORGANIZATION_INVITATION_CREATED', 'ORGANIZATION_INVITATION_ACCEPTED', 'USER_REGISTERED_WITH_INVITATION') AND (r.name = 'Owner' OR r.id IS NULL)) ORDER BY a.\"createdAt\";` Audit rows are written best-effort, so also compare each organization's current owners with who should own it."
+          - "OPERATOR STEP 3, pending Owner invitations: `SELECT i.id, i.\"organizationId\", i.email, i.\"inviterId\", i.\"createdAt\" FROM \"Invite\" i JOIN \"Role\" r ON r.id = i.\"roleId\" WHERE i.status = 'PENDING' AND r.name = 'Owner';` Cancel any that an owner did not send."
+          - "OPERATOR STEP 4, rows that already break the binding (the triggers check new and changed rows only; zero rows is the normal result). Memberships: `SELECT m.id, m.\"organizationId\", m.\"userId\", m.\"roleId\" FROM \"OrganizationMember\" m JOIN \"Role\" r ON r.id = m.\"roleId\" WHERE r.\"organizationId\" IS DISTINCT FROM m.\"organizationId\";` Invitations: `SELECT i.id, i.\"organizationId\", i.email, i.\"roleId\" FROM \"Invite\" i JOIN \"Role\" r ON r.id = i.\"roleId\" WHERE r.\"organizationId\" IS DISTINCT FROM i.\"organizationId\";` Team members: `SELECT tm.id, tm.\"teamId\", tm.\"userId\", tm.\"roleId\" FROM \"TeamMember\" tm JOIN \"Team\" t ON t.id = tm.\"teamId\" JOIN \"Role\" r ON r.id = tm.\"roleId\" WHERE r.\"organizationId\" IS DISTINCT FROM t.\"organizationId\";` A membership found here still grants the permissions of another organization's role until its roleId is corrected (it no longer counts as an owner); such an invitation can no longer be accepted or resent."
+          - "OPERATOR STEP 5, duplicated memberships (a double submit could create them before this release): `SELECT \"organizationId\", \"userId\", count(*) FROM \"OrganizationMember\" GROUP BY 1, 2 HAVING count(*) > 1;` Remove and change role now act on every row, so nothing is stranded, but delete the extra rows, keeping the one with the intended role. A project that wants the database to enforce it can add a unique index on (\"organizationId\", \"userId\") once this returns nothing."
+          - "The generated files in affectedPaths (models, CRUD DTOs, database-models, api-schema.graphql, the SDK) are not patched by hand: change schema.prisma (`/// @graphqlOmit` and the `@default(dbgenerated(...))` on `Invite.token`, spelled exactly as in the template, which is how Postgres stores it) and run `pnpm db-update`."
+          - "Behaviour change: `createOrganizationInvitation` returns the invitation id, not the token. A client that built an invitation link from the return value must stop: no API returns the token. The template's web app never read it. `Invite.token` is gone from the GraphQL schema; queries that select it fail validation."
+          - "Behaviour change: assigning a role by id fails for an id that is not one of the organization's roles, for the Owner role unless the caller is an owner, and for a role holding a permission the caller lacks. With the default roles an Admin can still add or invite Admins and Members. A custom role that may invite must hold every permission of the roles it should hand out: a role with only `member:invite` and `member:read` cannot invite a default Member, which also holds `organization:read`, `role:read` and `team:read`."
+          - "Behaviour change: member and invitation lists expose only the colleague profile. Custom screens that read other `User` fields from `userOrganizationMembers`, `Organization.members` or `organizationInvitations.inviter` must drop them or use a superadmin view. `User.emailVerificationPending` is `Boolean` (was `Boolean!`); code that needs a strict boolean reads it as `=== true`."
+          - "Behaviour change: a generated list or count called with a search term and a `searchFields` name the API does not expose (omitted or unknown) answers 400. A readable non-text name is ignored, so a search over only such names returns the unfiltered list."
+          - Seeds, fixtures and scripts that create a membership, an invitation or a team member must use a role of the same organization, or the insert is rejected by the trigger. End-to-end tests that played the invitee with the value `createOrganizationInvitation` returned now read the token from the database by the returned invitation id (`TestHelpers.invitationTokenFor`).
+          - "A project whose ownership transfer, add-member or accept paths differ from the template's: take `lockOrganizationMemberships` first in the transaction and re-read the memberships inside it. A project that kept only one of the two `transferOrganizationOwnership` implementations patches the one it has."
+          - This note edits libs/api/custom/src/lib/plugins/auth/auth.service.ts (`registerWithInvitation` and `transferOrganizationOwnership` only). Other notes of the same release edit other parts of that file; apply them in feed order and resolve by keeping both changes.
+        applyAfter:
+          - 2026-12-09-upload-path-and-type-validation
+          - 2026-12-09-refuse-placeholder-secrets-and-redact-logs
+        patch: patches/2026-12-09-org-role-binding-and-invite-token.diff
+      - id: 2026-12-09-auth-2fa-limits-oauth-proof-and-reauth
+        title: "Sign-in hardening: two-factor code attempts are limited, a provider sign-in only joins an account whose address is proven, OAuth sign-in carries state, and sensitive account changes are confirmed"
+        delivery: code-patch
+        intent: "This note is one of four published together (the placeholder-secrets, upload, organization-role and sign-in notes dated 2026-12-09). They change some of the same files, and each changed file ships in only one of the four patches, so a single patch does not build on its own: apply all four, in their applyAfter order, and run each note's verification only after the last one. The Prisma schema (libs/api/prisma/src/lib/schemas/schema.prisma) ships in the upload note's patch and carries the fields of all four, including User.twoFactorLimitsResetAt for sign-in and the Invite.token change for organizations. An app that records one note as not-applicable still takes, from that note's patch, the hunks the other notes need. Four changes to sign-in and account security, under libs/api/custom/src/lib/plugins/auth with matching web forms. One additive migration (20261209120000_two_factor_limits_reset: the nullable column User.twoFactorLimitsResetAt, safe to apply while the previous API serves, and it MUST be applied before the new API serves: see \"Before deploying\"). No new environment variable. Deploy the API and the web together (see \"Applying it\"). 1. Attempts at the two-factor code are limited (two-factor-attempts.ts, used by AuthService.verify2FALogin). Each attempt, authenticator code or backup code, is counted before the code is looked at, in the throttler storage the login limits already use (Redis when REDIS_URL is set): 5 per pending sign-in (keyed by a hash of the hand-off token), 10 per account per 15 minutes across sign-ins, and 20 wrong codes per account per day. Both account limits are keyed by the account's auth generation and by User.twoFactorLimitsResetAt, so a password reset and an admin's `unlockAccount` each start clean counts at once. The signed-in `verify2FACode` check counts toward the same account limits. Past the per-sign-in limit the pending sign-in is void: complete2FALogin answers 403 `TWO_FACTOR_ATTEMPTS_EXCEEDED` and the first factor must be passed again. Past an account limit every code is refused until the count expires. Nothing locks an account for good. When the day's limit is reached the account's primary address is mailed once (template `account-security-notice`): codes are only asked for after the correct password, so the notice says someone knows the password and to reset it, which also lifts the lock. The count is per call of the operation, so several complete2FALogin fields in one GraphQL document are several attempts. complete2FALogin also carries `@LoginThrottle()` with `GqlThrottlerGuard`, keyed by client address and the account the hand-off token names (loginThrottleSubject in libs/api/utils gql-throttler.guard.ts). The hand-off token now carries a random `jti`, so two sign-ins in the same second never share a token, and its lifetime is the constant TEMP_2FA_TOKEN_TTL_SECONDS (300, as before). A stored two-factor secret that no configured key reads is the server's fault, not a wrong guess: the caller gets the same answer as for a wrong code and the attempt limits still hold, but it does not count toward the day's 20, the owner is not mailed, and the API logs an error naming the account and the cause (never the secret). 2. A provider (Google, GitHub) sign-in whose address matches an existing account the identity is not linked to yet (OAuthService.findOrCreateUserFromOAuth, signInToExistingAccount): - the provider does not assert the address as verified: refused (`email_not_verified`), as before; - the account's Email row for the address is verified: the provider is linked and the user signed in, as before; - the address is the account's unverified primary AND the account has never proven any address (accountVerifiedAt is null, none of its Email rows is verified, and the primary row has no pending email change, i.e. no verifyToken): the provider sign-in is the first proof of ownership. claim-unproven-account.ts checks those three conditions again inside its transaction (the writes are compare-and-set on them) and then marks the address verified, sets accountVerifiedAt (completeAccountVerification), links the provider, and removes every credential issued before the proof: the password hash, pending password reset and verification tokens and codes, the two-factor secret and backup codes, every session (UserSession.isValid false and authGeneration + 1, which also retires API, MCP and emulation tokens and pending two-factor hand-offs), API tokens (revoked), MCP OAuth codes and pending authorizations, other provider links, and pending verifications of the account's other addresses. Nothing else is written: the profile, organizations, memberships and data stay. An `ACCOUNT_CLAIMED_BY_VERIFIED_PROVIDER` audit entry is recorded and the address is mailed the new `account-security-notice` template. The user can set a password later through \"Forgot your password?\"; - the address is unverified but the account is an established one (it verified an address before, holds a verified address, or has an email change pending: `changeEmail` rewrites the primary Email row in place as unverified): refused (`account_not_verified`) and nothing is changed. Its owner verifies the address from their own session or mailbox first, or uses \"Forgot your password?\" with that address; the web error page says both. A pending email change counts for as long as its row carries the token, expired or not; - the address is only an unverified secondary address of the account: refused (`account_not_verified`); - the account was deactivated by an admin or its owner: nothing changes and the sign-in is refused (`account_disabled`), as before. The lookup is now on the Email row (`email.findFirst` with its user), so the row's `verified` and `primary` decide the branch. A password registration for an address a provider-only account holds is still refused by the unique address, and gains nothing. 3. OAuth sign-in carries `state` (oauth-state.ts, oauth.controller.ts). The authorize routes issue a random 32-byte state, send it to the provider, and set it in an httpOnly, SameSite=Lax, host-only cookie with Path=/, signed with JWT_SECRET together with the provider and a 10-minute expiry. Secure follows the session cookie's setting: over HTTPS the cookie is named `__Host-nestled_oauth_state_<provider>` (a browser accepts that prefix only from this exact host), over plain HTTP `nestled_oauth_state_<provider>`. The callbacks clear the cookie on every call and refuse (`invalid_state`, before any code is exchanged) unless exactly one such cookie is present, its signature and expiry hold, and its state equals the callback's `state` in a constant-time comparison. Google sign-in also sends a `nonce` derived from the state and checks it in the ID token. The GitHub authorize URL is built by OAuthService.generateGitHubAuthorizationUrl. The web OAuth error page explains `invalid_state`. `linkOAuthAccount` takes a provider token over GraphQL and has no redirect, so it has no state to check. The cookie is host-only, so a sign-in link must point at the API's own authorize route on the API's own origin (`<API_URL>/api/auth/google/authorize` or `<API_URL>/api/auth/github/authorize`), the origin the provider redirects back to; a link that reaches the authorize route through another host (a path the web server proxies), or that goes to the provider directly, leaves the callback without the cookie, and it is refused with `invalid_state`. The API logs a warning for a callback that arrives with no state cookie (the provider name only, never the code or the state). 4. Sensitive account changes are confirmed (AuthService.assertAccountConfirmed). In the service: `changeEmail`, `enable2FA`, `disable2FA` and `changePassword`. By the new AccountConfirmationGuard (account-confirmation.guard.ts, placed after the guard that authenticates; it looks AuthService up at request time, so a module needs no import of AuthModule): `linkOAuthAccount`, `unlinkOAuthAccount`, `generateApiToken`, `rotateApiToken`, `deleteUserAccount`, `transferOrganizationOwnership` (both resolvers that declare it) and the superadmin's `mintAdminDataToken`. Each of those seven takes a new optional argument `confirmation: AccountConfirmationInput` (`currentPassword`, `emailCode`). Four more take the same argument and use it only when the role being handed out is the organization's Owner role: `updateOrganizationMemberRole`, `createOrganizationInvitation`, `resendOrganizationInvitation` and `addOrganizationMember`. Making someone an Owner lasts like a transfer does, so OrganizationService.assertCanAssignRole asks the acting owner to confirm (the resolver passes it `confirmAccountOwner`, the function the guard runs) after it has checked that the role is this organization's Owner role and the caller an owner; every other role is assigned as before, with nothing to confirm. Only a signed-in session can confirm: the guard, `confirmAccountOwner` and `requestAccountConfirmationCode` refuse a request authenticated with an API token and an emulated session outright (requireSignedInSession, now in signed-in-session.ts), before an attempt is counted or a code mailed. An account with a password must send its current password; an account with no password (it signs in through a provider) must send `emailCode`, a 6-digit single-use code mailed to its CURRENT primary address by the new mutation `requestAccountConfirmationCode` (template `account-confirmation-code`; the code is stored in the existing emailVerificationCode* columns under its own HMAC purpose and with the prefix `account-confirmation:`, expires in 15 minutes, dies after 5 wrong tries, and at most 3 are mailed per 15 minutes and 10 per day). Wrong confirmation codes count toward the account's 20 wrong codes a day, the cap it shares with the address-verification code. The two kinds of code share the columns, so mailing one replaces the other; but each redemption path ignores a stored code of the other kind (it neither tries it nor counts a wrong guess against it), so guesses at the public `verifyEmailCode` cannot use up a confirmation code. `enable2FA` checks the authenticator code before it spends the mailed code. Without a confirmation the answer is 403 `REAUTHENTICATION_REQUIRED`. Every confirmation attempt, right or wrong, counts against 10 per account per 15 minutes (throttler storage, 429 past it), which also limits the current password check of `changePassword`. Right ones count too, on purpose: the attempt is counted before anything is checked, which is what holds the limit for requests sent at once, and the storage cannot take a count back. A mailed code is spent when it confirms, before the operation's own checks: under the guard, and in `changeEmail` (which must not say whether an address is taken before the caller is confirmed), a request that is then refused for another reason has used its code, and the user asks for a new one. `changeEmail` and `linkOAuthAccount` write only while the account is still at the auth generation the request was confirmed at (a compare-and-set on the User row, in the same transaction), so a request confirmed just before a provider sign-in took the account over, or before a password reset, writes nothing after it. `changeEmail` confirms before it answers whether the new address is taken, and mails the old address a notice. Linking a provider, creating or rotating an API token and minting an admin data token mail the account's primary address a notice (AuthService.sendAccountSecurityNotice). GraphQL: `ChangeEmailInput` and `Verify2FAInput` gain optional `currentPassword` and `emailCode`; `Disable2FAInput.password` becomes optional and gains `emailCode`; `User.hasPassword` (Boolean, answered only for the caller's own account) tells the web which confirmation to ask for. The web security and profile settings, the create-token dialogs (API tokens and AI settings), the admin data token card, the delete-account form, the transfer-ownership dialog, and the members page when an owner invites someone as Owner, makes a member an Owner or resends an Owner invitation, ask for the password or the code (apps/web/app/components/account-confirmation.tsx; TransferOwnershipModal in libs/web takes it as an optional `confirmation` prop), the Change Password form is replaced by an explanation for an account with no password, and the login form returns to the password step on `TWO_FACTOR_ATTEMPTS_EXCEEDED`. There is no operation that regenerates backup codes in the template; an app that added one should confirm it the same way: add AccountConfirmationGuard and the `confirmation` argument, as for any other operation of its own that adds a way into an account or hands one on. The MCP OAuth consent screen is left as it is, on purpose: approving a client there does not ask for the password again. It is an interactive screen that names the client, and the access it grants is listed and revocable in settings; an app that wants the same confirmation there can call AuthService.confirmAccountAction from its approval handler. Not changed here, and worth knowing: a restriction of Google sign-in to a hosted domain, the authenticator code's time window and reuse within it, and what the limits do while Redis is unreachable (they count in memory per instance, as the login limits do). An organization that whoever set up a never-proven account created or joined stays with the account after a provider sign-in takes it over: credentials are removed, memberships and data are not. Support path for a locked second factor. Someone who knows an account's password can use up its 20 wrong codes a day and keep the owner from signing in that day. The owner is mailed when that happens. They can lift it themselves with \"Forgot your password?\" (a reset starts clean counts and retires the password that was used), or an admin can run `unlockAccount` for the user (platform permission `platform.users.manage`), which also clears the counts. The owner should still change the password. The e2e fixture that runs the claim against a real schema is apps/api-e2e/src/support/claim-unproven-account.fixture.ts (run through apps/api-e2e/tsconfig.fixtures.json). It refuses to run unless NODE_ENV is `test` and DATABASE_URL is a disposable test database on this machine (assertE2eFixtureEnvironment in database-guards.ts). An app that took the earlier form of this note has it under scripts/ (scripts/e2e-claim-unproven-account.ts, scripts/tsconfig.e2e-fixtures.json): delete those two. Before deploying: - Apply the migration before the new API serves a request (`pnpm prisma:deploy` as a release step, ahead of the new API processes). The Prisma client of the new API selects User.twoFactorLimitsResetAt on every User read, so against a database without the column every sign-in and every authenticated request fails. The column is nullable and unused by the previous API, so applying it first is safe. - If the app shows provider sign-in buttons, check where they link. Each must go to `<API_URL>/api/auth/<provider>/authorize` on the same host as the callback URL registered with the provider. In a browser, start a sign-in and confirm the redirect to the provider carries a `state` parameter and the response sets the state cookie; then complete it. A button that links anywhere else ends on the `invalid_state` error page after this change. - Count the accounts a provider sign-in could take over (never proved an address, and hold a password, a second factor or an API token), so the number is known before rollout: SELECT count(*) FROM \"User\" u JOIN \"Email\" e ON e.\"userId\" = u.id AND e.\"primary\" AND NOT e.verified AND e.\"verifyToken\" IS NULL WHERE u.\"accountVerifiedAt\" IS NULL AND (u.\"isActive\" OR u.\"unusedAccountDeactivatedAt\" IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM \"Email\" v WHERE v.\"userId\" = u.id AND v.verified) AND (u.password IS NOT NULL OR u.\"twoFactorEnabled\" OR EXISTS (SELECT 1 FROM \"ApiToken\" t WHERE t.\"userId\" = u.id AND NOT t.revoked)); Each is an account whose owner, on their first Google or GitHub sign-in at that address, keeps the account and its data and loses its earlier password, sessions, tokens and second factor. It needs the migration that adds accountVerifiedAt (20261206120000) to have run. Applying it: take the files below. An app with its own sign-in providers should issue and check the state for each of them the same way (issueOAuthState, oauthStateMatches) and route its \"address matches an existing account\" case through signInToExistingAccount. An app with its own clients of `enable2FA`, `changeEmail` or `disable2FA` (mobile, scripts, tests) must send `currentPassword` or `emailCode`, and its own clients of the seven guarded operations (and of the four role operations, when they hand out Owner) must send `confirmation`: a script or integration that creates API tokens with a session and no password stops working. Apply the migration (`pnpm prisma:deploy`), regenerate the schema and SDK (`pnpm db-update`); the new operations and the guard are recorded in .nestled-updates/security/guard-baseline.json with `pnpm exec nestled-doctor --update-guard-baseline --guard-operation '<file>::<operation>'`. Deploy the API and the web together. The new web against an older API fails: its Me document selects `hasPassword` and its mutations pass `confirmation`, which an older API does not have. The older web against the new API loads, but creating a token, deleting the account and transferring ownership, minting an admin data token and granting Owner answer \"Enter your current password\" with no field to type it in."
+        area: auth
+        affectedPaths:
+          - apps/web/tests/components/TransferOwnershipModal.spec.tsx
+          - libs/api/custom/src/lib/plugins/auth/auth.service.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.resolver.ts
+          - libs/api/custom/src/lib/plugins/auth/two-factor-attempts.ts
+          - libs/api/custom/src/lib/plugins/auth/account-confirmation.guard.ts
+          - libs/api/custom/src/lib/plugins/auth/account-confirmation.guard.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/dto/account-confirmation.input.ts
+          - libs/api/custom/src/lib/plugins/auth/dto/index.ts
+          - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.resolver.ts
+          - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.resolver.spec.ts
+          - libs/api/custom/src/lib/default/organization/organization.resolver.ts
+          - libs/api/custom/src/lib/default/organization/organization.service.ts
+          - libs/api/custom/src/lib/default/organization/organization.service.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/signed-in-session.ts
+          - libs/api/custom/src/lib/plugins/api-tokens/admin-data-token.resolver.ts
+          - libs/api/custom/src/lib/plugins/api-tokens/admin-data-token.resolver.spec.ts
+          - libs/api/prisma/src/lib/schemas/schema.prisma
+          - libs/api/prisma/src/lib/migrations/20261209120000_two_factor_limits_reset/migration.sql
+          - libs/api/custom/src/lib/plugins/auth/claim-unproven-account.ts
+          - libs/api/custom/src/lib/plugins/auth/oauth-state.ts
+          - libs/api/custom/src/lib/plugins/auth/oauth.controller.ts
+          - libs/api/custom/src/lib/plugins/auth/oauth.service.ts
+          - libs/api/custom/src/lib/plugins/auth/email-verification-code.ts
+          - libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts
+          - libs/api/custom/src/lib/plugins/auth/dto/change-email.input.ts
+          - libs/api/custom/src/lib/plugins/auth/dto/disable-2fa.input.ts
+          - libs/api/custom/src/lib/plugins/auth/dto/verify-2fa.input.ts
+          - libs/api/custom/src/lib/plugins/auth/auth-sensitive-actions.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/oauth-existing-account.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/oauth-signup-checks.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/oauth-state.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/oauth.controller.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/oauth.service.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/two-factor-attempts.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/user-extension.resolver.spec.ts
+          - libs/api/utils/src/lib/errors/api-error-code.ts
+          - libs/api/utils/src/lib/guards/gql-throttler.guard.ts
+          - libs/api/utils/src/lib/guards/gql-throttler.guard.spec.ts
+          - libs/api/integrations/src/lib/email/templates/account-confirmation-code.template.ts
+          - libs/api/integrations/src/lib/email/templates/account-security-notice.template.ts
+          - libs/api/integrations/src/lib/email/templates/index.ts
+          - libs/shared/sdk/src/graphql/auth/auth-fragments.graphql
+          - libs/shared/sdk/src/graphql/auth/auth-mutations.graphql
+          - libs/shared/sdk/src/graphql/auth/account-management.graphql
+          - libs/shared/sdk/src/graphql/api-token/api-token-mutations.graphql
+          - libs/shared/sdk/src/graphql/organization/organization-mutations.graphql
+          - libs/shared/sdk/src/generated/graphql.ts
+          - api-schema.graphql
+          - .nestled-updates/security/guard-baseline.json
+          - apps/web/app/components/account-confirmation.tsx
+          - apps/web/app/routes/_public/login.tsx
+          - apps/web/app/routes/auth/oauth-error.tsx
+          - apps/web/app/routes/settings/profile.tsx
+          - apps/web/app/routes/settings/security.tsx
+          - apps/web/app/routes/settings/account.tsx
+          - apps/web/app/routes/settings/api-tokens.tsx
+          - apps/web/app/routes/settings/ai.tsx
+          - apps/web/app/routes/settings/_mcp-shared.tsx
+          - apps/web/app/routes/settings/_shared-sections.tsx
+          - apps/web/app/routes/settings/_admin-data-token.tsx
+          - apps/web/app/routes/settings/members.tsx
+          - apps/web/tests/routes/admin-data-token-card.spec.tsx
+          - apps/web/tests/routes/settings/members.spec.tsx
+          - libs/web/src/lib/modals/transfer-ownership-modal.tsx
+          - apps/web/tests/routes/settings/account.spec.tsx
+          - apps/web/tests/routes/settings/api-tokens.spec.tsx
+          - apps/web/app/signup-settings.ts
+          - apps/web/tests/helpers/session-context.ts
+          - apps/web/tests/routes/_public/login-two-factor-attempts.spec.tsx
+          - apps/web/tests/routes/auth/oauth-error.spec.tsx
+          - apps/web/tests/routes/settings/profile.spec.tsx
+          - apps/web/tests/routes/settings/security.spec.tsx
+          - apps/web/tests/signup-settings.spec.ts
+          - apps/api-e2e/src/auth/provider-sign-in-existing-account.spec.ts
+          - apps/api-e2e/src/auth/two-factor-attempt-limit.spec.ts
+          - apps/api-e2e/src/auth/auth-crud-invariants.spec.ts
+          - apps/api-e2e/src/auth/auth-email-guards.spec.ts
+          - apps/api-e2e/src/auth/auth-generation.spec.ts
+          - apps/api-e2e/src/auth/two-factor-handoff.spec.ts
+          - apps/api-e2e/src/auth/account-confirmation.spec.ts
+          - apps/api-e2e/src/auth/defaults-and-invitations.spec.ts
+          - apps/api-e2e/src/auth/email-verification-code.spec.ts
+          - apps/api-e2e/src/auth/signup-verification.spec.ts
+          - apps/api-e2e/src/support/claim-unproven-account.fixture.ts
+          - apps/api-e2e/tsconfig.fixtures.json
+          - apps/api-e2e/src/support/database-guards.ts
+          - apps/api-e2e/src/support/database-guards.spec.ts
+          - apps/api-e2e/src/support/factories/user.factory.ts
+          - apps/api-e2e/src/support/verification.ts
+          - docs/template/README.md
+        verification:
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - pnpm exec nx test api-utils --skip-nx-cache
+          - pnpm exec nx test web --skip-nx-cache
+          - "pnpm exec nx run api-e2e:e2e"
+          - pnpm run nestled-doctor
+          - pnpm typecheck
+        skipIf:
+          - "The app has no two-factor sign-in, no provider sign-in and no email change of its own or the template's (it replaced the template's auth plugin entirely): record `not-applicable` with a note naming what it uses instead. An app that removed only some of these still takes the parts it has."
+        applyAfter:
+          - 2026-12-09-upload-path-and-type-validation
+          - 2026-12-09-refuse-placeholder-secrets-and-redact-logs
+          - 2026-12-09-org-role-binding-and-invite-token
+        patch: patches/2026-12-09-auth-2fa-limits-oauth-proof-and-reauth.diff
