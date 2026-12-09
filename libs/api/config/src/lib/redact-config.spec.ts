@@ -94,7 +94,13 @@ describe('redactConfig', () => {
       'postgres://user:***@db.example.com:5432/app',
     ],
     ['redis://:hunter2@cache.example.com:6379', 'redis://:***@cache.example.com:6379'],
+    [' postgres://user:hunter2@db.example.com/app', ' postgres://user:***@db.example.com/app'],
     ['amqps://svc:p%40ss@mq.example.com/vhost', 'amqps://svc:***@mq.example.com/vhost'],
+    ['postgres://user:p@ss@word@db.example.com/app', 'postgres://user:***@db.example.com/app'],
+    [
+      'smtp://me@example.com:hunter2@smtp.example.com:587',
+      'smtp://me@example.com:***@smtp.example.com:587',
+    ],
     ['https://user@example.com/path', 'https://user@example.com/path'],
     ['https://example.com/a:b@c', 'https://example.com/a:b@c'],
     ['not a url: user:pass@host', 'not a url: user:pass@host'],
