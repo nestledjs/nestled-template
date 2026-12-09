@@ -18,8 +18,9 @@ export class ConfigService {
     return this.config.get<string[]>('api.cors.origin') ?? []
   }
 
-  get cookie(): { name: string; secret: string; options: CookieOptions } {
-    return this.config.getOrThrow<{ name: string; secret: string; options: CookieOptions }>(
+  /** `secret` is undefined when API_COOKIE_SECRET is empty: no cookie is signed then. */
+  get cookie(): { name: string; secret?: string; options: CookieOptions } {
+    return this.config.getOrThrow<{ name: string; secret?: string; options: CookieOptions }>(
       'api.cookie',
     )
   }

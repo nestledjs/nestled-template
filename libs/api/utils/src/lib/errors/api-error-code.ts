@@ -47,6 +47,16 @@ export const API_ERROR_CODES = {
   EMAIL_VERIFICATION_REQUIRED_FOR_ACTION: 'EMAIL_VERIFICATION_REQUIRED_FOR_ACTION',
   /** Public signup is turned off (PUBLIC_SIGNUP_ENABLED=false). Invitations still work. */
   SIGNUP_DISABLED: 'SIGNUP_DISABLED',
+  /**
+   * A pending two-factor sign-in used up its code attempts and is void. The client goes back to
+   * the first step (password or provider); a new sign-in gets a new, separately limited, attempt.
+   */
+  TWO_FACTOR_ATTEMPTS_EXCEEDED: 'TWO_FACTOR_ATTEMPTS_EXCEEDED',
+  /**
+   * A sensitive account change (email, two-factor) needs the account confirmed first: the current
+   * password, or for an account with no password a code mailed to its current address.
+   */
+  REAUTHENTICATION_REQUIRED: 'REAUTHENTICATION_REQUIRED',
 } as const
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[keyof typeof API_ERROR_CODES]

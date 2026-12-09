@@ -1,0 +1,384 @@
+id: 2026-12-09-auth-2fa-limits-oauth-proof-and-reauth
+title: >-
+  Sign-in hardening: two-factor code attempts are limited, a provider sign-in only joins an account
+  whose address is proven, OAuth sign-in carries state, and sensitive account changes are confirmed
+priority: high
+area: auth
+type: security
+delivery: code-patch
+applyAfter:
+  - 2026-12-09-upload-path-and-type-validation
+  - 2026-12-09-refuse-placeholder-secrets-and-redact-logs
+  - 2026-12-09-org-role-binding-and-invite-token
+
+intent: >
+  Four changes to sign-in and account security, under libs/api/custom/src/lib/plugins/auth with
+  matching web forms. One additive migration (20261209120000_two_factor_limits_reset: the nullable
+  column User.twoFactorLimitsResetAt, safe to apply while the previous API serves, and it MUST be
+  applied before the new API serves: see "Before deploying"). No new environment variable. Deploy the API and the web together (see "Applying it").
+
+  1. Attempts at the two-factor code are limited (two-factor-attempts.ts, used by
+  AuthService.verify2FALogin). Each attempt, authenticator code or backup code, is counted before
+  the code is looked at, in the throttler storage the login limits already use (Redis when
+  REDIS_URL is set): 5 per pending sign-in (keyed by a hash of the hand-off token), 10 per account
+  per 15 minutes across sign-ins, and 20 wrong codes per account per day. Both account limits are
+  keyed by the account's auth generation and by User.twoFactorLimitsResetAt, so a password reset
+  and an admin's `unlockAccount` each start clean counts at once. The signed-in `verify2FACode`
+  check counts toward the same account limits. Past the per-sign-in limit the pending sign-in is void:
+  complete2FALogin answers 403 `TWO_FACTOR_ATTEMPTS_EXCEEDED` and the first factor must be passed
+  again. Past an account limit every code is refused until the count expires. Nothing locks an
+  account for good. When the day's limit is reached the account's primary address is mailed once
+  (template `account-security-notice`): codes are only asked for after the correct password, so
+  the notice says someone knows the password and to reset it, which also lifts the lock. The count is per call of the operation, so several complete2FALogin fields in
+  one GraphQL document are several attempts. complete2FALogin also carries `@LoginThrottle()` with
+  `GqlThrottlerGuard`, keyed by client address and the account the hand-off token names
+  (loginThrottleSubject in libs/api/utils gql-throttler.guard.ts). The hand-off token now carries
+  a random `jti`, so two sign-ins in the same second never share a token, and its lifetime is the
+  constant TEMP_2FA_TOKEN_TTL_SECONDS (300, as before). A stored two-factor secret that no
+  configured key reads is the server's fault, not a wrong guess: the caller gets the same answer
+  as for a wrong code and the attempt limits still hold, but it does not count toward the day's
+  20, the owner is not mailed, and the API logs an error naming the account and the cause (never
+  the secret).
+
+  2. A provider (Google, GitHub) sign-in whose address matches an existing account the identity is
+  not linked to yet (OAuthService.findOrCreateUserFromOAuth, signInToExistingAccount):
+  - the provider does not assert the address as verified: refused (`email_not_verified`), as
+    before;
+  - the account's Email row for the address is verified: the provider is linked and the user
+    signed in, as before;
+  - the address is the account's unverified primary AND the account has never proven any address
+    (accountVerifiedAt is null, none of its Email rows is verified, and the primary row has no
+    pending email change, i.e. no verifyToken): the provider sign-in is the
+    first proof of ownership. claim-unproven-account.ts checks those three conditions again
+    inside its transaction (the writes are compare-and-set on them) and then marks the
+    address verified, sets accountVerifiedAt (completeAccountVerification), links the provider,
+    and removes every credential issued before the proof: the password hash, pending password
+    reset and verification tokens and codes, the two-factor secret and backup codes, every session
+    (UserSession.isValid false and authGeneration + 1, which also retires API, MCP and emulation
+    tokens and pending two-factor hand-offs), API tokens (revoked), MCP OAuth codes and pending
+    authorizations, other provider links, and pending verifications of the account's other
+    addresses. Nothing else is written: the profile, organizations, memberships and data stay. An
+    `ACCOUNT_CLAIMED_BY_VERIFIED_PROVIDER` audit entry is recorded and the address is mailed the
+    new `account-security-notice` template. The user can set a password later through "Forgot
+    your password?";
+  - the address is unverified but the account is an established one (it verified an address
+    before, holds a verified address, or has an email change pending: `changeEmail` rewrites the
+    primary Email row in place as unverified): refused (`account_not_verified`) and nothing is
+    changed. Its owner verifies the address from their own session or mailbox first, or uses
+    "Forgot your password?" with that address; the web error page says both. A pending email
+    change counts for as long as its row carries the token, expired or not;
+  - the address is only an unverified secondary address of the account: refused
+    (`account_not_verified`);
+  - the account was deactivated by an admin or its owner: nothing changes and the sign-in is
+    refused (`account_disabled`), as before.
+  The lookup is now on the Email row (`email.findFirst` with its user), so the row's `verified`
+  and `primary` decide the branch. A password registration for an address a provider-only account
+  holds is still refused by the unique address, and gains nothing.
+
+  3. OAuth sign-in carries `state` (oauth-state.ts, oauth.controller.ts). The authorize routes
+  issue a random 32-byte state, send it to the provider, and set it in an httpOnly, SameSite=Lax,
+  host-only cookie with Path=/, signed with JWT_SECRET together with the provider and a 10-minute
+  expiry. Secure follows the session cookie's setting: over HTTPS the cookie is named
+  `__Host-nestled_oauth_state_<provider>` (a browser accepts that prefix only from this exact
+  host), over plain HTTP `nestled_oauth_state_<provider>`. The callbacks clear the cookie on every call and refuse (`invalid_state`,
+  before any code is exchanged) unless exactly one such cookie is present, its signature and
+  expiry hold, and its state equals the callback's `state` in a constant-time comparison. Google
+  sign-in also sends a `nonce` derived from the state and checks it in the ID token. The GitHub
+  authorize URL is built by OAuthService.generateGitHubAuthorizationUrl. The web OAuth error page
+  explains `invalid_state`. `linkOAuthAccount` takes a provider token over GraphQL and has no
+  redirect, so it has no state to check. The cookie is host-only, so a sign-in link must point at
+  the API's own authorize route on the API's own origin
+  (`<API_URL>/api/auth/google/authorize` or `<API_URL>/api/auth/github/authorize`), the origin the
+  provider redirects back to; a link that reaches the authorize route through another host (a path
+  the web server proxies), or that goes to the provider directly, leaves the callback without the
+  cookie, and it is refused with `invalid_state`. The API logs a warning for a callback that
+  arrives with no state cookie (the provider name only, never the code or the state).
+
+  4. Sensitive account changes are confirmed (AuthService.assertAccountConfirmed). In the service:
+  `changeEmail`, `enable2FA`, `disable2FA` and `changePassword`. By the new
+  AccountConfirmationGuard (account-confirmation.guard.ts, placed after the guard that
+  authenticates; it looks AuthService up at request time, so a module needs no import of
+  AuthModule): `linkOAuthAccount`, `unlinkOAuthAccount`, `generateApiToken`, `rotateApiToken`,
+  `deleteUserAccount`, `transferOrganizationOwnership` (both resolvers that declare it) and the
+  superadmin's `mintAdminDataToken`. Each of those seven takes a new optional argument
+  `confirmation: AccountConfirmationInput` (`currentPassword`, `emailCode`). Four more take the
+  same argument and use it only when the role being handed out is the organization's Owner role:
+  `updateOrganizationMemberRole`, `createOrganizationInvitation`, `resendOrganizationInvitation`
+  and `addOrganizationMember`. Making someone an Owner lasts like a transfer does, so
+  OrganizationService.assertCanAssignRole asks the acting owner to confirm (the resolver passes
+  it `confirmAccountOwner`, the function the guard runs) after it has checked that the role is
+  this organization's Owner role and the caller an owner; every other role is assigned as before,
+  with nothing to confirm. Only a signed-in session can confirm: the guard, `confirmAccountOwner`
+  and `requestAccountConfirmationCode` refuse a request authenticated with an API token and an
+  emulated session outright (requireSignedInSession, now in signed-in-session.ts), before an
+  attempt is counted or a code mailed. An account with a password must send its
+  current password; an account with no password (it signs in through a provider) must send
+  `emailCode`, a 6-digit single-use code mailed to its CURRENT primary address by the new mutation
+  `requestAccountConfirmationCode` (template `account-confirmation-code`; the code is stored in the
+  existing emailVerificationCode* columns under its own HMAC purpose and with the prefix
+  `account-confirmation:`, expires in 15 minutes, dies after 5 wrong tries, and at most 3 are
+  mailed per 15 minutes and 10 per day). Wrong confirmation codes count toward the account's 20
+  wrong codes a day, the cap it shares with the address-verification code. The two kinds of code
+  share the columns, so mailing one replaces the other; but each redemption path ignores a stored
+  code of the other kind (it neither tries it nor counts a wrong guess against it), so guesses at
+  the public `verifyEmailCode` cannot use up a confirmation code. `enable2FA` checks the
+  authenticator code before it spends the mailed code. Without a confirmation the answer
+  is 403 `REAUTHENTICATION_REQUIRED`. Every confirmation attempt, right or wrong, counts against
+  10 per account per 15 minutes (throttler storage, 429 past it), which also limits the current
+  password check of `changePassword`. Right ones count too, on purpose: the attempt is counted
+  before anything is checked, which is what holds the limit for requests sent at once, and the
+  storage cannot take a count back. A mailed code is spent when it confirms, before the
+  operation's own checks: under the guard, and in `changeEmail` (which must not say whether an
+  address is taken before the caller is confirmed), a request that is then refused for another
+  reason has used its code, and the user asks for a new one. `changeEmail` and
+  `linkOAuthAccount` write only while the account is still at the auth generation the request
+  was confirmed at (a compare-and-set on the User row, in the same transaction), so a request
+  confirmed just before a provider sign-in took the account over, or before a password reset,
+  writes nothing after it. `changeEmail` confirms before it answers whether the new
+  address is taken, and mails the old address a notice. Linking a provider, creating or
+  rotating an API token and minting an admin data token mail the account's primary address a notice
+  (AuthService.sendAccountSecurityNotice). GraphQL: `ChangeEmailInput` and
+  `Verify2FAInput` gain optional `currentPassword` and `emailCode`; `Disable2FAInput.password`
+  becomes optional and gains `emailCode`; `User.hasPassword` (Boolean, answered only for the
+  caller's own account) tells the web which confirmation to ask for. The web security and profile
+  settings, the create-token dialogs (API tokens and AI settings), the admin data token card, the
+  delete-account form, the transfer-ownership dialog, and the members page when an owner invites
+  someone as Owner, makes a member an Owner or resends an Owner invitation, ask for the password
+  or the code
+  (apps/web/app/components/account-confirmation.tsx; TransferOwnershipModal in libs/web takes it
+  as an optional `confirmation` prop), the Change Password form is replaced by an explanation for an account with no password, and the
+  login form returns to the password step on `TWO_FACTOR_ATTEMPTS_EXCEEDED`.
+
+  There is no operation that regenerates backup codes in the template; an app that added one
+  should confirm it the same way: add AccountConfirmationGuard and the `confirmation` argument, as
+  for any other operation of its own that adds a way into an account or hands one on.
+
+  The MCP OAuth consent screen is left as it is, on purpose: approving a client there does not ask
+  for the password again. It is an interactive screen that names the client, and the access it
+  grants is listed and revocable in settings; an app that wants the same confirmation there can
+  call AuthService.confirmAccountAction from its approval handler.
+
+  Not changed here, and worth knowing: a restriction of Google sign-in to a hosted domain, the
+  authenticator code's time window and reuse within it, and what the limits do while Redis is
+  unreachable (they count in memory per instance, as the login limits do). An organization that
+  whoever set up a never-proven account created or joined stays with the account after a provider
+  sign-in takes it over: credentials are removed, memberships and data are not.
+
+  Support path for a locked second factor. Someone who knows an account's password can use up its
+  20 wrong codes a day and keep the owner from signing in that day. The owner is mailed when that
+  happens. They can lift it themselves with "Forgot your password?" (a reset starts clean counts
+  and retires the password that was used), or an admin can run `unlockAccount` for the user
+  (platform permission `platform.users.manage`), which also clears the counts. The owner should
+  still change the password.
+
+  The e2e fixture that runs the claim against a real schema is
+  apps/api-e2e/src/support/claim-unproven-account.fixture.ts (run through
+  apps/api-e2e/tsconfig.fixtures.json). It refuses to run unless NODE_ENV is `test` and
+  DATABASE_URL is a disposable test database on this machine (assertE2eFixtureEnvironment in
+  database-guards.ts). An app that took the earlier form of this note has it under scripts/
+  (scripts/e2e-claim-unproven-account.ts, scripts/tsconfig.e2e-fixtures.json): delete those two.
+
+    Before deploying:
+  - Apply the migration before the new API serves a request (`pnpm prisma:deploy` as a release
+    step, ahead of the new API processes). The Prisma client of the new API selects
+    User.twoFactorLimitsResetAt on every User read, so against a database without the column
+    every sign-in and every authenticated request fails. The column is nullable and unused by
+    the previous API, so applying it first is safe.
+  - If the app shows provider sign-in buttons, check where they link. Each must go to
+    `<API_URL>/api/auth/<provider>/authorize` on the same host as the callback URL registered
+    with the provider. In a browser, start a sign-in and confirm the redirect to the provider
+    carries a `state` parameter and the response sets the state cookie; then complete it. A
+    button that links anywhere else ends on the `invalid_state` error page after this change.
+  - Count the accounts a provider sign-in could take over (never proved an address, and hold a
+    password, a second factor or an API token), so the number is known before rollout:
+      SELECT count(*) FROM "User" u
+      JOIN "Email" e ON e."userId" = u.id AND e."primary" AND NOT e.verified
+        AND e."verifyToken" IS NULL
+      WHERE u."accountVerifiedAt" IS NULL
+        AND (u."isActive" OR u."unusedAccountDeactivatedAt" IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM "Email" v WHERE v."userId" = u.id AND v.verified)
+        AND (u.password IS NOT NULL OR u."twoFactorEnabled"
+          OR EXISTS (SELECT 1 FROM "ApiToken" t WHERE t."userId" = u.id AND NOT t.revoked));
+    Each is an account whose owner, on their first Google or GitHub sign-in at that address,
+    keeps the account and its data and loses its earlier password, sessions, tokens and second
+    factor. It needs the migration that adds accountVerifiedAt (20261206120000) to have run.
+
+  Applying it: take the files below. An app with its own sign-in providers should issue and check
+  the state for each of them the same way (issueOAuthState, oauthStateMatches) and route its
+  "address matches an existing account" case through signInToExistingAccount. An app with its own
+  clients of `enable2FA`, `changeEmail` or `disable2FA` (mobile, scripts, tests) must send
+  `currentPassword` or `emailCode`, and its own clients of the seven guarded operations (and of
+  the four role operations, when they hand out Owner) must send `confirmation`: a script or integration that creates API tokens with a session and no password
+  stops working. Apply the migration (`pnpm prisma:deploy`), regenerate the schema and SDK
+  (`pnpm db-update`); the new operations and the guard are recorded in
+  .nestled-updates/security/guard-baseline.json with
+  `pnpm exec nestled-doctor --update-guard-baseline --guard-operation '<file>::<operation>'`.
+  Deploy the API and the web together. The new web against an older API fails: its Me document
+  selects `hasPassword` and its mutations pass `confirmation`, which an older API does not have.
+  The older web against the new API loads, but creating a token, deleting the account and
+  transferring ownership, minting an admin data token and granting Owner answer "Enter your
+  current password" with no field to type it in.
+
+why: >
+  The second factor could be tried without a limit of its own. A provider sign-in joined an
+  existing account by address alone, although with REQUIRE_EMAIL_VERIFICATION off (the default)
+  nobody had shown that the account's creator owned that address, and that person kept their
+  access afterwards. The OAuth redirect was not bound to the browser that started it. And a
+  signed-in session alone could move the account to another address or change its two-factor
+  settings. Each of these weakens an account's protection against someone other than its owner.
+
+  What users and operators will notice:
+  - A two-factor sign-in accepts 5 codes, then says "Too many incorrect codes" and returns to the
+    password step. After 10 codes in 15 minutes, or 20 wrong codes in a day, the account's code
+    entry waits until the limit expires.
+  - Changing the email address and turning two-factor on or off ask for the current password (the
+    disable dialog already did). An account without a password is offered "Email me a code".
+    The profile form shows the "Current password" field as soon as the email field is edited.
+  - Creating an API token (API tokens and AI settings), deleting the account and transferring an
+    organization ask for the current password too, or the mailed code. Linking or unlinking a
+    provider and rotating a token have no screen in the template, and need it over the API.
+    - An owner who invites someone as Owner, makes a member an Owner, or resends an Owner
+    invitation is asked for their password (or the mailed code) first. Other roles are assigned
+    as before.
+  - A superadmin is asked for their password (or the mailed code) when creating an admin data
+    token, and is mailed a notice when one is created.
+  - Support staff emulating a user can no longer create or rotate API tokens for them, delete
+    the account, transfer its organization, grant Owner, or link and unlink providers: these
+    need the owner's own signed-in session. The same holds for requests made with an API token.
+  - A mailed confirmation code is used up by the request it confirms even when that request is
+    then refused for another reason (the new email address is already taken, say); the user asks
+    for a new code. At most 3 are mailed per 15 minutes and 10 per day.
+  - The old address receives a notice when the email address is changed. The account's address
+    receives one when a provider is linked and when an API token is created or rotated.
+  - A confirmation code and an address-verification code replace each other: asking for one makes
+    the other, if still unused, stop working, and a new one must be requested.
+  - After 20 wrong two-factor codes in a day the account's address is mailed that code entry is
+    locked for the day and that someone knows the password. A password reset lifts the lock; so
+    does an admin's unlock. Codes checked from a signed-in session (`verify2FACode`) count toward
+    the same limits as codes at sign-in.
+  - Someone who signs in with Google or GitHub to an address that already has an unverified
+    account now gets that account, without its earlier password, sessions, API tokens and
+    two-factor setup, and is mailed a notice. This includes a person who registered with a
+    password, never verified, and later uses the provider button: they sign in, their data is
+    there, and their old password no longer works until they set one through "Forgot your
+    password?". API and MCP tokens they had created must be created again, and any other
+    provider linked to the account before (say GitHub, when they now use Google) is unlinked and
+    must be linked again. An account that verified an address at any time, or has an email
+    change waiting to be confirmed, is never taken over this way: the provider sign-in is
+    refused and the page says to verify the address from the existing session, or to use
+    "Forgot your password?" with that address.
+  - A provider sign-in must be started and finished in the same browser within 10 minutes;
+    otherwise the error page says so and the user starts again. Sign-in buttons must link to the
+    API's own origin (see 3), or every provider sign-in ends on that error page. Two sign-ins
+    with the same provider started in two tabs of one browser share one state cookie: only the
+    one started last completes, the other ends on the error page.
+  - More than 10 password or code confirmations for one account in 15 minutes answer "Too many
+    attempts" (this includes wrong current passwords on Change Password).
+
+affectedPaths:
+  - libs/api/custom/src/lib/plugins/auth/auth.service.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.resolver.ts
+  - libs/api/custom/src/lib/plugins/auth/two-factor-attempts.ts
+  - libs/api/custom/src/lib/plugins/auth/account-confirmation.guard.ts
+  - libs/api/custom/src/lib/plugins/auth/account-confirmation.guard.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/dto/account-confirmation.input.ts
+  - libs/api/custom/src/lib/plugins/auth/dto/index.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.resolver.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.resolver.spec.ts
+    - libs/api/custom/src/lib/default/organization/organization.resolver.ts
+  - libs/api/custom/src/lib/default/organization/organization.service.ts
+  - libs/api/custom/src/lib/default/organization/organization.service.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/signed-in-session.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/admin-data-token.resolver.ts
+  - libs/api/custom/src/lib/plugins/api-tokens/admin-data-token.resolver.spec.ts
+  - libs/api/prisma/src/lib/schemas/schema.prisma
+  - libs/api/prisma/src/lib/migrations/20261209120000_two_factor_limits_reset/migration.sql
+  - libs/api/custom/src/lib/plugins/auth/claim-unproven-account.ts
+  - libs/api/custom/src/lib/plugins/auth/oauth-state.ts
+  - libs/api/custom/src/lib/plugins/auth/oauth.controller.ts
+  - libs/api/custom/src/lib/plugins/auth/oauth.service.ts
+  - libs/api/custom/src/lib/plugins/auth/email-verification-code.ts
+  - libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts
+  - libs/api/custom/src/lib/plugins/auth/dto/change-email.input.ts
+  - libs/api/custom/src/lib/plugins/auth/dto/disable-2fa.input.ts
+  - libs/api/custom/src/lib/plugins/auth/dto/verify-2fa.input.ts
+  - libs/api/custom/src/lib/plugins/auth/auth-sensitive-actions.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/oauth-existing-account.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/oauth-signup-checks.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/oauth-state.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/oauth.controller.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/oauth.service.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/two-factor-attempts.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/user-extension.resolver.spec.ts
+  - libs/api/utils/src/lib/errors/api-error-code.ts
+  - libs/api/utils/src/lib/guards/gql-throttler.guard.ts
+  - libs/api/utils/src/lib/guards/gql-throttler.guard.spec.ts
+  - libs/api/integrations/src/lib/email/templates/account-confirmation-code.template.ts
+  - libs/api/integrations/src/lib/email/templates/account-security-notice.template.ts
+  - libs/api/integrations/src/lib/email/templates/index.ts
+  - libs/shared/sdk/src/graphql/auth/auth-fragments.graphql
+  - libs/shared/sdk/src/graphql/auth/auth-mutations.graphql
+  - libs/shared/sdk/src/graphql/auth/account-management.graphql
+    - libs/shared/sdk/src/graphql/api-token/api-token-mutations.graphql
+  - libs/shared/sdk/src/graphql/organization/organization-mutations.graphql
+  - libs/shared/sdk/src/generated/graphql.ts
+  - api-schema.graphql
+  - .nestled-updates/security/guard-baseline.json
+  - apps/web/app/components/account-confirmation.tsx
+  - apps/web/app/routes/_public/login.tsx
+  - apps/web/app/routes/auth/oauth-error.tsx
+  - apps/web/app/routes/settings/profile.tsx
+  - apps/web/app/routes/settings/security.tsx
+  - apps/web/app/routes/settings/account.tsx
+  - apps/web/app/routes/settings/api-tokens.tsx
+  - apps/web/app/routes/settings/ai.tsx
+  - apps/web/app/routes/settings/_mcp-shared.tsx
+    - apps/web/app/routes/settings/_shared-sections.tsx
+  - apps/web/app/routes/settings/_admin-data-token.tsx
+  - apps/web/app/routes/settings/members.tsx
+  - apps/web/tests/routes/admin-data-token-card.spec.tsx
+  - apps/web/tests/routes/settings/members.spec.tsx
+  - libs/web/src/lib/modals/transfer-ownership-modal.tsx
+  - apps/web/tests/routes/settings/account.spec.tsx
+  - apps/web/tests/routes/settings/api-tokens.spec.tsx
+  - apps/web/app/signup-settings.ts
+  - apps/web/tests/helpers/session-context.ts
+  - apps/web/tests/routes/_public/login-two-factor-attempts.spec.tsx
+  - apps/web/tests/routes/auth/oauth-error.spec.tsx
+  - apps/web/tests/routes/settings/profile.spec.tsx
+  - apps/web/tests/routes/settings/security.spec.tsx
+  - apps/web/tests/signup-settings.spec.ts
+  - apps/api-e2e/src/auth/provider-sign-in-existing-account.spec.ts
+  - apps/api-e2e/src/auth/two-factor-attempt-limit.spec.ts
+  - apps/api-e2e/src/auth/auth-crud-invariants.spec.ts
+  - apps/api-e2e/src/auth/auth-email-guards.spec.ts
+  - apps/api-e2e/src/auth/auth-generation.spec.ts
+  - apps/api-e2e/src/auth/two-factor-handoff.spec.ts
+  - apps/api-e2e/src/auth/account-confirmation.spec.ts
+  - apps/api-e2e/src/auth/defaults-and-invitations.spec.ts
+  - apps/api-e2e/src/auth/email-verification-code.spec.ts
+  - apps/api-e2e/src/auth/signup-verification.spec.ts
+  - apps/api-e2e/src/support/claim-unproven-account.fixture.ts
+  - apps/api-e2e/tsconfig.fixtures.json
+  - apps/api-e2e/src/support/database-guards.ts
+  - apps/api-e2e/src/support/database-guards.spec.ts
+  - apps/api-e2e/src/support/factories/user.factory.ts
+  - apps/api-e2e/src/support/verification.ts
+  - docs/template/README.md
+
+skipIf:
+  - >-
+    The app has no two-factor sign-in, no provider sign-in and no email change of its own or the
+    template's (it replaced the template's auth plugin entirely): record `not-applicable` with a
+    note naming what it uses instead. An app that removed only some of these still takes the
+    parts it has.
+
+verification:
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx test api-utils --skip-nx-cache
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm exec nx run api-e2e:e2e
+  - pnpm run nestled-doctor
+  - pnpm typecheck

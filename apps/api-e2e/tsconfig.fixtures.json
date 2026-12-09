@@ -1,0 +1,10 @@
+{
+  // For the suite's fixtures (src/support/*.fixture.ts): scripts a spec runs with tsx to call the
+  // API's library code against the test database. tsx applies compiler options (decorators, path
+  // aliases) only to the files a tsconfig includes, and a fixture imports library modules that
+  // reach decorated classes, so the libs are included here. Not a typecheck project:
+  // tsconfig.spec.json typechecks the fixtures with the specs.
+  "extends": "../../scripts/tsconfig.json",
+  "include": ["src/support/*.fixture.ts", "src/support/database-guards.ts", "../../libs/**/*.ts"],
+  "exclude": ["../../node_modules", "../../libs/**/*.spec.ts"]
+}

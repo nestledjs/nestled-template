@@ -395,9 +395,6 @@ export class InviteFilterInput3 {
   email?: StringFilterInput
 
   @Field(() => StringFilterInput, { nullable: true })
-  token?: StringFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
   inviterId?: StringFilterInput
 
   @Field(() => StringFilterInput, { nullable: true })
@@ -1668,9 +1665,6 @@ export class InviteFilterInput2 {
 
   @Field(() => StringFilterInput, { nullable: true })
   email?: StringFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
-  token?: StringFilterInput
 
   @Field(() => StringFilterInput, { nullable: true })
   inviterId?: StringFilterInput
@@ -3477,9 +3471,6 @@ export class InviteFilterInput {
   email?: StringFilterInput
 
   @Field(() => StringFilterInput, { nullable: true })
-  token?: StringFilterInput
-
-  @Field(() => StringFilterInput, { nullable: true })
   inviterId?: StringFilterInput
 
   @Field(() => UserRelationFilterInput, { nullable: true })
@@ -4802,9 +4793,6 @@ export class CreateInviteInput {
   email!: string
 
   @Field({ nullable: false })
-  token!: string
-
-  @Field({ nullable: false })
   inviterId!: string
 
   @Field({ nullable: false })
@@ -4833,9 +4821,6 @@ export class UpdateInviteInput {
 
   @Field({ nullable: true })
   email?: string
-
-  @Field({ nullable: true })
-  token?: string
 
   @Field({ nullable: true })
   inviterId?: string
@@ -4869,9 +4854,6 @@ export class ListInviteInput extends CorePagingInput {
 
   @Field({ nullable: true })
   email?: string
-
-  @Field({ nullable: true })
-  token?: string
 
   @Field({ nullable: true })
   inviterId?: string
@@ -6106,12 +6088,6 @@ export class CreateStoredFileInput {
   @Field(() => GraphQLISODateTime, { nullable: true })
   updatedAt?: Date
 
-  @Field(() => StorageProvider, { nullable: false })
-  provider!: StorageProvider
-
-  @Field({ nullable: false })
-  providerFileId!: string
-
   @Field({ nullable: true })
   folder?: string
 
@@ -6126,12 +6102,6 @@ export class CreateStoredFileInput {
 
   @Field(() => Int, { nullable: false })
   size!: number
-
-  @Field({ nullable: false })
-  url!: string
-
-  @Field({ nullable: true })
-  publicUrl?: string
 
   @Field(() => Int, { nullable: true })
   width?: number
@@ -6166,12 +6136,6 @@ export class UpdateStoredFileInput {
   @Field(() => GraphQLISODateTime, { nullable: true })
   updatedAt?: Date
 
-  @Field(() => StorageProvider, { nullable: true })
-  provider?: StorageProvider
-
-  @Field({ nullable: true })
-  providerFileId?: string
-
   @Field({ nullable: true })
   folder?: string
 
@@ -6186,12 +6150,6 @@ export class UpdateStoredFileInput {
 
   @Field(() => Int, { nullable: true })
   size?: number
-
-  @Field({ nullable: true })
-  url?: string
-
-  @Field({ nullable: true })
-  publicUrl?: string
 
   @Field(() => Int, { nullable: true })
   width?: number

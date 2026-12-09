@@ -2,8 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { Storage, Bucket } from '@google-cloud/storage'
 import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
+import { safeStorageObjectParts } from '../storage-path'
 import { v4 as uuidv4 } from 'uuid'
-import * as path from 'node:path'
 
 /**
  * Google Cloud Storage Provider
@@ -69,12 +69,12 @@ export class GcsStorageService implements IStorageService, OnModuleInit {
   }
 
   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
-    const ext = path.extname(options.filename)
-    const name = path.basename(options.filename, ext)
+    // The folder and file name become part of the object key, so neither is taken as given.
+    const { folder, stem: name, extension: ext } = safeStorageObjectParts(options)
     const uniqueFilename = `${name}-${uuidv4().split('-')[0]}${ext}`
 
     // Build the GCS blob name (path in bucket)
-    const blobName = options.folder ? `${options.folder}/${uniqueFilename}` : uniqueFilename
+    const blobName = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
 
     const blob = this.bucket.file(blobName)
 
@@ -107,7 +107,7 @@ export class GcsStorageService implements IStorageService, OnModuleInit {
         filename: uniqueFilename,
         mimeType: options.mimeType,
         size: buffer.length,
-        folder: options.folder,
+        folder,
         width: options.width,
         height: options.height,
         metadata: options.metadata,

@@ -1,11 +1,11 @@
-mutation GenerateApiToken($input: GenerateApiTokenInput!) {
-  generateApiToken(input: $input) {
+mutation GenerateApiToken($input: GenerateApiTokenInput!, $confirmation: AccountConfirmationInput) {
+  generateApiToken(input: $input, confirmation: $confirmation) {
     ...GeneratedApiToken
   }
 }
 
-mutation RotateApiToken($input: RotateApiTokenInput!) {
-  rotateApiToken(input: $input) {
+mutation RotateApiToken($input: RotateApiTokenInput!, $confirmation: AccountConfirmationInput) {
+  rotateApiToken(input: $input, confirmation: $confirmation) {
     ...GeneratedApiToken
   }
 }
@@ -17,8 +17,11 @@ mutation RevokeApiToken($tokenId: String!) {
 }
 
 # Superadmin only: a token for the MCP admin data tools, bound to the MCP endpoint.
-mutation MintAdminDataToken($input: MintAdminDataTokenInput!) {
-  mintAdminDataToken(input: $input) {
+mutation MintAdminDataToken(
+  $input: MintAdminDataTokenInput!
+  $confirmation: AccountConfirmationInput
+) {
+  mintAdminDataToken(input: $input, confirmation: $confirmation) {
     ...GeneratedApiToken
   }
 }

@@ -4,7 +4,6 @@ fragment __AdminInviteSummary on Invite {
   updatedAt
   expiresAt
   email
-  token
   inviterId
   organizationId
   status

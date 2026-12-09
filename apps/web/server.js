@@ -3,6 +3,7 @@ import { RouterContextProvider } from 'react-router'
 import compression from 'compression'
 import express from 'express'
 import morgan from 'morgan'
+import { accessLog } from './access-log.js'
 import { trustProxyHops } from './trust-proxy.js'
 
 const BUILD_PATH = './build/server/index.js'
@@ -35,12 +36,14 @@ app.use(
 
 app.use(express.static('apps/web/build/client', { maxAge: '1h' }))
 
+// The access log never prints a token from a query string: accessLog (access-log.js) is the only
+// way a morgan logger is built here.
 if (DEVELOPMENT) {
   console.log('Starting development server')
-  app.use(morgan('dev'))
+  app.use(accessLog(morgan, 'dev'))
 } else {
   console.log('Starting production server')
-  app.use(morgan('tiny'))
+  app.use(accessLog(morgan, 'tiny'))
 }
 
 // Use React Router's createRequestHandler

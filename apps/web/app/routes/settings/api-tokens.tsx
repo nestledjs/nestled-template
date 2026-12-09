@@ -6,6 +6,7 @@ import {
   GenerateApiToken,
   ListApiTokens,
   RevokeApiToken,
+  type AccountConfirmationInput,
   type GenerateApiTokenMutation,
   type GenerateApiTokenMutationVariables,
   type ListApiTokensQuery,
@@ -59,11 +60,11 @@ export default function ApiTokensSettings() {
   const revokedTokens = personalTokens.filter(token => token.revoked)
 
   const handleGenerate = useCallback(
-    async (name: string) => {
+    async (name: string, confirmation: AccountConfirmationInput) => {
       setError(null)
       try {
         const result = await generateApiToken({
-          variables: { input: { name } },
+          variables: { input: { name }, confirmation },
           refetchQueries: [{ query: ListApiTokens }],
         })
 
@@ -199,7 +200,7 @@ export default function ApiTokensSettings() {
         </details>
       )}
 
-      {user?.isSuperAdmin && <AdminDataTokenCard />}
+      {user?.isSuperAdmin && <AdminDataTokenCard hasPassword={user?.hasPassword} />}
 
       <McpSetupCards tools={AVAILABLE_TOOLS} />
 
@@ -207,6 +208,7 @@ export default function ApiTokensSettings() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onSubmit={handleGenerate}
+        hasPassword={user?.hasPassword}
         generating={generating}
         error={error}
         title="Create API Token"

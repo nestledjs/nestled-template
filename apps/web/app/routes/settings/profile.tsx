@@ -18,6 +18,14 @@ import { FormFieldClass } from '@nestledjs/forms-core'
 import { formTheme } from '@nestled-template/shared/styles'
 import { AvatarUpload } from '@nestled-template/web-ui'
 import { ExportDataSection, TransferOwnershipSection, DangerZoneSection } from './_shared-sections'
+import {
+  AccountConfirmationFields,
+  type AccountConfirmationValue,
+  accountConfirmationInput,
+  confirmsByEmailCode,
+  EMPTY_ACCOUNT_CONFIRMATION,
+  isAccountConfirmationComplete,
+} from '../../components/account-confirmation'
 
 export const loader = apolloLoader()(({ preloadQuery }) => {
   const meQueryRef = preloadQuery<MeQuery>(Me)
@@ -178,6 +186,11 @@ export default function ProfileSettings() {
   const [isResendingEmail, setIsResendingEmail] = useState(false)
   const [emailResendSuccess, setEmailResendSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
+  // Changing the email address is confirmed with the current password, or for an account with no
+  // password a code mailed to its current address.
+  const [emailConfirmation, setEmailConfirmation] = useState<AccountConfirmationValue>(
+    EMPTY_ACCOUNT_CONFIRMATION,
+  )
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [avatarMessage, setAvatarMessage] = useState<{
     type: 'success' | 'error'
@@ -301,6 +314,18 @@ export default function ProfileSettings() {
         </div>
       ),
     }),
+    FormFieldClass.content('emailChangeConfirmation', {
+      content: (
+        <div className="mb-4">
+          <AccountConfirmationFields
+            hasPassword={user.hasPassword}
+            value={emailConfirmation}
+            onChange={setEmailConfirmation}
+            purpose="only needed to change your email address"
+          />
+        </div>
+      ),
+    }),
     FormFieldClass.content('buttons', {
       content: (
         <div className="flex gap-4 pt-6">
@@ -339,6 +364,19 @@ export default function ProfileSettings() {
     setMessage(null)
 
     try {
+      // An email change is refused without the confirmation, so ask before saving anything.
+      const emailChanging = values.email !== primaryEmail?.email
+      if (emailChanging && !isAccountConfirmationComplete(user?.hasPassword, emailConfirmation)) {
+        setMessage({
+          type: 'error',
+          text: confirmsByEmailCode(user?.hasPassword)
+            ? 'To change your email address, request a confirmation code and enter it.'
+            : 'To change your email address, enter your current password.',
+        })
+        setLoading(false)
+        return
+      }
+
       // Validate username if changed
       if (values.displayName && values.displayName !== user?.displayName) {
         const validation = validateUsername(values.displayName)
@@ -366,9 +404,11 @@ export default function ProfileSettings() {
           variables: {
             input: {
               newEmail: values.email,
+              ...accountConfirmationInput(user?.hasPassword, emailConfirmation),
             },
           },
         })
+        setEmailConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
       }
 
       await client.refetchQueries({ include: [Me] })
@@ -511,8 +551,8 @@ export default function ProfileSettings() {
       </div>
 
       <ExportDataSection />
-      <TransferOwnershipSection />
-      <DangerZoneSection />
+      <TransferOwnershipSection hasPassword={user?.hasPassword} />
+      <DangerZoneSection hasPassword={user?.hasPassword} />
     </div>
   )
 }

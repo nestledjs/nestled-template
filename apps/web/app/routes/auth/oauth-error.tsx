@@ -24,7 +24,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   email_not_verified:
     'Please verify your email address first. We have sent a verification link to your inbox.',
   account_not_verified:
-    'An account with this email exists but has not been verified. Use the link in its verification email, or sign in with your password to get a new one.',
+    'An account with this email exists but the address has not been verified, so we could not sign you in this way. If you are still signed in to that account, verify the address from there (or use the link in its verification email). Otherwise use "Forgot your password?" on the login page with this address, then try again.',
+  invalid_state:
+    'This sign-in was not started in this browser, or it took too long. Please start again from the login page.',
   signup_disabled: 'New accounts are by invitation only. Ask your organization for an invitation.',
   email_not_accepted: 'This email address cannot be used to create an account.',
   too_many_attempts: 'Too many sign-up attempts. Please try again later.',

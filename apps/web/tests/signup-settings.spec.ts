@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { CombinedGraphQLErrors } from '@apollo/client'
-import { isAccountPausedUnusedError, isEmailNotVerifiedError } from '../app/signup-settings'
+import {
+  isAccountPausedUnusedError,
+  isEmailNotVerifiedError,
+  isTwoFactorAttemptsExceededError,
+} from '../app/signup-settings'
 import {
   ACCOUNT_PAUSED_UNUSED_MESSAGE,
   EMAIL_NOT_VERIFIED_MESSAGE,
@@ -39,5 +43,19 @@ describe('isAccountPausedUnusedError', () => {
     expect(ACCOUNT_PAUSED_UNUSED_MESSAGE).toMatch(/paused this unused account/i)
     expect(ACCOUNT_PAUSED_UNUSED_MESSAGE).toMatch(/code/)
     expect(ACCOUNT_PAUSED_UNUSED_MESSAGE).not.toMatch(/support|disabled/i)
+  })
+})
+
+describe('isTwoFactorAttemptsExceededError', () => {
+  it('recognizes the code of a pending sign-in that used up its attempts', () => {
+    expect(isTwoFactorAttemptsExceededError(graphQLError('TWO_FACTOR_ATTEMPTS_EXCEEDED'))).toBe(
+      true,
+    )
+  })
+
+  it('is not fooled by another code, or by the words in a message', () => {
+    expect(isTwoFactorAttemptsExceededError(graphQLError('BAD_REQUEST'))).toBe(false)
+    expect(isTwoFactorAttemptsExceededError(new Error('TWO_FACTOR_ATTEMPTS_EXCEEDED'))).toBe(false)
+    expect(isTwoFactorAttemptsExceededError(undefined)).toBe(false)
   })
 })

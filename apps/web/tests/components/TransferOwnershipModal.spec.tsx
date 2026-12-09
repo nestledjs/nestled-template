@@ -316,6 +316,71 @@ describe('TransferOwnershipModal Component', () => {
       })
     })
 
+    // The app passes the "confirm it's you" step in: the API asks for the owner's password (or a
+    // mailed code) before it transfers anything.
+    describe('with a confirmation step', () => {
+      function renderConfirmed(confirmation: {
+        input: { currentPassword?: string; emailCode?: string }
+        complete: boolean
+      }) {
+        return render(
+          <TransferOwnershipModal
+            isOpen
+            onClose={mockOnClose}
+            onSuccess={mockOnSuccess}
+            confirmation={{ ...confirmation, fields: <p>Confirm it is you</p> }}
+          />,
+        )
+      }
+
+      async function fillIn(user: ReturnType<typeof userEvent.setup>) {
+        await user.selectOptions(
+          closestSelect(screen.getByText('Choose an organization...')),
+          'org-1',
+        )
+        await user.selectOptions(
+          closestSelect(await screen.findByText('Choose new owner...')),
+          'user-2',
+        )
+        await user.type(await screen.findByPlaceholderText('Type TRANSFER to confirm'), 'TRANSFER')
+      }
+
+      it('shows the fields once an organization and a new owner are chosen', async () => {
+        const user = userEvent.setup()
+        renderConfirmed({ input: {}, complete: false })
+
+        expect(screen.queryByText('Confirm it is you')).not.toBeInTheDocument()
+        await fillIn(user)
+
+        expect(screen.getByText('Confirm it is you')).toBeInTheDocument()
+      })
+
+      it('keeps the transfer disabled until the confirmation is complete', async () => {
+        const user = userEvent.setup()
+        renderConfirmed({ input: {}, complete: false })
+        await fillIn(user)
+
+        expect(screen.getByRole('button', { name: 'Transfer Ownership' })).toBeDisabled()
+        expect(mockTransferOwnership).not.toHaveBeenCalled()
+      })
+
+      it('sends the confirmation with the transfer', async () => {
+        const user = userEvent.setup()
+        mockTransferOwnership.mockResolvedValue({ data: { transferOrganizationOwnership: true } })
+        renderConfirmed({ input: { currentPassword: 'MyPassword123!' }, complete: true })
+        await fillIn(user)
+
+        await user.click(screen.getByRole('button', { name: 'Transfer Ownership' }))
+
+        expect(mockTransferOwnership).toHaveBeenCalledWith({
+          variables: {
+            input: { organizationId: 'org-1', newOwnerUserId: 'user-2' },
+            confirmation: { currentPassword: 'MyPassword123!' },
+          },
+        })
+      })
+    })
+
     it('should show message when organization has no other members', async () => {
       const user = userEvent.setup()
       renderModal(true)

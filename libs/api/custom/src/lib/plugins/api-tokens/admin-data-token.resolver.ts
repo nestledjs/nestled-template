@@ -1,5 +1,6 @@
-import { ForbiddenException, UseGuards } from '@nestjs/common'
+import { UseGuards } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
+import { ModuleRef } from '@nestjs/core'
 import { Args, Context, Mutation, Query, Resolver } from '@nestjs/graphql'
 import { requestMcpResource } from '@nestledjs/mcp'
 import { PublicUrlService } from '@nestled-template/api/config'
@@ -12,32 +13,20 @@ import {
   RequirePlatformPermissionUnderClassGuard,
   RequireVerifiedEmail,
 } from '@nestled-template/api/utils'
+import {
+  ACCOUNT_CONFIRMATION_ARG,
+  AccountConfirmationGuard,
+} from '../auth/account-confirmation.guard'
+import { AuthService } from '../auth/auth.service'
+import { AccountConfirmationInput } from '../auth/dto/account-confirmation.input'
+import { requireSignedInSession } from '../auth/signed-in-session'
 import { ApiTokensService } from './api-tokens.service'
 import { GenerateApiTokenOutput, MintAdminDataTokenInput, ApiToken } from './dto'
 
 type RequestUser = User & { authGeneration?: number; isEmulating?: boolean }
 
-type TokenRequest = NestContextType['req'] & { apiTokenId?: string }
-
-/**
- * Superadmin token operations run only from a signed-in session: never with an API token (a token
- * must not mint a stronger one, list or revoke others) and never while emulating another user.
- * Returns the request for the caller's use.
- */
-export function requireSignedInSession(
-  user: RequestUser,
-  context: NestContextType,
-  action: string,
-): TokenRequest {
-  const req = context.req as TokenRequest
-  if (req.apiTokenId) {
-    throw new ForbiddenException(`${action} needs a signed-in session, not an API token`)
-  }
-  if (user.isEmulating) {
-    throw new ForbiddenException(`${action} is not allowed while emulating a user`)
-  }
-  return req
-}
+// Kept importable from here: the superadmin token operations were its first callers.
+export { requireSignedInSession }
 
 /**
  * Superadmin API-token operations: minting tokens for the MCP superadmin data tools, and listing
@@ -54,6 +43,7 @@ export class AdminDataTokenResolver {
   constructor(
     private readonly service: ApiTokensService,
     config: ConfigService,
+    private readonly moduleRef: ModuleRef,
   ) {
     // Built like McpModule builds it (mcp.module.ts), so the token is bound to the same origin.
     this.publicUrl = new PublicUrlService(config)
@@ -83,23 +73,36 @@ export class AdminDataTokenResolver {
     return this.service.adminRevokeApiToken(user.id, tokenId)
   }
 
+  // The strongest token there is, and it outlives the session that made it: the superadmin
+  // confirms with their password (or the mailed code) first, and their address is told.
   @Mutation(() => GenerateApiTokenOutput)
+  @UseGuards(AccountConfirmationGuard)
   @RequirePlatformPermissionUnderClassGuard('platform.data-browser.manage')
   @RequireVerifiedEmail()
   async mintAdminDataToken(
     @CtxUser() user: RequestUser,
     @Context() context: NestContextType,
     @Args('input') input: MintAdminDataTokenInput,
+    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) _confirmation?: AccountConfirmationInput,
   ): Promise<GenerateApiTokenOutput> {
     const req = requireSignedInSession(user, context, 'Minting an admin data token')
     // The MCP endpoint on the API's public origin, the same one ApiTokenAuthMiddleware checks
     // bound tokens against: the token is accepted at /api/mcp and refused everywhere else.
     const resource = requestMcpResource(req, r => this.publicUrl.origin(r))
-    return this.service.mintAdminDataToken(
+    const token = await this.service.mintAdminDataToken(
       user.id,
       { name: input.name, write: input.write ?? false, expiresInDays: input.expiresInDays },
       user.authGeneration,
       resource,
     )
+    // AuthService is looked up at call time: AuthModule imports this module.
+    await this.moduleRef
+      .get(AuthService, { strict: false })
+      .sendAccountSecurityNotice(
+        user.id,
+        'An admin data token was created with your account',
+        'An admin data token reads data across the platform without signing in. If you did not do this, revoke the token and change your password.',
+      )
+    return token
   }
 }

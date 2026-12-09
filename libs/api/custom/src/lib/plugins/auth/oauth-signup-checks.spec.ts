@@ -48,6 +48,7 @@ describe('OAuthService signup checks', () => {
         findUnique: jest.fn().mockResolvedValue(null),
         create: jest.fn(async ({ data: row }) => ({ id: 'new-user', ...row })),
       },
+      email: { findFirst: jest.fn().mockResolvedValue(null) },
       role: { findFirst: jest.fn() },
       organizationMember: { create: jest.fn() },
     }
@@ -130,8 +131,20 @@ describe('OAuthService signup checks', () => {
     expect(row.emails.create.verified).toBe(false)
   })
 
+  /** The Email row a provider sign-in's address matches, with the account that holds it. */
+  const heldBy = (
+    account: Record<string, unknown>,
+    row: { primary?: boolean; verified?: boolean } = {},
+  ) => ({
+    id: 'email-1',
+    email: 'person@example.com',
+    primary: row.primary ?? true,
+    verified: row.verified ?? true,
+    user: { id: 'existing', isActive: true, ...account },
+  })
+
   it('does not link to an existing account by an address the provider did not verify', async () => {
-    data.user.findFirst.mockResolvedValue({ id: 'existing', accountVerifiedAt: new Date() })
+    data.email.findFirst.mockResolvedValue(heldBy({ accountVerifiedAt: new Date() }))
 
     const reason = await refusal(
       service.findOrCreateUserFromOAuth(profile({ emailVerified: false })),
@@ -141,8 +154,8 @@ describe('OAuthService signup checks', () => {
     expect(data.oAuthAccount.create).not.toHaveBeenCalled()
   })
 
-  it('does not link to an existing account that never verified its own address', async () => {
-    data.user.findFirst.mockResolvedValue({ id: 'existing', accountVerifiedAt: null })
+  it('does not link to an account that holds the address verified but never verified itself', async () => {
+    data.email.findFirst.mockResolvedValue(heldBy({ accountVerifiedAt: null }))
 
     const reason = await refusal(service.findOrCreateUserFromOAuth(profile()))
 
@@ -150,8 +163,8 @@ describe('OAuthService signup checks', () => {
     expect(data.oAuthAccount.create).not.toHaveBeenCalled()
   })
 
-  it('links a verified provider address to a verified account', async () => {
-    data.user.findFirst.mockResolvedValue({ id: 'existing', accountVerifiedAt: new Date() })
+  it('links a verified provider address to an account that verified that address', async () => {
+    data.email.findFirst.mockResolvedValue(heldBy({ accountVerifiedAt: new Date() }))
 
     const user = await service.findOrCreateUserFromOAuth(profile())
 

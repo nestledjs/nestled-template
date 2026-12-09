@@ -1,5 +1,5 @@
 import React from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestRouter } from '../../helpers/createTestRouter'
 import MembersSettings from '../../../app/routes/settings/members'
@@ -19,6 +19,9 @@ const refetchInvitations = vi.fn()
 let mutationIndex = 0
 let queryIndex = 0
 let mockLastFormFields: any[] = []
+// What the stubbed invite form submits, and the role of the pending invitation.
+let ownerInvite = false
+let pendingInvitationRole = 'Member'
 
 vi.mock('react-router', async importOriginal => {
   const actual = await importOriginal<typeof import('react-router')>()
@@ -48,7 +51,9 @@ vi.mock('@nestledjs/forms', () => ({
     return (
       <button
         type="button"
-        onClick={() => submit({ email: 'new@example.com', roleId: 'role-member' })}
+        onClick={() =>
+          submit({ email: 'new@example.com', roleId: ownerInvite ? 'role-owner' : 'role-member' })
+        }
       >
         Submit Invite Form
       </button>
@@ -71,6 +76,7 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
     UserOrganizationMembers: doc,
     OrganizationRoles: doc,
     OrganizationInvitations: doc,
+    RequestAccountConfirmationCode: { ...doc, requestsConfirmationCode: true },
   }
 })
 
@@ -130,6 +136,8 @@ describe('MembersSettings', () => {
     mutationIndex = 0
     queryIndex = 0
     mockLastFormFields = []
+    ownerInvite = false
+    pendingInvitationRole = 'Member'
     Object.values(mutationMocks).forEach(mock => mock.mockResolvedValue({ data: {} }))
 
     mockUseReadQuery.mockImplementation((queryRef: any) => {
@@ -137,7 +145,9 @@ describe('MembersSettings', () => {
       return { data: { me: { id: 'user-current' } } }
     })
 
-    mockUseMutation.mockImplementation(() => {
+    mockUseMutation.mockImplementation((document: { requestsConfirmationCode?: boolean }) => {
+      // The confirmation fields' own mutation, rendered only while an Owner grant is confirmed.
+      if (document?.requestsConfirmationCode) return [vi.fn(), { loading: false }]
       const mutations = [
         mutationMocks.invite,
         mutationMocks.resend,
@@ -174,7 +184,7 @@ describe('MembersSettings', () => {
               status: 'PENDING',
               expiresAt: '2026-06-01T00:00:00.000Z',
               inviter: { firstName: 'Current', lastName: 'User' },
-              role: { name: 'Member' },
+              role: { name: pendingInvitationRole },
             },
             {
               id: 'inv-2',
@@ -281,6 +291,74 @@ describe('MembersSettings', () => {
     expect(roleLabels).not.toContain('Owner')
   })
 
+  it('offers only the roles within the permissions of the member who is inviting', () => {
+    mockUseReadQuery.mockImplementation((queryRef: any) => {
+      if (queryRef.query === 'orgs') {
+        return {
+          data: {
+            myOrganizations: [
+              {
+                ...organization,
+                members: [
+                  {
+                    id: 'member-current',
+                    userId: 'user-current',
+                    role: {
+                      name: 'Inviter',
+                      permissions: [
+                        { subject: 'member', action: 'invite' },
+                        { subject: 'member', action: 'read' },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        }
+      }
+      return { data: { me: { id: 'user-current' } } }
+    })
+    mockUseQuery.mockImplementation(() => {
+      const currentQuery = queryIndex % 3
+      queryIndex += 1
+      if (currentQuery === 0) {
+        return { data: { userOrganizationMembers: members }, loading: false, error: null }
+      }
+      if (currentQuery === 1) {
+        return {
+          data: {
+            organizationRoles: [
+              roles[0],
+              {
+                id: 'role-billing',
+                name: 'Billing',
+                description: null,
+                permissions: [{ id: 'p-1', subject: 'billing', action: 'manage' }],
+              },
+              {
+                id: 'role-reader',
+                name: 'Reader',
+                description: null,
+                permissions: [{ id: 'p-2', subject: 'member', action: 'read' }],
+              },
+              roles[2],
+            ],
+          },
+        }
+      }
+      return { data: { organizationInvitations: [] }, loading: false }
+    })
+
+    renderRoute()
+
+    fireEvent.click(screen.getByRole('button', { name: /Invite Member/i }))
+
+    const roleField = mockLastFormFields.find(field => field.key === 'roleId')
+    const roleLabels = roleField.options.options.map((option: { label: string }) => option.label)
+    expect(roleLabels).toEqual(['Select a role...', 'Reader', 'Member'])
+  })
+
   it('resends invitations after confirmation', async () => {
     renderRoute()
 
@@ -332,7 +410,7 @@ describe('MembersSettings', () => {
 
     fireEvent.click(screen.getByTitle('Edit role'))
     fireEvent.change(screen.getByLabelText('Select New Role'), {
-      target: { value: 'role-owner' },
+      target: { value: 'role-admin' },
     })
 
     await waitFor(() => {
@@ -341,11 +419,147 @@ describe('MembersSettings', () => {
           input: {
             organizationId: 'org-1',
             userId: 'user-other',
-            roleId: 'role-owner',
+            roleId: 'role-admin',
           },
         },
       })
     })
     expect(screen.getByText('Role updated successfully for Other Member')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: /granting the Owner role/i })).toBeNull()
+  })
+
+  describe('granting the Owner role', () => {
+    const confirmWith = (password: string) => {
+      fireEvent.change(screen.getByLabelText(/Current password/), { target: { value: password } })
+      fireEvent.click(screen.getByRole('button', { name: 'Grant Owner role' }))
+    }
+
+    it('asks the owner for their password before making a member an Owner', async () => {
+      renderRoute()
+
+      fireEvent.click(screen.getByTitle('Edit role'))
+      fireEvent.change(screen.getByLabelText('Select New Role'), {
+        target: { value: 'role-owner' },
+      })
+
+      // Nothing is sent until the owner has confirmed.
+      expect(screen.getByRole('form', { name: /granting the Owner role/i })).toBeInTheDocument()
+      expect(screen.getByText(/making Other Member an Owner/)).toBeInTheDocument()
+      expect(mutationMocks.updateRole).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Grant Owner role' })).toBeDisabled()
+
+      confirmWith('my-password')
+
+      await waitFor(() => {
+        expect(mutationMocks.updateRole).toHaveBeenCalledWith({
+          variables: {
+            input: { organizationId: 'org-1', userId: 'user-other', roleId: 'role-owner' },
+            confirmation: { currentPassword: 'my-password' },
+          },
+        })
+      })
+      await waitFor(() =>
+        expect(screen.getByText('Role updated successfully for Other Member')).toBeInTheDocument(),
+      )
+      expect(screen.queryByRole('form', { name: /granting the Owner role/i })).toBeNull()
+    })
+
+    it('shows the refusal and keeps asking when the password is wrong', async () => {
+      mutationMocks.updateRole.mockRejectedValue(new Error('Current password is incorrect'))
+      renderRoute()
+
+      fireEvent.click(screen.getByTitle('Edit role'))
+      fireEvent.change(screen.getByLabelText('Select New Role'), {
+        target: { value: 'role-owner' },
+      })
+      confirmWith('wrong')
+
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent('Current password is incorrect'),
+      )
+      expect(screen.getByRole('form', { name: /granting the Owner role/i })).toBeInTheDocument()
+    })
+
+    it('grants nothing when the owner cancels', () => {
+      renderRoute()
+
+      fireEvent.click(screen.getByTitle('Edit role'))
+      fireEvent.change(screen.getByLabelText('Select New Role'), {
+        target: { value: 'role-owner' },
+      })
+      const dialog = screen.getByRole('form', { name: /granting the Owner role/i })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+      expect(screen.queryByRole('form', { name: /granting the Owner role/i })).toBeNull()
+      expect(mutationMocks.updateRole).not.toHaveBeenCalled()
+    })
+
+    it('asks an account with no password for the mailed code', async () => {
+      mockUseReadQuery.mockImplementation((queryRef: any) => {
+        if (queryRef.query === 'orgs') return { data: { myOrganizations: [organization] } }
+        return { data: { me: { id: 'user-current', hasPassword: false } } }
+      })
+      renderRoute()
+
+      fireEvent.click(screen.getByTitle('Edit role'))
+      fireEvent.change(screen.getByLabelText('Select New Role'), {
+        target: { value: 'role-owner' },
+      })
+      fireEvent.change(screen.getByLabelText(/Confirmation code/), { target: { value: '482913' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Grant Owner role' }))
+
+      await waitFor(() =>
+        expect(mutationMocks.updateRole.mock.calls[0][0].variables.confirmation).toEqual({
+          emailCode: '482913',
+        }),
+      )
+    })
+
+    it('asks before inviting someone as an Owner', async () => {
+      ownerInvite = true
+      renderRoute()
+
+      fireEvent.click(screen.getByRole('button', { name: /Invite Member/i }))
+      fireEvent.click(screen.getByRole('button', { name: /Submit Invite Form/i }))
+
+      expect(screen.getByText(/inviting new@example.com as an Owner/)).toBeInTheDocument()
+      expect(mutationMocks.invite).not.toHaveBeenCalled()
+
+      confirmWith('my-password')
+
+      await waitFor(() => {
+        expect(mutationMocks.invite).toHaveBeenCalledWith({
+          variables: {
+            input: { organizationId: 'org-1', email: 'new@example.com', roleId: 'role-owner' },
+            confirmation: { currentPassword: 'my-password' },
+          },
+        })
+      })
+      await waitFor(() =>
+        expect(screen.getByText('Invitation sent successfully!')).toBeInTheDocument(),
+      )
+    })
+
+    it('asks before resending an Owner invitation', async () => {
+      pendingInvitationRole = 'Owner'
+      renderRoute()
+
+      fireEvent.click(screen.getByTitle('Resend invitation'))
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+      expect(screen.getByText(/renewing the invitation of pending@example.com/)).toBeInTheDocument()
+      expect(mutationMocks.resend).not.toHaveBeenCalled()
+
+      confirmWith('my-password')
+
+      await waitFor(() => {
+        expect(mutationMocks.resend).toHaveBeenCalledWith({
+          variables: {
+            input: { invitationId: 'inv-1' },
+            confirmation: { currentPassword: 'my-password' },
+          },
+        })
+      })
+    })
   })
 })

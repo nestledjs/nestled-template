@@ -69,7 +69,12 @@ describe('Authentication: rejected two-factor codes', () => {
     const enable = await TestHelpers.authenticatedGraphql(
       `mutation Enable2FA($input: Verify2FAInput!) { enable2FA(input: $input) { success } }`,
       user,
-      { input: { code: speakeasy.totp({ secret, encoding: 'base32' }) } },
+      {
+        input: {
+          code: speakeasy.totp({ secret, encoding: 'base32' }),
+          currentPassword: userData.password,
+        },
+      },
     )
     expect(enable.data.errors).toBeUndefined()
 

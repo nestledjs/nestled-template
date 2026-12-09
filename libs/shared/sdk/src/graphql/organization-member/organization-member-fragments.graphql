@@ -12,7 +12,6 @@ fragment OrganizationMemberList on OrganizationMember {
       id
       email
       primary
-      verified
     }
   }
   role {

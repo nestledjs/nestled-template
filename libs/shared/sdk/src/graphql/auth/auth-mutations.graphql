@@ -74,6 +74,10 @@ mutation ChangeEmail($input: ChangeEmailInput!) {
   changeEmail(input: $input)
 }
 
+mutation RequestAccountConfirmationCode {
+  requestAccountConfirmationCode
+}
+
 mutation VerifyEmailChange($token: String!) {
   verifyEmailChange(token: $token) {
     ...AuthUserDetails
@@ -84,12 +88,12 @@ mutation ChangePassword($input: ChangePasswordInput!) {
   changePassword(input: $input)
 }
 
-mutation LinkOAuthAccount($input: LinkOAuthInput!) {
-  linkOAuthAccount(input: $input)
+mutation LinkOAuthAccount($input: LinkOAuthInput!, $confirmation: AccountConfirmationInput) {
+  linkOAuthAccount(input: $input, confirmation: $confirmation)
 }
 
-mutation UnlinkOAuthAccount($input: UnlinkOAuthInput!) {
-  unlinkOAuthAccount(input: $input)
+mutation UnlinkOAuthAccount($input: UnlinkOAuthInput!, $confirmation: AccountConfirmationInput) {
+  unlinkOAuthAccount(input: $input, confirmation: $confirmation)
 }
 
 mutation InvalidateSession($sessionId: String!) {

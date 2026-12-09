@@ -1,15 +1,32 @@
 import { Test, TestingModule } from '@nestjs/testing'
-import { ForbiddenException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common'
 import { clampSignedUrlExpiry, StorageService } from './storage.service'
 import { StorageProvider } from '@nestled-template/api/prisma'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { StorageFactory } from './storage.factory'
 import { Readable } from 'node:stream'
+import { ConfigService } from '@nestjs/config'
+import { UnsafeStoragePathError } from '@nestled-template/api/integrations'
+
+// Real file signatures: the service decides a file's type from its bytes.
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
+const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46])
+const PDF_BYTES = Buffer.from('%PDF-1.7\n')
+
+function upload(filename: string, content: Buffer | string, mimetype = 'application/octet-stream') {
+  return {
+    filename,
+    mimetype,
+    createReadStream: () => Readable.from([Buffer.from(content)]),
+  } as any
+}
 describe('StorageService', () => {
   let service: StorageService
   let mockPrisma: any
   let mockStorageFactory: any
   let mockStorageProvider: any
+  let configValues: Record<string, string>
+  let compile: () => Promise<StorageService>
   beforeEach(async () => {
     mockStorageProvider = {
       upload: jest.fn(),
@@ -39,20 +56,28 @@ describe('StorageService', () => {
         findFirst: jest.fn(),
       },
     }
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        StorageService,
-        {
-          provide: ApiCoreDataAccessService,
-          useValue: mockPrisma,
-        },
-        {
-          provide: StorageFactory,
-          useValue: mockStorageFactory,
-        },
-      ],
-    }).compile()
-    service = module.get<StorageService>(StorageService)
+    configValues = {}
+    compile = async () => {
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          StorageService,
+          {
+            provide: ApiCoreDataAccessService,
+            useValue: mockPrisma,
+          },
+          {
+            provide: StorageFactory,
+            useValue: mockStorageFactory,
+          },
+          {
+            provide: ConfigService,
+            useValue: new ConfigService(configValues),
+          },
+        ],
+      }).compile()
+      return module.get<StorageService>(StorageService)
+    }
+    service = await compile()
   })
   describe('uploadFile', () => {
     it('should upload a file and persist metadata', async () => {
@@ -61,7 +86,7 @@ describe('StorageService', () => {
         mimetype: 'image/jpeg',
         createReadStream: () => {
           const stream = new Readable()
-          stream.push(Buffer.from('test content'))
+          stream.push(JPEG_BYTES)
           stream.push(null)
           return stream
         },
@@ -111,7 +136,7 @@ describe('StorageService', () => {
         mimetype: 'image/png',
         createReadStream: () => {
           const stream = new Readable()
-          stream.push(Buffer.from('avatar'))
+          stream.push(PNG_BYTES)
           stream.push(null)
           return stream
         },
@@ -145,7 +170,7 @@ describe('StorageService', () => {
         mimetype: 'image/png',
         createReadStream: () => {
           const stream = new Readable()
-          stream.push(Buffer.from('logo'))
+          stream.push(PNG_BYTES)
           stream.push(null)
           return stream
         },
@@ -180,7 +205,7 @@ describe('StorageService', () => {
         mimetype: 'application/pdf',
         createReadStream: () => {
           const stream = new Readable()
-          stream.push(Buffer.from('pdf content'))
+          stream.push(PDF_BYTES)
           stream.push(null)
           return stream
         },
@@ -200,6 +225,7 @@ describe('StorageService', () => {
       } as any)
       await service.uploadFile(mockFileUpload as any, 'user-123', {
         metadata: { type: 'document', category: 'legal' },
+        allowedTypes: ['pdf'],
       })
       expect(mockStorageProvider.upload).toHaveBeenCalledWith(
         expect.any(Buffer),
@@ -209,6 +235,281 @@ describe('StorageService', () => {
       )
     })
   })
+  describe('upload folder and file name', () => {
+    const stored = { id: 'stored-1' }
+    beforeEach(() => {
+      mockStorageProvider.upload.mockImplementation(async (_buffer: Buffer, options: any) => ({
+        provider: 'local',
+        providerFileId: `${options.folder}/${options.filename}`,
+        folder: options.folder,
+        filename: options.filename,
+        mimeType: options.mimeType,
+        size: 12,
+        url: 'http://localhost/uploads/x',
+      }))
+      mockPrisma.storedFile.create.mockResolvedValue(stored)
+    })
+
+    it('stores a client upload under the caller own folder when no folder is given', async () => {
+      await service.uploadUserFile(upload('photo.png', PNG_BYTES), 'user-123')
+      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.objectContaining({ folder: 'user_files/user-123' }),
+      )
+    })
+
+    it('nests a client folder below the caller own folder', async () => {
+      await service.uploadUserFile(upload('photo.png', PNG_BYTES), 'user-123', 'reports/2026')
+      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.objectContaining({ folder: 'user_files/user-123/reports/2026' }),
+      )
+      expect(mockPrisma.storedFile.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ folder: 'user_files/user-123/reports/2026' }),
+        }),
+      )
+    })
+
+    it.each([
+      '../../web/build/client',
+      '..',
+      'a/../b',
+      '/etc',
+      'a//b',
+      'a/',
+      String.raw`a\b`,
+      'a\0b',
+      'a b',
+      'a.b',
+      '%2e%2e',
+      'a/b/c/d/e',
+      'x'.repeat(65),
+      `${'a'.repeat(64)}/${'b'.repeat(64)}`,
+    ])('refuses the client folder %j and stores nothing', async folder => {
+      await expect(
+        service.uploadUserFile(upload('photo.png', PNG_BYTES), 'user-123', folder),
+      ).rejects.toThrow(BadRequestException)
+      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+      expect(mockPrisma.storedFile.create).not.toHaveBeenCalled()
+    })
+
+    it('accepts a client folder at the limits: four segments, 128 characters', async () => {
+      const folder = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32), 'd'.repeat(29)].join('/')
+      expect(folder).toHaveLength(128)
+      await service.uploadUserFile(
+        upload('photo.png', PNG_BYTES),
+        '3f2b1c9e-8a7d-4e6f-9b1a-2c3d4e5f6a7b',
+        folder,
+      )
+      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.objectContaining({
+          folder: `user_files/3f2b1c9e-8a7d-4e6f-9b1a-2c3d4e5f6a7b/${folder}`,
+        }),
+      )
+    })
+
+    it.each(['../other-user', 'a/b', 'has space', '', ''.padEnd(65, 'x')])(
+      'refuses an upload for the user id %j, which is not a safe path segment',
+      async userId => {
+        await expect(
+          service.uploadUserFile(upload('photo.png', PNG_BYTES), userId),
+        ).rejects.toThrow(BadRequestException)
+        expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+      },
+    )
+
+    it('refuses a logo for an organization id that is not a safe path segment', async () => {
+      mockPrisma.organizationMember.findFirst.mockResolvedValue({ role: { name: 'Owner' } })
+      mockPrisma.organization.findUnique.mockResolvedValue({ logoId: null })
+      await expect(
+        service.uploadOrganizationLogo(upload('logo.png', PNG_BYTES), 'user-123', 'org/other'),
+      ).rejects.toThrow(BadRequestException)
+      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+    })
+
+    it('refuses an avatar for a user id that is not a single safe path segment', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ avatarId: null })
+      await expect(
+        service.uploadUserAvatar(upload('a.png', PNG_BYTES), 'user/other'),
+      ).rejects.toThrow(BadRequestException)
+      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+    })
+
+    it('answers a path the provider refuses with a plain 400', async () => {
+      mockStorageProvider.upload.mockRejectedValue(
+        new UnsafeStoragePathError('Storage path leaves the storage root through a link'),
+      )
+      const attempt = service.uploadFile(upload('photo.png', PNG_BYTES), 'user-123', {
+        folder: 'reports',
+      })
+      await expect(attempt).rejects.toThrow(BadRequestException)
+      await expect(attempt).rejects.toThrow('Invalid folder')
+      expect(mockPrisma.storedFile.create).not.toHaveBeenCalled()
+    })
+
+    it('passes any other provider failure through unchanged', async () => {
+      const failure = new Error('bucket unavailable')
+      mockStorageProvider.upload.mockRejectedValue(failure)
+      await expect(service.uploadFile(upload('photo.png', PNG_BYTES), 'user-123')).rejects.toBe(
+        failure,
+      )
+    })
+
+    it('holds a server-side folder to the same allowlist', async () => {
+      await expect(
+        service.uploadFile(upload('photo.png', PNG_BYTES), 'user-123', { folder: '../outside' }),
+      ).rejects.toThrow(BadRequestException)
+      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+    })
+
+    it('rebuilds the stored name: no directory part, and the extension of the detected type', async () => {
+      await service.uploadFile(upload('../../evil dir/my photo.html', PNG_BYTES), 'user-123')
+      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.objectContaining({ filename: 'my_photo.png', mimeType: 'image/png' }),
+      )
+      expect(mockPrisma.storedFile.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ originalName: 'my photo.html' }),
+        }),
+      )
+    })
+
+    it('keeps the original name as a bounded label without control characters', async () => {
+      await service.uploadFile(upload(`a\u0000b\n${'x'.repeat(400)}.png`, PNG_BYTES), 'user-123')
+      const { originalName } = mockPrisma.storedFile.create.mock.calls[0][0].data
+      expect(originalName.startsWith('abxxx')).toBe(true)
+      expect(originalName).toHaveLength(255)
+    })
+
+    it('names a file with no usable name "file"', async () => {
+      await service.uploadFile(upload('', PNG_BYTES), 'user-123')
+      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.objectContaining({ filename: 'file.png' }),
+      )
+      expect(mockPrisma.storedFile.create.mock.calls[0][0].data.originalName).toBe('file')
+    })
+  })
+
+  describe('upload type validation', () => {
+    const html = '<!doctype html><script>alert(1)</script>'
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+
+    beforeEach(() => {
+      mockStorageProvider.upload.mockResolvedValue({
+        provider: 'local',
+        providerFileId: 'x',
+        filename: 'x',
+        mimeType: 'x',
+        size: 1,
+        url: 'x',
+      })
+      mockPrisma.storedFile.create.mockResolvedValue({ id: 'stored-1' })
+      mockPrisma.user.findUnique.mockResolvedValue({ avatarId: null })
+      mockPrisma.user.update.mockResolvedValue({})
+      mockPrisma.organization.findUnique.mockResolvedValue({ logoId: null })
+      mockPrisma.organization.update.mockResolvedValue({})
+      mockPrisma.organizationMember.findFirst.mockResolvedValue({ role: { name: 'Owner' } })
+    })
+
+    it.each([
+      ['an HTML file declared as an image', 'a.png', html, 'image/png'],
+      ['an HTML file', 'a.html', html, 'text/html'],
+      ['an SVG file', 'a.svg', svg, 'image/svg+xml'],
+      ['an empty file', 'a.png', '', 'image/png'],
+    ])('refuses %s as a general upload', async (_label, filename, content, mimetype) => {
+      await expect(
+        service.uploadFile(upload(filename, content, mimetype), 'user-123'),
+      ).rejects.toThrow(BadRequestException)
+      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+      expect(mockPrisma.storedFile.create).not.toHaveBeenCalled()
+    })
+
+    it('refuses a non-image avatar and leaves the current avatar alone', async () => {
+      await expect(
+        service.uploadUserAvatar(upload('a.html', html, 'image/png'), 'user-123'),
+      ).rejects.toThrow(BadRequestException)
+      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+      expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    })
+
+    it('refuses a non-image organization logo', async () => {
+      await expect(
+        service.uploadOrganizationLogo(upload('a.svg', svg, 'image/png'), 'user-123', 'org-123'),
+      ).rejects.toThrow(BadRequestException)
+      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+      expect(mockPrisma.organization.update).not.toHaveBeenCalled()
+    })
+
+    it('ignores the declared MIME type: the stored type is the detected one', async () => {
+      await service.uploadFile(upload('a.gif', JPEG_BYTES, 'text/html'), 'user-123')
+      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.objectContaining({ filename: 'a.jpg', mimeType: 'image/jpeg' }),
+      )
+    })
+
+    it('allows only images by default', async () => {
+      await expect(service.uploadFile(upload('a.pdf', PDF_BYTES), 'user-123')).rejects.toThrow(
+        /Allowed types: png, jpeg, gif, webp, avif/,
+      )
+    })
+
+    it('STORAGE_ALLOWED_UPLOAD_TYPES widens general uploads but never avatars', async () => {
+      configValues['STORAGE_ALLOWED_UPLOAD_TYPES'] = 'png, JPG ,pdf'
+      service = await compile()
+
+      await service.uploadFile(upload('a.pdf', PDF_BYTES), 'user-123')
+      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.objectContaining({ filename: 'a.pdf', mimeType: 'application/pdf' }),
+      )
+
+      await expect(
+        service.uploadUserAvatar(upload('a.pdf', PDF_BYTES), 'user-123'),
+      ).rejects.toThrow(BadRequestException)
+    })
+
+    it('stores markup named .txt as plain text when txt is allowed, and never as HTML', async () => {
+      configValues['STORAGE_ALLOWED_UPLOAD_TYPES'] = 'txt'
+      service = await compile()
+
+      await service.uploadFile(upload('page.txt', html, 'text/html'), 'user-123')
+      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.objectContaining({ filename: 'page.txt', mimeType: 'text/plain; charset=utf-8' }),
+      )
+
+      mockStorageProvider.upload.mockClear()
+      await expect(
+        service.uploadFile(upload('page.html', html, 'text/plain'), 'user-123'),
+      ).rejects.toThrow(BadRequestException)
+      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
+    })
+
+    it('a blank STORAGE_ALLOWED_UPLOAD_TYPES means the default', async () => {
+      configValues['STORAGE_ALLOWED_UPLOAD_TYPES'] = '  '
+      service = await compile()
+      await expect(service.uploadFile(upload('a.pdf', PDF_BYTES), 'user-123')).rejects.toThrow(
+        BadRequestException,
+      )
+      await expect(
+        service.uploadFile(upload('a.png', PNG_BYTES), 'user-123'),
+      ).resolves.toBeDefined()
+    })
+
+    it.each(['svg', 'html', 'png,exe'])(
+      'refuses to start with STORAGE_ALLOWED_UPLOAD_TYPES=%s',
+      async value => {
+        configValues['STORAGE_ALLOWED_UPLOAD_TYPES'] = value
+        await expect(compile()).rejects.toThrow(/Unknown upload type/)
+      },
+    )
+  })
+
   describe('uploadUserAvatar', () => {
     it('should upload user avatar to avatars folder', async () => {
       const mockFileUpload = {
@@ -216,7 +517,7 @@ describe('StorageService', () => {
         mimetype: 'image/jpeg',
         createReadStream: () => {
           const stream = new Readable()
-          stream.push(Buffer.from('avatar'))
+          stream.push(JPEG_BYTES)
           stream.push(null)
           return stream
         },
@@ -259,7 +560,7 @@ describe('StorageService', () => {
         mimetype: 'image/png',
         createReadStream: () => {
           const stream = new Readable()
-          stream.push(Buffer.from('logo'))
+          stream.push(PNG_BYTES)
           stream.push(null)
           return stream
         },
@@ -563,7 +864,7 @@ describe('StorageService', () => {
         mimetype: 'image/jpeg',
         createReadStream: () => {
           const stream = new Readable()
-          stream.push(Buffer.from('test'))
+          stream.push(JPEG_BYTES)
           stream.push(null)
           return stream
         },
@@ -589,7 +890,7 @@ describe('StorageService', () => {
         mimetype: 'image/jpeg',
         createReadStream: () => {
           const stream = new Readable()
-          stream.push(Buffer.from('test'))
+          stream.push(JPEG_BYTES)
           stream.push(null)
           return stream
         },
