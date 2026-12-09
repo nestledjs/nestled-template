@@ -276,6 +276,7 @@ why: >
     attempts" (this includes wrong current passwords on Change Password).
 
 affectedPaths:
+  - apps/web/tests/components/TransferOwnershipModal.spec.tsx
   - libs/api/custom/src/lib/plugins/auth/auth.service.ts
   - libs/api/custom/src/lib/plugins/auth/auth.resolver.ts
   - libs/api/custom/src/lib/plugins/auth/two-factor-attempts.ts
@@ -285,7 +286,7 @@ affectedPaths:
   - libs/api/custom/src/lib/plugins/auth/dto/index.ts
   - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.resolver.ts
   - libs/api/custom/src/lib/plugins/api-tokens/api-tokens.resolver.spec.ts
-    - libs/api/custom/src/lib/default/organization/organization.resolver.ts
+  - libs/api/custom/src/lib/default/organization/organization.resolver.ts
   - libs/api/custom/src/lib/default/organization/organization.service.ts
   - libs/api/custom/src/lib/default/organization/organization.service.spec.ts
   - libs/api/custom/src/lib/plugins/auth/signed-in-session.ts
@@ -321,7 +322,7 @@ affectedPaths:
   - libs/shared/sdk/src/graphql/auth/auth-fragments.graphql
   - libs/shared/sdk/src/graphql/auth/auth-mutations.graphql
   - libs/shared/sdk/src/graphql/auth/account-management.graphql
-    - libs/shared/sdk/src/graphql/api-token/api-token-mutations.graphql
+  - libs/shared/sdk/src/graphql/api-token/api-token-mutations.graphql
   - libs/shared/sdk/src/graphql/organization/organization-mutations.graphql
   - libs/shared/sdk/src/generated/graphql.ts
   - api-schema.graphql
@@ -335,7 +336,7 @@ affectedPaths:
   - apps/web/app/routes/settings/api-tokens.tsx
   - apps/web/app/routes/settings/ai.tsx
   - apps/web/app/routes/settings/_mcp-shared.tsx
-    - apps/web/app/routes/settings/_shared-sections.tsx
+  - apps/web/app/routes/settings/_shared-sections.tsx
   - apps/web/app/routes/settings/_admin-data-token.tsx
   - apps/web/app/routes/settings/members.tsx
   - apps/web/tests/routes/admin-data-token-card.spec.tsx
