@@ -22,6 +22,11 @@ export const DEFAULT_TRUST_PROXY_HOPS = 1
  * @returns {number}
  */
 export function trustProxyHops(value) {
-  const parsed = Number.parseInt(value?.trim() ?? '', 10)
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_TRUST_PROXY_HOPS
+  // The whole value must be a non-negative integer: parseInt alone would read '0.5' or '0foo' as 0
+  // and switch proxy trust off, which makes every same-origin action behind the proxy answer 400.
+  // A digit-only value too large to be a safe integer (it would parse as Infinity) also falls back.
+  const trimmed = value?.trim() ?? ''
+  if (!/^\d+$/.test(trimmed)) return DEFAULT_TRUST_PROXY_HOPS
+  const hops = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(hops) ? hops : DEFAULT_TRUST_PROXY_HOPS
 }

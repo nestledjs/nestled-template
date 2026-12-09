@@ -6,8 +6,10 @@ const SECRET_KEYS = [
   /(api|private|encryption|signing|hmac)[-_]?key/i,
 ]
 
-// `scheme://user:password@host...`: the password part of a connection URL under any key.
-const URL_CREDENTIALS = /^([a-z][a-z0-9+.-]*:\/\/[^:/?#@\s]*):[^@/?#\s]*@/i
+// `scheme://user:password@host...`: the password part of a connection URL under any key. The
+// password runs to the last `@` before the path, so an unencoded `@` in it, or an email address
+// as the user name, is masked too.
+const URL_CREDENTIALS = /^(\s*[a-z][a-z0-9+.-]*:\/\/[^:/?#\s]*):[^/?#\s]*@/i
 
 /**
  * A copy of a config object safe to log. Every string or object under a secret-looking key (at any
