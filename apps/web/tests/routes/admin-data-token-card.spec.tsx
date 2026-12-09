@@ -28,11 +28,15 @@ describe('AdminDataTokenCard', () => {
     render(<AdminDataTokenCard />)
 
     await userEvent.type(screen.getByLabelText('Name'), 'Claude admin')
+    await userEvent.type(screen.getByLabelText(/Current password/), 'my-password')
     await userEvent.click(screen.getByRole('button', { name: 'Create admin token' }))
 
     expect(mockMint).toHaveBeenCalledWith(
       expect.objectContaining({
-        variables: { input: { name: 'Claude admin', write: false, expiresInDays: 30 } },
+        variables: {
+          input: { name: 'Claude admin', write: false, expiresInDays: 30 },
+          confirmation: { currentPassword: 'my-password' },
+        },
       }),
     )
     await waitFor(() => expect(screen.getByText(/Token Created: Claude admin/)).toBeTruthy())
@@ -44,6 +48,7 @@ describe('AdminDataTokenCard', () => {
     render(<AdminDataTokenCard />)
 
     await userEvent.type(screen.getByLabelText('Name'), 'writer')
+    await userEvent.type(screen.getByLabelText(/Current password/), 'my-password')
     await userEvent.selectOptions(screen.getByLabelText('Access'), 'write')
     const days = screen.getByLabelText('Days')
     await userEvent.clear(days)
@@ -53,7 +58,10 @@ describe('AdminDataTokenCard', () => {
 
     expect(mockMint).toHaveBeenCalledWith(
       expect.objectContaining({
-        variables: { input: { name: 'writer', write: true, expiresInDays: 90 } },
+        variables: {
+          input: { name: 'writer', write: true, expiresInDays: 90 },
+          confirmation: { currentPassword: 'my-password' },
+        },
       }),
     )
   })
@@ -65,10 +73,36 @@ describe('AdminDataTokenCard', () => {
     render(<AdminDataTokenCard />)
 
     await userEvent.type(screen.getByLabelText('Name'), 'x')
+    await userEvent.type(screen.getByLabelText(/Current password/), 'my-password')
     await userEvent.click(screen.getByRole('button', { name: 'Create admin token' }))
 
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/superadmin/))
     expect(document.body.textContent).not.toContain('Bearer')
+  })
+
+  it('asks for the current password before calling the API', async () => {
+    render(<AdminDataTokenCard />)
+
+    await userEvent.type(screen.getByLabelText('Name'), 'Claude admin')
+    await userEvent.click(screen.getByRole('button', { name: 'Create admin token' }))
+
+    expect(mockMint).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toMatch(/current password/)
+  })
+
+  it('confirms an account with no password with the mailed code', async () => {
+    mockMint.mockResolvedValue({ data: { mintAdminDataToken: { token: 'ef'.repeat(32) } } })
+    render(<AdminDataTokenCard hasPassword={false} />)
+
+    await userEvent.type(screen.getByLabelText('Name'), 'Claude admin')
+    await userEvent.click(screen.getByRole('button', { name: 'Create admin token' }))
+    expect(mockMint).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toMatch(/confirmation code/)
+
+    await userEvent.type(screen.getByLabelText(/Confirmation code/), '482913')
+    await userEvent.click(screen.getByRole('button', { name: 'Create admin token' }))
+
+    expect(mockMint.mock.calls[0][0].variables.confirmation).toEqual({ emailCode: '482913' })
   })
 
   it('refuses a blank name without calling the API', async () => {

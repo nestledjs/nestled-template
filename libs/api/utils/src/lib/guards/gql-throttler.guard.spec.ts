@@ -137,3 +137,61 @@ describe('GqlUserThrottlerGuard', () => {
     )
   })
 })
+
+describe('loginThrottleSubject', () => {
+  const { loginThrottleSubject, loginThrottleTracker } =
+    jest.requireActual<typeof import('./gql-throttler.guard')>('./gql-throttler.guard')
+
+  const withArgs = (args: Record<string, unknown>) =>
+    gqlCreate.mockReturnValue({ getArgs: () => args } as any)
+
+  /** A token-shaped string whose (unsigned) payload is `payload`. */
+  const tokenWith = (payload: unknown) =>
+    `header.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.signature`
+
+  it('keys the 2FA step by the account its hand-off token names', () => {
+    withArgs({ tempToken: tokenWith({ userId: 'user-7', temp2FA: true }), code: '123456' })
+
+    expect(loginThrottleSubject({}, {} as ExecutionContext)).toBe('user:user-7')
+    expect(loginThrottleTracker({ ip: '203.0.113.5' }, {} as ExecutionContext)).toBe(
+      '203.0.113.5|user:user-7',
+    )
+  })
+
+  it('gives every sign-in of one account the same key: a new token is not a new bucket', () => {
+    withArgs({ tempToken: tokenWith({ userId: 'user-7', iat: 1 }) })
+    const first = loginThrottleSubject({}, {} as ExecutionContext)
+    withArgs({ tempToken: tokenWith({ userId: 'user-7', iat: 2 }) })
+
+    expect(loginThrottleSubject({}, {} as ExecutionContext)).toBe(first)
+  })
+
+  it.each([
+    ['not a token', 'garbage'],
+    ['a payload that is not JSON', 'a.!!!.c'],
+    ['a payload without a user', tokenWith({ temp2FA: true })],
+    ['a user that is not a string', tokenWith({ userId: { $ne: null } })],
+    ['a null payload', tokenWith(null)],
+  ])('puts %s in one shared bucket per address', (_name, tempToken) => {
+    withArgs({ tempToken })
+
+    expect(loginThrottleSubject({}, {} as ExecutionContext)).toBe('user:unknown')
+  })
+
+  it('bounds the key length whatever the token claims', () => {
+    withArgs({ tempToken: tokenWith({ userId: 'x'.repeat(5000) }) })
+
+    expect(loginThrottleSubject({}, {} as ExecutionContext)).toHaveLength('user:'.length + 64)
+  })
+
+  it('still prefers the address an operation names, then falls back to the signed-in user', () => {
+    withArgs({ input: { email: ' Ada@Example.com ' }, tempToken: tokenWith({ userId: 'user-7' }) })
+    expect(loginThrottleSubject({}, {} as ExecutionContext)).toBe('email:ada@example.com')
+
+    withArgs({})
+    expect(loginThrottleSubject({ user: { id: 'user-9' } }, {} as ExecutionContext)).toBe(
+      'user:user-9',
+    )
+    expect(loginThrottleSubject({}, {} as ExecutionContext)).toBeNull()
+  })
+})

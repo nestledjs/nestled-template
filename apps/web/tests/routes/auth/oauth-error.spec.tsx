@@ -32,10 +32,13 @@ describe('OAuth error page', () => {
     it.each([
       ['email_not_verified', 'verify your email'],
       ['account_not_verified', 'has not been verified'],
+      ['account_not_verified', 'Forgot your password?'],
+      ['account_not_verified', 'verify the address from there'],
       ['signup_disabled', 'invitation only'],
       ['email_not_accepted', 'cannot be used'],
       ['too_many_attempts', 'Too many'],
       ['account_disabled', 'deactivated'],
+      ['invalid_state', 'not started in this browser'],
     ])('explains the sign-in refusal %s', (code, expected) => {
       expect(resolveErrorMessage(code)).toContain(expected)
     })

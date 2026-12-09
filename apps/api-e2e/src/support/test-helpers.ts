@@ -155,6 +155,14 @@ export class TestHelpers {
     return token
   }
 
+  /**
+   * The token of an invitation, read from the database: the API never returns it (the invitee gets
+   * it in the mailed link), so a test that plays the invitee looks it up by the invitation's id.
+   */
+  static invitationTokenFor(invitationId: string): string {
+    return sql(`SELECT token FROM "Invite" WHERE id = :'id'`, { id: invitationId })
+  }
+
   static async loginUser(email: string, password = 'TestPassword123!'): Promise<TestUser> {
     const loginMutation = `
       mutation Login($input: LoginInput!) {

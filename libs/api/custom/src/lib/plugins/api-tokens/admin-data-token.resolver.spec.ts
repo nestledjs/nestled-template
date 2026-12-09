@@ -6,6 +6,7 @@ import {
   AUTH_LEVEL_KEY,
   GqlAuthAdminGuard,
 } from '@nestled-template/api/utils'
+import { AccountConfirmationGuard } from '../auth/account-confirmation.guard'
 import { AdminDataTokenResolver } from './admin-data-token.resolver'
 
 describe('AdminDataTokenResolver', () => {
@@ -17,7 +18,9 @@ describe('AdminDataTokenResolver', () => {
   const config = {
     get: jest.fn((key: string) => (key === 'apiUrl' ? 'https://api.example.com' : undefined)),
   }
-  const resolver = new AdminDataTokenResolver(service as never, config as never)
+  const sendAccountSecurityNotice = jest.fn().mockResolvedValue(undefined)
+  const moduleRef = { get: jest.fn().mockReturnValue({ sendAccountSecurityNotice }) }
+  const resolver = new AdminDataTokenResolver(service as never, config as never, moduleRef as never)
   const superadmin = { id: 'admin-1', isSuperAdmin: true, authGeneration: 5 } as never
   const context = (req: Record<string, unknown> = {}) =>
     ({
@@ -31,6 +34,7 @@ describe('AdminDataTokenResolver', () => {
 
   beforeEach(() => {
     service.mintAdminDataToken.mockClear()
+    sendAccountSecurityNotice.mockClear()
     service.adminRevokeApiToken.mockClear()
     service.listApiTokens.mockClear()
   })
@@ -61,6 +65,32 @@ describe('AdminDataTokenResolver', () => {
       5,
       'https://api.example.com/api/mcp',
     )
+  })
+
+  it('asks the superadmin to confirm their account, after every other guard', () => {
+    const guards = Reflect.getMetadata(
+      GUARDS_METADATA,
+      AdminDataTokenResolver.prototype.mintAdminDataToken,
+    ) as unknown[]
+
+    expect(guards[guards.length - 1]).toBe(AccountConfirmationGuard)
+  })
+
+  it("tells the superadmin's address that a token was minted", async () => {
+    await resolver.mintAdminDataToken(superadmin, context(), { name: 'Claude' })
+
+    expect(sendAccountSecurityNotice).toHaveBeenCalledWith(
+      'admin-1',
+      'An admin data token was created with your account',
+      expect.stringContaining('revoke the token'),
+    )
+  })
+
+  it('mails no notice when no token was minted', async () => {
+    await expect(
+      resolver.mintAdminDataToken(superadmin, context({ apiTokenId: 'token-1' }), { name: 'x' }),
+    ).rejects.toThrow(ForbiddenException)
+    expect(sendAccountSecurityNotice).not.toHaveBeenCalled()
   })
 
   it('refuses a request authenticated with an API token', async () => {

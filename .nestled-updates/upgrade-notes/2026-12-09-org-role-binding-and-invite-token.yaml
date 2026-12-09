@@ -1,0 +1,251 @@
+id: 2026-12-09-org-role-binding-and-invite-token
+title: >-
+  Organization role assignment is bound to the organization, the invitation token is never
+  returned by the API, member lists return a colleague profile only, and membership changes are
+  atomic
+priority: high
+area: auth
+type: security
+delivery: code-patch
+# Both edit files this note edits (generated CRUD/SDK and schema.prisma; auth.service and the
+# data-access service), and this note's changes sit on top of theirs.
+applyAfter:
+  - 2026-12-09-upload-path-and-type-validation
+  - 2026-12-09-refuse-placeholder-secrets-and-redact-logs
+
+intent: >
+  Fixes to organization membership, in the organization module
+  (libs/api/custom/src/lib/default/organization), one shared helper
+  (libs/api/custom/src/lib/shared/organization-role.ts), the generic list filter
+  (libs/api/core/data-access) and one migration. Operators: read the "OPERATOR STEP" agent hints
+  before closing this note.
+
+  1. Role assignment is bound to the organization. Every path that puts a role on a member or on
+  an invitation goes through `OrganizationService.assertCanAssignRole`: `addOrganizationMember`
+  (which had no role check), `updateOrganizationMemberRole`, `createOrganizationInvitation` and
+  `resendOrganizationInvitation`. The role is looked up with `{ id, organizationId }`
+  (`findOrganizationRole`) and an id that is not one of this organization's roles is refused with
+  "Role not found in this organization"; before, an unknown id was accepted. Only an owner may
+  assign the Owner role. Any other role is checked against the caller's own permissions with the
+  existing `assertOrganizationGrantCeiling`, the rule role editing already used: nobody assigns a
+  role holding a permission they lack. `acceptOrganizationInvitation` and `registerWithInvitation`
+  (libs/api/custom/src/lib/plugins/auth/auth.service.ts) refuse an invitation whose role is not a
+  role of the invitation's organization; registration checks before the account is created. "Is an
+  owner" now means the membership's role is this organization's own Owner role
+  (`isOrganizationOwnerRole`: name and organizationId), not any role called Owner.
+
+  2. The invitation token never leaves the API. `Invite.token` is `/// @graphqlOmit` in
+  schema.prisma, so the regenerated model, CRUD inputs, filters, admin SDK documents and
+  DATABASE_MODELS (the data browser and the MCP admin data tools read that catalog) no longer
+  carry it. `getOrganizationInvitations` uses an explicit `select` without it.
+  `createOrganizationInvitation` still returns `String!`, but the value is now the invitation id
+  (usable with resend and cancel), not the token. The link is only in the invitation email, which
+  is unchanged. The column has a database default (a random 64-hex value), so the generic
+  superadmin `createInvite`, whose input can no longer carry a token, still creates a row: with a
+  token nobody was shown.
+
+  3. Generic lists cannot search a column the API does not return.
+  `ApiCoreDataAccessService.filter()` turned every `searchFields` name into a `contains` filter.
+  When there is a search term it now answers 400 "searchFields names a field that cannot be
+  searched" for a name DATABASE_MODELS (generated without `@graphqlOmit` fields) does not have: an
+  omitted column or an unknown name. A readable field that is not a text column (a Boolean, a
+  date, a relation) is left out of the search, not refused; without a search term the names are
+  not looked at. The lists are the union across models, like the existing `orderBy` one, because
+  the generated callers do not pass their model; the spec fails if schema.prisma ever gives an
+  omitted column the name of a readable one. The data browser's list page
+  (libs/data-browser, for apps that carry its source) offers only single text columns as search
+  fields and rewrites a stored selection that names anything else.
+
+  4. Member lists return a colleague profile. `getOrganizationMembers` (the
+  `userOrganizationMembers` query and the `Organization.members` field) and the `inviter` of
+  `organizationInvitations` select only `ORGANIZATION_MEMBER_USER_SELECT`: id, firstName,
+  lastName, displayName, avatar (id, url, publicUrl, filename, mimeType, createdAt) and the
+  primary email (id, email, primary). The GraphQL type is still `User`, so a client that asks for
+  another field there gets null for a nullable field and an error for a non-null one
+  (`isSuperAdmin`, `twoFactorEnabled`, `twoFactorMethod`, `failedLoginCount`, `isActive`,
+  `emailValidated`, `createdAt`, `updatedAt`, `emails.verified`, ...).
+  `User.emailVerificationPending` is now nullable and answers null when the parent did not load
+  `accountVerifiedAt` (it answered false). The template's `OrganizationMemberList` fragment no
+  longer asks for `emails.verified`. The superadmin CRUD views are unchanged.
+
+  5. Membership changes are atomic. `lockOrganizationMemberships(tx, organizationId, userIds)`
+  locks the accounts (in id order) and then the organization row, `FOR NO KEY UPDATE`. Add member,
+  accept invitation, register with invitation, remove member, change role and both ownership
+  transfer implementations (the organization service's and the auth service's) take it first and
+  read memberships again inside the transaction. Adding and accepting check-and-insert under the
+  lock, and an invitation is claimed with a compare-and-set on `status = 'PENDING'`, so a double
+  submit ends with one membership. Remove and change role act on every row the user has in the
+  organization. A transfer re-checks ownership under the lock; the organization service's transfer
+  gives the previous owner the Admin role (or Member) when the new owner held a role that is not
+  one of this organization. No unique index on (organizationId, userId) is added: it would fail
+  on a database that already holds duplicates.
+
+  6. Migration 20261209120000_organization_role_binding (triggers and one column default; no data
+  is changed; safe to run again). `OrganizationMember` and `Invite`: an insert or a change of
+  roleId/organizationId is rejected when the role does not belong to the row's organization.
+  `TeamMember`: the role must belong to the team's organization. `Role`: a role that members,
+  invitations or team members use cannot move to another organization (clearing its organization,
+  as deleting the organization does, is allowed). `Team`: a team with members cannot move to
+  another organization. The binding checks share-lock the role (and the team) they read, so a
+  concurrent move cannot pass between the check and the write. `Invite.token` gets its default.
+  `registerWithInvitation` removes the account it just created when the invitation can no longer
+  be used, and it and the auth-service ownership transfer retry a write conflict (P2034) like the
+  organization service does (`retryMembershipTransaction` in shared/organization-role.ts).
+
+  7. The members page offers only the roles the signed-in member may grant
+  (apps/web/app/routes/settings/members.tsx `getAssignableRoles`), from data already on the page.
+
+why: >
+  A role id was never tied to the organization it was assigned in, one path assigned roles with no
+  check at all, and "owner" was decided by the role's name, so a member allowed to invite could
+  end up granting more than they held. The invitation token is the secret that lets its holder
+  join with the invited role, and before this release it was a readable field of every pending
+  invitation for members who may list invitations, and searchable through the generic lists.
+  Member lists returned each colleague's whole account row, including how the account is
+  secured. Membership writes checked and then inserted without a lock, so two requests at once
+  could leave a user with two memberships, or an organization with two owners or none.
+
+affectedPaths:
+  - libs/api/prisma/src/lib/schemas/schema.prisma
+  - libs/api/prisma/src/lib/migrations/20261209120000_organization_role_binding/migration.sql
+  - libs/api/core/data-access/src/lib/api-core-data-access.service.ts
+  - libs/api/core/data-access/src/lib/api-core-data-access.service.spec.ts
+  - libs/data-browser/src/lib/pages/AdminDataListPage.tsx
+  - libs/data-browser/src/lib/pages/AdminDataPages.spec.tsx
+  - libs/api/custom/src/lib/shared/organization-role.ts
+  - libs/api/custom/src/lib/shared/organization-role.spec.ts
+  - libs/api/custom/src/lib/default/organization/organization.service.ts
+  - libs/api/custom/src/lib/default/organization/organization.service.spec.ts
+  - libs/api/custom/src/lib/default/organization/organization.resolver.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.service.ts
+  - libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts
+  - libs/api/custom/src/lib/plugins/auth/user-extension.resolver.spec.ts
+  - libs/shared/sdk/src/graphql/organization-member/organization-member-fragments.graphql
+  - libs/shared/sdk/src/__admin/invite/invite-fragments.graphql
+  - libs/shared/sdk/src/generated/graphql.ts
+  - libs/shared/sdk/src/lib/database-models.ts
+  - libs/api/core/models/src/lib/models/models.ts
+  - libs/api/generated-crud/data-access/src/lib/database-models.ts
+  - libs/api/generated-crud/data-access/src/lib/dto/index.ts
+  - api-schema.graphql
+  - apps/web/app/routes/settings/members.tsx
+  - apps/web/tests/routes/settings/members.spec.tsx
+  - apps/api-e2e/src/security/organization-role-binding.spec.ts
+  - apps/api-e2e/src/security/permissions.spec.ts
+  - apps/api-e2e/src/auth/defaults-and-invitations.spec.ts
+  - apps/api-e2e/src/support/test-helpers.ts
+
+skipIf:
+  - >-
+    The app has no organizations or invitations (a single-user product that removed the
+    organization module): the organization parts are `not-applicable`, but still take part 3 (the
+    `searchFields` allow-list in libs/api/core/data-access), which protects every generated list.
+
+agentHints:
+  - >-
+    OPERATOR STEP 1, pending invitations (a decision for the operator, not done by the migration):
+    every invitation that was pending before this release has a token that members allowed to
+    list invitations could read. Unless only fully trusted staff could ever list invitations,
+    replace or cancel them. Replace the tokens (old links stop working; each invitee needs
+    "Resend" from the members page, which mails a new link):
+    `UPDATE "Invite" SET token = replace(gen_random_uuid()::text || gen_random_uuid()::text, '-',
+    ''), "updatedAt" = now() WHERE status = 'PENDING';`
+    Or cancel them (each invitee must be invited again):
+    `UPDATE "Invite" SET status = 'DECLINED', "updatedAt" = now() WHERE status = 'PENDING';`
+  - >-
+    OPERATOR STEP 2, review past Owner grants: list every recorded ownership transfer and every
+    recorded assignment of an Owner role, with the role's organization and the role the actor
+    holds today, and check each one was meant (an Owner role granted by someone who is not an
+    owner, or a role whose organization differs from the row's organization, was not). A row with
+    a role_id and no role_name used a role that was deleted since, so it cannot be shown whether
+    it was an Owner role; review those too:
+    `SELECT a."createdAt", a.action, a."organizationId", a."userId" AS actor, a."entityId",
+    a.changes->>'newOwnerUserId' AS new_owner, COALESCE(a.changes->'roleId'->>'after',
+    a.changes->>'roleId') AS role_id, r.name AS role_name, r."organizationId" AS
+    role_organization, actor_role.name AS actor_role_now FROM "AuditLog" a LEFT JOIN "Role" r ON
+    r.id = COALESCE(a.changes->'roleId'->>'after', a.changes->>'roleId') LEFT JOIN
+    "OrganizationMember" actor_member ON actor_member."userId" = a."userId" AND
+    actor_member."organizationId" = a."organizationId" LEFT JOIN "Role" actor_role ON
+    actor_role.id = actor_member."roleId" WHERE a.action = 'ORGANIZATION_OWNERSHIP_TRANSFERRED'
+    OR (a.action IN ('ORGANIZATION_MEMBER_ADDED', 'ORGANIZATION_MEMBER_ROLE_UPDATED',
+    'ORGANIZATION_INVITATION_CREATED', 'ORGANIZATION_INVITATION_ACCEPTED',
+    'USER_REGISTERED_WITH_INVITATION') AND (r.name = 'Owner' OR r.id IS NULL)) ORDER BY
+    a."createdAt";`
+    Audit rows are written best-effort, so also compare each organization's current owners with
+    who should own it.
+  - >-
+    OPERATOR STEP 3, pending Owner invitations: `SELECT i.id, i."organizationId", i.email,
+    i."inviterId", i."createdAt" FROM "Invite" i JOIN "Role" r ON r.id = i."roleId" WHERE
+    i.status = 'PENDING' AND r.name = 'Owner';` Cancel any that an owner did not send.
+  - >-
+    OPERATOR STEP 4, rows that already break the binding (the triggers check new and changed rows
+    only; zero rows is the normal result). Memberships:
+    `SELECT m.id, m."organizationId", m."userId", m."roleId" FROM "OrganizationMember" m JOIN
+    "Role" r ON r.id = m."roleId" WHERE r."organizationId" IS DISTINCT FROM m."organizationId";`
+    Invitations:
+    `SELECT i.id, i."organizationId", i.email, i."roleId" FROM "Invite" i JOIN "Role" r ON r.id =
+    i."roleId" WHERE r."organizationId" IS DISTINCT FROM i."organizationId";`
+    Team members:
+    `SELECT tm.id, tm."teamId", tm."userId", tm."roleId" FROM "TeamMember" tm JOIN "Team" t ON
+    t.id = tm."teamId" JOIN "Role" r ON r.id = tm."roleId" WHERE r."organizationId" IS DISTINCT
+    FROM t."organizationId";`
+    A membership found here still grants the permissions of another organization's role until its
+    roleId is corrected (it no longer counts as an owner); such an invitation can no longer be
+    accepted or resent.
+  - >-
+    OPERATOR STEP 5, duplicated memberships (a double submit could create them before this
+    release): `SELECT "organizationId", "userId", count(*) FROM "OrganizationMember" GROUP BY 1, 2
+    HAVING count(*) > 1;` Remove and change role now act on every row, so nothing is stranded,
+    but delete the extra rows, keeping the one with the intended role. A project that wants the
+    database to enforce it can add a unique index on ("organizationId", "userId") once this
+    returns nothing.
+  - >-
+    The generated files in affectedPaths (models, CRUD DTOs, database-models, api-schema.graphql,
+    the SDK) are not patched by hand: change schema.prisma (`/// @graphqlOmit` and the
+    `@default(dbgenerated(...))` on `Invite.token`, spelled exactly as in the template, which is
+    how Postgres stores it) and run `pnpm db-update`.
+  - >-
+    Behaviour change: `createOrganizationInvitation` returns the invitation id, not the token. A
+    client that built an invitation link from the return value must stop: no API returns the
+    token. The template's web app never read it. `Invite.token` is gone from the GraphQL schema;
+    queries that select it fail validation.
+  - >-
+    Behaviour change: assigning a role by id fails for an id that is not one of the organization's
+    roles, for the Owner role unless the caller is an owner, and for a role holding a permission
+    the caller lacks. With the default roles an Admin can still add or invite Admins and Members.
+    A custom role that may invite must hold every permission of the roles it should hand out: a
+    role with only `member:invite` and `member:read` cannot invite a default Member, which also
+    holds `organization:read`, `role:read` and `team:read`.
+  - >-
+    Behaviour change: member and invitation lists expose only the colleague profile. Custom
+    screens that read other `User` fields from `userOrganizationMembers`, `Organization.members`
+    or `organizationInvitations.inviter` must drop them or use a superadmin view.
+    `User.emailVerificationPending` is `Boolean` (was `Boolean!`); code that needs a strict
+    boolean reads it as `=== true`.
+  - >-
+    Behaviour change: a generated list or count called with a search term and a `searchFields`
+    name the API does not expose (omitted or unknown) answers 400. A readable non-text name is
+    ignored, so a search over only such names returns the unfiltered list.
+  - >-
+    Seeds, fixtures and scripts that create a membership, an invitation or a team member must use
+    a role of the same organization, or the insert is rejected by the trigger. End-to-end tests
+    that played the invitee with the value `createOrganizationInvitation` returned now read the
+    token from the database by the returned invitation id (`TestHelpers.invitationTokenFor`).
+  - >-
+    A project whose ownership transfer, add-member or accept paths differ from the template's:
+    take `lockOrganizationMemberships` first in the transaction and re-read the memberships
+    inside it. A project that kept only one of the two `transferOrganizationOwnership`
+    implementations patches the one it has.
+  - >-
+    This note edits libs/api/custom/src/lib/plugins/auth/auth.service.ts (`registerWithInvitation`
+    and `transferOrganizationOwnership` only). Other notes of the same release edit other parts
+    of that file; apply them in feed order and resolve by keeping both changes.
+
+verification:
+  - pnpm db-update
+  - pnpm exec nx test api-core-data-access --skip-nx-cache
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm exec nx e2e api-e2e
+  - pnpm nestled-doctor

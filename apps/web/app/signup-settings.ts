@@ -29,3 +29,14 @@ export function isEmailNotVerifiedError(error: unknown): boolean {
     error.errors.some(({ extensions }) => extensions?.code === 'EMAIL_NOT_VERIFIED')
   )
 }
+
+/**
+ * The API voided a pending two-factor sign-in after too many wrong codes
+ * (TWO_FACTOR_ATTEMPTS_EXCEEDED): the sign-in starts again from the first step.
+ */
+export function isTwoFactorAttemptsExceededError(error: unknown): boolean {
+  return (
+    CombinedGraphQLErrors.is(error) &&
+    error.errors.some(({ extensions }) => extensions?.code === 'TWO_FACTOR_ATTEMPTS_EXCEEDED')
+  )
+}

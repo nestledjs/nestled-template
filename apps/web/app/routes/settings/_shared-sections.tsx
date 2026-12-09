@@ -9,6 +9,14 @@ import {
 import { DeleteUserAccount, ExportUserData } from '@nestled-template/shared/sdk'
 import { useMutation, useLazyQuery } from '@apollo/client/react'
 import { TransferOwnershipModal } from '@nestled-template/web'
+import {
+  AccountConfirmationFields,
+  type AccountConfirmationValue,
+  EMPTY_ACCOUNT_CONFIRMATION,
+  accountConfirmationInput,
+  confirmsByEmailCode,
+  isAccountConfirmationComplete,
+} from '../../components/account-confirmation'
 
 function downloadJsonFile(data: unknown, filename: string) {
   const dataStr = JSON.stringify(data, null, 2)
@@ -107,8 +115,14 @@ function noop() {
   // intentional no-op for TransferOwnershipModal's onSuccess
 }
 
-export function TransferOwnershipSection() {
+/** `hasPassword` is the signed-in user's: an account with no password confirms with a mailed code. */
+type ConfirmedSectionProps = Readonly<{ hasPassword: boolean | null | undefined }>
+
+export function TransferOwnershipSection({ hasPassword }: ConfirmedSectionProps) {
   const [showTransferModal, setShowTransferModal] = useState(false)
+  const [confirmation, setConfirmation] = useState<AccountConfirmationValue>(
+    EMPTY_ACCOUNT_CONFIRMATION,
+  )
 
   return (
     <>
@@ -138,16 +152,35 @@ export function TransferOwnershipSection() {
 
       <TransferOwnershipModal
         isOpen={showTransferModal}
-        onClose={() => setShowTransferModal(false)}
+        onClose={() => {
+          setShowTransferModal(false)
+          setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
+        }}
         onSuccess={noop}
+        confirmation={{
+          input: accountConfirmationInput(hasPassword, confirmation),
+          complete: isAccountConfirmationComplete(hasPassword, confirmation),
+          fields: (
+            <AccountConfirmationFields
+              hasPassword={hasPassword}
+              value={confirmation}
+              onChange={setConfirmation}
+              purpose="to transfer ownership"
+            />
+          ),
+        }}
       />
     </>
   )
 }
 
-export function DangerZoneSection() {
+export function DangerZoneSection({ hasPassword }: ConfirmedSectionProps) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [confirmation, setConfirmation] = useState<AccountConfirmationValue>(
+    EMPTY_ACCOUNT_CONFIRMATION,
+  )
+  const confirmed = isAccountConfirmationComplete(hasPassword, confirmation)
   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
   const [deleteAccountMutation] = useMutation(DeleteUserAccount, {
     errorPolicy: 'none',
@@ -159,8 +192,19 @@ export function DangerZoneSection() {
       return
     }
 
+    if (!confirmed) {
+      alert(
+        confirmsByEmailCode(hasPassword)
+          ? 'Enter the confirmation code we emailed you to delete your account'
+          : 'Enter your current password to delete your account',
+      )
+      return
+    }
+
     try {
-      await deleteAccountMutation()
+      await deleteAccountMutation({
+        variables: { confirmation: accountConfirmationInput(hasPassword, confirmation) },
+      })
       alert('Your account has been deleted. You will be logged out now.')
       // nestled-session-allow: the user deleted their own account
       globalThis.location.href = '/login'
@@ -168,6 +212,7 @@ export function DangerZoneSection() {
       alert('Failed to delete account: ' + (error as Error).message)
       setShowDeleteConfirm(false)
       setDeleteConfirmText('')
+      setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
     }
   }
 
@@ -203,12 +248,20 @@ export function DangerZoneSection() {
               placeholder="Type DELETE to confirm"
               className="w-full px-3 py-2 border border-rose-300 dark:border-rose-500/30 rounded-lg bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-rose-500 dark:focus:ring-rose-400"
             />
+            <div className="mt-3">
+              <AccountConfirmationFields
+                hasPassword={hasPassword}
+                value={confirmation}
+                onChange={setConfirmation}
+                purpose="to delete your account"
+              />
+            </div>
           </div>
           <div className="flex gap-3">
             <button
               type="button"
               onClick={handleDeleteAccount}
-              disabled={deleteConfirmText !== 'DELETE'}
+              disabled={deleteConfirmText !== 'DELETE' || !confirmed}
               className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-rose-300 disabled:cursor-not-allowed text-white rounded-lg text-sm font-medium transition-colors"
             >
               I understand, delete my account
@@ -218,6 +271,7 @@ export function DangerZoneSection() {
               onClick={() => {
                 setShowDeleteConfirm(false)
                 setDeleteConfirmText('')
+                setConfirmation(EMPTY_ACCOUNT_CONFIRMATION)
               }}
               className="px-4 py-2 bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-700 dark:hover:bg-zinc-600 text-zinc-900 dark:text-white rounded-lg text-sm font-medium transition-colors"
             >

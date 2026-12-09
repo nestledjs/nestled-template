@@ -11,6 +11,16 @@ interface AvatarUploadProps {
   readonly className?: string
 }
 
+// The image types the API accepts for an avatar or a logo. The API decides from the file's content;
+// this list only saves the user a round trip.
+export const AVATAR_IMAGE_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+]
+
 const sizeClasses = {
   sm: 'w-12 h-12 text-sm',
   md: 'w-16 h-16 text-lg',
@@ -57,8 +67,8 @@ export function AvatarUpload({
     if (!file) return
 
     // Validate file type
-    if (!file.type.startsWith('image/')) {
-      alert('Please select an image file')
+    if (!AVATAR_IMAGE_TYPES.includes(file.type)) {
+      alert('Please select a PNG, JPEG, GIF, WebP or AVIF image')
       return
     }
 
@@ -169,7 +179,7 @@ export function AvatarUpload({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept={AVATAR_IMAGE_TYPES.join(',')}
         onChange={handleFileSelect}
         className="hidden"
         disabled={disabled || isUploading}

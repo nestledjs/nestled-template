@@ -53,6 +53,12 @@ describe('OAuthService', () => {
         findFirst: jest.fn(),
         findUnique: jest.fn(),
         create: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      $transaction: jest.fn(async (run: (tx: unknown) => unknown) => run(mockData)),
+      // The address lookup of a provider sign-in: no account holds the address unless a spec says so.
+      email: {
+        findFirst: jest.fn().mockResolvedValue(null),
       },
       role: {
         findFirst: jest.fn(),
@@ -161,6 +167,47 @@ describe('OAuthService', () => {
       })
     })
 
+    it('puts the state and nonce of the sign-in in the Google authorization URL', () => {
+      const generateAuthUrl = jest.fn().mockReturnValue('https://accounts.google.com/oauth')
+      ;(service as any).googleClient = { generateAuthUrl }
+
+      service.generateGoogleAuthorizationUrl('https://api.example.com/api/auth/google/callback', {
+        state: 'state-1',
+        nonce: 'nonce-1',
+      })
+
+      expect(generateAuthUrl).toHaveBeenCalledWith(
+        expect.objectContaining({ state: 'state-1', nonce: 'nonce-1' }),
+      )
+    })
+
+    it('builds the GitHub authorization URL with the state, every value encoded', () => {
+      ;(service as any).githubApp = {}
+      const url = new URL(
+        service.generateGitHubAuthorizationUrl(
+          'https://api.example.com/api/auth/github/callback?x=1&y=2',
+          'state&scope=repo',
+        ),
+      )
+
+      expect(`${url.origin}${url.pathname}`).toBe('https://github.com/login/oauth/authorize')
+      expect(url.searchParams.get('client_id')).toBe('github-client-id')
+      expect(url.searchParams.get('redirect_uri')).toBe(
+        'https://api.example.com/api/auth/github/callback?x=1&y=2',
+      )
+      expect(url.searchParams.get('state')).toBe('state&scope=repo')
+      // A hostile state cannot widen the scope.
+      expect(url.searchParams.getAll('scope')).toEqual(['user:email'])
+    })
+
+    it('rejects GitHub authorization URLs when GitHub OAuth is not configured', () => {
+      ;(service as any).githubApp = null
+
+      expect(() =>
+        service.generateGitHubAuthorizationUrl('https://api.example.com/callback', 'state-1'),
+      ).toThrow(BadRequestException)
+    })
+
     it('rejects Google authorization URLs when Google OAuth is not configured', () => {
       ;(service as any).googleClient = null
 
@@ -256,6 +303,39 @@ describe('OAuthService', () => {
       expect(service.verifyGitHubCode).toHaveBeenCalledWith(code)
       expect(mockData.oAuthAccount.create).toHaveBeenCalled()
     })
+    describe('for a request confirmed at a known auth generation', () => {
+      beforeEach(() => {
+        mockData.oAuthAccount.findUnique.mockResolvedValue(null)
+        mockData.oAuthAccount.create.mockResolvedValue({ id: 'oauth-1' })
+        jest.spyOn(service, 'verifyGoogleToken').mockResolvedValue({
+          emailVerified: true,
+          provider: OAuthProvider.GOOGLE,
+          providerUserId: 'google-user-id',
+          email: 'user@example.com',
+        })
+      })
+
+      it('links only while the account is still at that generation, taking the User row first', async () => {
+        await service.linkOAuthAccount('user-123', OAuthProvider.GOOGLE, 'google-token', 4)
+
+        expect(mockData.user.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: 'user-123', authGeneration: 4 } }),
+        )
+        expect(mockData.user.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+          mockData.oAuthAccount.create.mock.invocationCallOrder[0],
+        )
+      })
+
+      it('links nothing once the generation has moved on: the account changed hands in between', async () => {
+        mockData.user.updateMany.mockResolvedValue({ count: 0 })
+
+        await expect(
+          service.linkOAuthAccount('user-123', OAuthProvider.GOOGLE, 'google-token', 4),
+        ).rejects.toThrow('Your session is no longer valid. Please sign in again.')
+        expect(mockData.oAuthAccount.create).not.toHaveBeenCalled()
+      })
+    })
+
     it('should throw ConflictException when OAuth account is already linked to same user', async () => {
       const userId = 'user-123'
       const token = 'google-token'
@@ -466,8 +546,14 @@ describe('OAuthService', () => {
       }
       // OAuth account doesn't exist
       mockData.oAuthAccount.findUnique.mockResolvedValue(null)
-      // But user with email exists
-      mockData.user.findFirst.mockResolvedValue(existingUser as any)
+      // But an account holds the address, and has verified it
+      mockData.email.findFirst.mockResolvedValue({
+        id: 'email-1',
+        email: 'user@example.com',
+        primary: true,
+        verified: true,
+        user: existingUser,
+      } as any)
       mockData.oAuthAccount.create.mockResolvedValue({
         id: 'oauth-new',
         emailVerified: true,
@@ -477,17 +563,12 @@ describe('OAuthService', () => {
       } as any)
       const result = await service.findOrCreateUserFromOAuth(profile)
       expect(result).toEqual(existingUser)
-      expect(mockData.user.findFirst).toHaveBeenCalledWith({
+      expect(mockData.email.findFirst).toHaveBeenCalledWith({
         where: {
-          emails: {
-            some: {
-              email: {
-                equals: 'user@example.com',
-                mode: 'insensitive',
-              },
-            },
-          },
+          email: { equals: 'user@example.com', mode: 'insensitive' },
+          userId: { not: null },
         },
+        include: { user: true },
       })
       expect(mockData.oAuthAccount.create).toHaveBeenCalledWith({
         data: {
@@ -714,6 +795,42 @@ describe('OAuthService', () => {
         email: 'user@example.com',
         name: 'Test User',
         picture: 'https://example.com/pic.jpg',
+      })
+    })
+    describe('with the nonce of a sign-in redirect', () => {
+      const withNonce = (nonce: unknown) => {
+        ;(service as any).googleClient = {
+          verifyIdToken: jest.fn().mockResolvedValue({
+            getPayload: () => ({
+              sub: 'google-user-id',
+              email: 'user@example.com',
+              email_verified: true,
+              ...(nonce === undefined ? {} : { nonce }),
+            }),
+          }),
+        }
+      }
+
+      it('accepts a token that carries exactly that nonce', async () => {
+        withNonce('nonce-1')
+        await expect(service.verifyGoogleToken('token', 'nonce-1')).resolves.toMatchObject({
+          providerUserId: 'google-user-id',
+        })
+      })
+
+      it.each([['another-nonce'], [undefined], [42]])(
+        'refuses a token whose nonce is %p',
+        async nonce => {
+          withNonce(nonce)
+          await expectProviderRejected(service.verifyGoogleToken('token', 'nonce-1'))
+        },
+      )
+
+      it('does not ask for a nonce when the caller has none (linking by ID token)', async () => {
+        withNonce(undefined)
+        await expect(service.verifyGoogleToken('token')).resolves.toMatchObject({
+          providerUserId: 'google-user-id',
+        })
       })
     })
   })

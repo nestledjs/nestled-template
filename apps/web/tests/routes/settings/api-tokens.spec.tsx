@@ -36,8 +36,13 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
   const actual = await importOriginal<typeof import('@nestled-template/shared/sdk')>()
   return {
     ...actual,
-    GenerateApiToken: { kind: 'Document', definitions: [] },
-    RevokeApiToken: { kind: 'Document', definitions: [] },
+    GenerateApiToken: { kind: 'Document', definitions: [], name: 'GenerateApiToken' },
+    RevokeApiToken: { kind: 'Document', definitions: [], name: 'RevokeApiToken' },
+    RequestAccountConfirmationCode: {
+      kind: 'Document',
+      definitions: [],
+      name: 'RequestAccountConfirmationCode',
+    },
     ListApiTokens: { kind: 'Document', definitions: [] },
   }
 })
@@ -63,6 +68,7 @@ vi.mock('../../../app/routes/settings/_mcp-shared', async importOriginal => {
 
 const mockGenerateToken = vi.fn()
 const mockRevokeToken = vi.fn()
+const mockRequestCode = vi.fn()
 
 function renderPage() {
   const Router = createTestRouter([{ path: '/', Component: ApiTokensSettings }])
@@ -72,17 +78,25 @@ function renderPage() {
 describe('ApiTokensSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockUseGlobalCtx.mockReturnValue({ user: { id: 'user-1', isSuperAdmin: false } })
+    mockUseGlobalCtx.mockReturnValue({
+      user: { id: 'user-1', isSuperAdmin: false, hasPassword: true },
+    })
     mockUseReadQuery.mockReturnValue({ data: { listApiTokens: [] } })
 
-    // useMutation is called twice per render (generate + revoke); cycle to handle re-renders
-    let callIndex = 0
-    const responses: [typeof mockGenerateToken | typeof mockRevokeToken, ...unknown[]][] = [
-      [mockGenerateToken, { loading: false }],
-      [mockRevokeToken],
-    ]
-    mockUseMutation.mockImplementation(() => responses[callIndex++ % 2])
+    // By document: generate and revoke on the page, the confirmation code in the create modal.
+    mockUseMutation.mockImplementation((document: { name?: string }) => {
+      if (document?.name === 'GenerateApiToken') return [mockGenerateToken, { loading: false }]
+      if (document?.name === 'RequestAccountConfirmationCode') {
+        return [mockRequestCode, { loading: false }]
+      }
+      return [mockRevokeToken]
+    })
   })
+
+  const submitButton = () =>
+    screen
+      .getAllByRole('button', { name: /^create token$/i })
+      .find(el => el.getAttribute('type') === 'submit')!
 
   it('offers the admin data token to a superadmin only', () => {
     const { unmount } = renderPage()
@@ -173,13 +187,53 @@ describe('ApiTokensSettings', () => {
     await userEvent.click(screen.getByRole('button', { name: /create token/i }))
     const nameInput = screen.getByPlaceholderText('MacBook Pro CLI')
     await userEvent.type(nameInput, 'My Key')
-    await userEvent.click(
-      screen
-        .getAllByRole('button', { name: /^create token$/i })
-        .find(el => el.getAttribute('type') === 'submit')!,
-    )
+    await userEvent.type(screen.getByLabelText(/current password/i), 'MyPassword123!')
+    await userEvent.click(submitButton())
     expect(await screen.findByTestId('new-token-display')).toBeInTheDocument()
     expect(screen.getByText(/Token Created: My Key/)).toBeInTheDocument()
+    // The password goes with the request: the API issues no token without it.
+    expect(mockGenerateToken).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variables: {
+          input: { name: 'My Key' },
+          confirmation: { currentPassword: 'MyPassword123!' },
+        },
+      }),
+    )
+  })
+
+  it('does not send the request until the current password is typed', async () => {
+    renderPage()
+    await userEvent.click(screen.getByRole('button', { name: /create token/i }))
+    await userEvent.type(screen.getByPlaceholderText('MacBook Pro CLI'), 'My Key')
+
+    expect(submitButton()).toBeDisabled()
+    expect(mockGenerateToken).not.toHaveBeenCalled()
+  })
+
+  it('asks an account with no password for a code mailed to it instead', async () => {
+    mockUseGlobalCtx.mockReturnValue({
+      user: { id: 'user-1', isSuperAdmin: false, hasPassword: false },
+    })
+    mockRequestCode.mockResolvedValue({ data: { requestAccountConfirmationCode: true } })
+    mockGenerateToken.mockResolvedValue({
+      data: { generateApiToken: { token: 'tok_abc123' } },
+    })
+    renderPage()
+    await userEvent.click(screen.getByRole('button', { name: /create token/i }))
+    await userEvent.type(screen.getByPlaceholderText('MacBook Pro CLI'), 'My Key')
+
+    expect(screen.queryByLabelText(/current password/i)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /email me a code/i }))
+    expect(mockRequestCode).toHaveBeenCalled()
+    await userEvent.type(screen.getByLabelText(/confirmation code/i), '482913')
+    await userEvent.click(submitButton())
+
+    expect(mockGenerateToken).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variables: { input: { name: 'My Key' }, confirmation: { emailCode: '482913' } },
+      }),
+    )
   })
 
   it('shows revoked tokens in collapsible section', () => {

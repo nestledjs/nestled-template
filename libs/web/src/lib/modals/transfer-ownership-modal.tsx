@@ -12,16 +12,29 @@ import {
   type MyOrganizationsWithMembersQuery,
 } from '@nestled-template/shared/sdk'
 
+/**
+ * The "confirm it's you" step the API asks for before a transfer: the current password, or for an
+ * account with no password a code mailed to it. The app owns the fields and what was typed (it
+ * knows which of the two the account uses); the modal shows them and sends `input` along.
+ */
+export interface TransferOwnershipConfirmation {
+  input: { currentPassword?: string; emailCode?: string }
+  complete: boolean
+  fields: React.ReactNode
+}
+
 interface TransferOwnershipModalProps {
   isOpen: boolean
   onClose: () => void
   onSuccess: () => void
+  confirmation?: TransferOwnershipConfirmation
 }
 
 export default function TransferOwnershipModal({
   isOpen,
   onClose,
   onSuccess,
+  confirmation,
 }: Readonly<TransferOwnershipModalProps>) {
   const [selectedOrganization, setSelectedOrganization] = useState<string>('')
   const [selectedNewOwner, setSelectedNewOwner] = useState<string>('')
@@ -70,6 +83,7 @@ export default function TransferOwnershipModal({
             organizationId: selectedOrganization,
             newOwnerUserId: selectedNewOwner,
           },
+          ...(confirmation && { confirmation: confirmation.input }),
         },
       })
 
@@ -235,6 +249,8 @@ export default function TransferOwnershipModal({
                 </div>
               )}
 
+              {selectedOrganization && selectedNewOwner && confirmation?.fields}
+
               {/* Actions */}
               <div className="flex gap-3 pt-4">
                 <button
@@ -243,6 +259,7 @@ export default function TransferOwnershipModal({
                     !selectedOrganization ||
                     !selectedNewOwner ||
                     confirmText !== 'TRANSFER' ||
+                    confirmation?.complete === false ||
                     isTransferring ||
                     selectedOrgMembers.length === 0
                   }

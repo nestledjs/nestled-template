@@ -15,6 +15,7 @@ import { EmailHygieneService, TurnstileService } from './signup-protection'
 import { hashPassword, validatePassword } from './auth.helper'
 import { PlatformAccessControlService } from '../access-control'
 import type { Response } from 'express'
+import { PrismaClientKnownRequestError } from '@nestled-template/api/prisma'
 // Mock the helper functions
 jest.mock('./auth.helper', () => {
   const actual = jest.requireActual('./auth.helper')
@@ -73,8 +74,10 @@ describe('AuthService', () => {
         // Compare-and-set token consumption; 1 = the token was still on the account.
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findUniqueOrThrow: jest.fn(),
+        delete: jest.fn().mockResolvedValue({}),
       },
       email: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
         create: jest.fn(),
         findFirst: jest.fn(),
         update: jest.fn(),
@@ -87,6 +90,7 @@ describe('AuthService', () => {
       organizationMember: {
         create: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findFirst: jest.fn(),
       },
       organizationInvitation: {
@@ -95,6 +99,7 @@ describe('AuthService', () => {
       },
       invite: {
         findUnique: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       role: {
         findFirst: jest.fn(),
@@ -106,6 +111,7 @@ describe('AuthService', () => {
         createMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       passwordHistory: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
         create: jest.fn(),
         findMany: jest.fn(),
       },
@@ -121,6 +127,8 @@ describe('AuthService', () => {
         findUnique: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
+      // The membership lock (lockOrganizationMemberships) is two raw SELECT ... FOR NO KEY UPDATE.
+      $queryRaw: jest.fn().mockResolvedValue([]),
       $transaction: jest.fn(arg => {
         // Handle both callback and array forms
         if (typeof arg === 'function') {
@@ -520,7 +528,7 @@ describe('AuthService', () => {
       expect(result).toMatchObject({ requires2FA: true, tempToken: 'temp-token' })
       expect(mockJwtService.sign).toHaveBeenCalledWith(
         expect.objectContaining({ userId: 'user-123', temp2FA: true, authGeneration: 2 }),
-        { expiresIn: '5m', audience: 'nestled:2fa-challenge' },
+        { expiresIn: 300, audience: 'nestled:2fa-challenge' },
       )
       expect(mockSessionService.createSession).not.toHaveBeenCalled()
     })
@@ -655,8 +663,8 @@ describe('AuthService', () => {
         token: null,
       })
       expect(mockJwtService.sign).toHaveBeenCalledWith(
-        { userId: 'user-123', temp2FA: true, remember: true },
-        { expiresIn: '5m', audience: 'nestled:2fa-challenge' },
+        { userId: 'user-123', temp2FA: true, remember: true, jti: expect.any(String) },
+        { expiresIn: 300, audience: 'nestled:2fa-challenge' },
       )
     })
     it('should lock account after 5 failed attempts', async () => {
@@ -759,9 +767,29 @@ describe('AuthService', () => {
 
       expect(token).toBe('temp-2fa-token')
       expect(mockJwtService.sign).toHaveBeenCalledWith(
-        { userId: 'user-123', temp2FA: true, remember: true, authGeneration: 3 },
-        { expiresIn: '5m', audience: 'nestled:2fa-challenge' },
+        {
+          userId: 'user-123',
+          temp2FA: true,
+          remember: true,
+          authGeneration: 3,
+          jti: expect.any(String),
+        },
+        { expiresIn: 300, audience: 'nestled:2fa-challenge' },
       )
+    })
+
+    it('gives every pending sign-in its own token, also two issued in the same second', () => {
+      // The attempts at the code are counted per token: two sign-ins must never share one.
+      mockJwtService.sign.mockReturnValue('temp-2fa-token')
+
+      service.createTemp2FAToken({ id: 'user-123', authGeneration: 0 })
+      service.createTemp2FAToken({ id: 'user-123', authGeneration: 0 })
+
+      const [first, second] = mockJwtService.sign.mock.calls.map(
+        call => (call[0] as { jti: string }).jti,
+      )
+      expect(first).toMatch(/^[0-9a-f-]{36}$/)
+      expect(second).not.toBe(first)
     })
 
     it('defaults remember to false when not supplied', () => {
@@ -771,8 +799,14 @@ describe('AuthService', () => {
       service.createTemp2FAToken({ id: 'user-123', authGeneration: 0 })
 
       expect(mockJwtService.sign).toHaveBeenCalledWith(
-        { userId: 'user-123', temp2FA: true, remember: false, authGeneration: 0 },
-        { expiresIn: '5m', audience: 'nestled:2fa-challenge' },
+        {
+          userId: 'user-123',
+          temp2FA: true,
+          remember: false,
+          authGeneration: 0,
+          jti: expect.any(String),
+        },
+        { expiresIn: 300, audience: 'nestled:2fa-challenge' },
       )
     })
   })
@@ -1883,8 +1917,10 @@ describe('AuthService', () => {
       const mockUser = {
         id: userId,
         firstName: 'Test',
+        password: 'hashedPassword',
         emails: [{ email: 'old@example.com', primary: true }],
       }
+      ;(validatePassword as jest.Mock).mockReturnValue(true)
       ;(require('./auth.helper').generateToken as jest.Mock).mockReturnValue('email-verify-token')
       ;(require('./auth.helper').generateExpireDate as jest.Mock).mockReturnValue(new Date())
       mockData.user.findUnique.mockResolvedValue(mockUser as any)
@@ -1895,13 +1931,15 @@ describe('AuthService', () => {
         verified: false,
         verifyToken: 'email-verify-token',
       } as any)
-      mockData.user.update.mockResolvedValue(mockUser as any)
-      const result = await service.changeEmail(userId, newEmail, {} as any)
+      const result = await service.changeEmail(userId, newEmail, {} as any, {
+        currentPassword: 'current-password',
+      })
       expect(result).toBe(true)
+      expect(validatePassword).toHaveBeenCalledWith('current-password', 'hashedPassword')
       // Implementation updates the email record, not user with pendingEmail
       expect(mockData.email.update).toHaveBeenCalled()
       // The signup token was minted for the old address; redeeming it would verify the new one.
-      expect(mockData.user.update).toHaveBeenCalledWith(
+      expect(mockData.user.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             emailValidated: false,
@@ -1912,7 +1950,7 @@ describe('AuthService', () => {
       )
       // Same transaction, User row locked first — the order every token path uses.
       expect(mockData.$transaction).toHaveBeenCalledTimes(1)
-      expect(mockData.user.update.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(mockData.user.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
         mockData.email.update.mock.invocationCallOrder[0],
       )
       expect(mockEmailService.sendTemplate).toHaveBeenCalledWith(
@@ -1927,14 +1965,16 @@ describe('AuthService', () => {
       const newEmail = 'taken@example.com'
       const mockUser = {
         id: userId,
+        password: 'hashedPassword',
         emails: [{ email: 'old@example.com', primary: true }],
       }
+      ;(validatePassword as jest.Mock).mockReturnValue(true)
       mockData.user.findUnique.mockResolvedValue(mockUser as any)
       mockData.email.findFirst.mockResolvedValue({ email: 'old@example.com', primary: true } as any)
       mockData.email.findUnique.mockResolvedValue({ email: newEmail, userId: 'other-user' } as any)
-      await expect(service.changeEmail(userId, newEmail, {} as any)).rejects.toThrow(
-        BadRequestException,
-      )
+      await expect(
+        service.changeEmail(userId, newEmail, {} as any, { currentPassword: 'current-password' }),
+      ).rejects.toThrow('This email is already in use')
     })
   })
   describe('Email Change Verification', () => {
@@ -2139,6 +2179,84 @@ describe('AuthService', () => {
       const result = await service.verify2FALogin('user-123', 'already-used-code')
 
       expect(result).toBe(false)
+    })
+    it('still accepts a backup code when no key decrypts the stored 2FA secret', async () => {
+      const twofa = require('./twofa.helper')
+      ;(twofa.decryptSecret as jest.Mock).mockImplementationOnce(() => {
+        throw new Error('Unsupported state or unable to authenticate data')
+      })
+      ;(twofa.verify2FACode as jest.Mock).mockClear()
+      mockData.user.findUnique.mockResolvedValue({
+        id: 'user-123',
+        twoFactorEnabled: true,
+        twoFactorSecret: 'stored-under-a-key-that-is-gone',
+      } as any)
+      mockData.$executeRaw.mockResolvedValueOnce(1)
+
+      await expect(service.verify2FALogin('user-123', 'backup-code')).resolves.toBe(true)
+      // Nothing was decrypted, so no authenticator code was checked against anything.
+      expect(twofa.verify2FACode).not.toHaveBeenCalled()
+    })
+    it('reads a 2FA secret with the previous key and stores it under the current one on success', async () => {
+      const twofa = require('./twofa.helper')
+      const previousKey = 'the-key-before-this-one'
+      configOverrides['twoFactor.previousEncryptionKeys'] = [previousKey]
+      ;(twofa.decryptSecret as jest.Mock).mockImplementation((_stored: string, key: string) => {
+        if (key !== previousKey) throw new Error('Unsupported state or unable to authenticate data')
+        return 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
+      })
+      ;(twofa.verify2FACode as jest.Mock).mockReturnValueOnce(true)
+      mockData.user.findUnique.mockResolvedValue({
+        id: 'user-123',
+        twoFactorEnabled: true,
+        twoFactorSecret: 'stored-under-the-previous-key',
+      } as any)
+      mockData.user.updateMany.mockClear()
+      try {
+        await expect(service.verify2FALogin('user-123', '123456')).resolves.toBe(true)
+
+        expect(twofa.verify2FACode).toHaveBeenLastCalledWith(
+          'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+          '123456',
+          undefined,
+        )
+        // Encrypted with the current key only, and written only over the value that was read.
+        expect(twofa.encryptSecret).toHaveBeenLastCalledWith(
+          'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+          'test-encryption-key-32-bytes-',
+        )
+        expect(mockData.user.updateMany).toHaveBeenCalledWith({
+          where: { id: 'user-123', twoFactorSecret: 'stored-under-the-previous-key' },
+          data: { twoFactorSecret: 'encrypted-secret-data' },
+        })
+      } finally {
+        delete configOverrides['twoFactor.previousEncryptionKeys']
+        ;(twofa.decryptSecret as jest.Mock).mockReset().mockReturnValue('decrypted-secret')
+      }
+    })
+    it('does not rewrite the stored 2FA secret when the code is wrong', async () => {
+      const twofa = require('./twofa.helper')
+      const previousKey = 'the-key-before-this-one'
+      configOverrides['twoFactor.previousEncryptionKeys'] = [previousKey]
+      ;(twofa.decryptSecret as jest.Mock).mockImplementation((_stored: string, key: string) => {
+        if (key !== previousKey) throw new Error('Unsupported state or unable to authenticate data')
+        return 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
+      })
+      ;(twofa.verify2FACode as jest.Mock).mockReturnValueOnce(false)
+      mockData.user.findUnique.mockResolvedValue({
+        id: 'user-123',
+        twoFactorEnabled: true,
+        twoFactorSecret: 'stored-under-the-previous-key',
+      } as any)
+      mockData.$executeRaw.mockResolvedValueOnce(0)
+      mockData.user.updateMany.mockClear()
+      try {
+        await expect(service.verify2FALogin('user-123', '000000')).resolves.toBe(false)
+        expect(mockData.user.updateMany).not.toHaveBeenCalled()
+      } finally {
+        delete configOverrides['twoFactor.previousEncryptionKeys']
+        ;(twofa.decryptSecret as jest.Mock).mockReset().mockReturnValue('decrypted-secret')
+      }
     })
     it('should reject 2FA setup when user is missing', async () => {
       mockData.user.findUnique.mockResolvedValue(null)
@@ -2748,14 +2866,33 @@ describe('AuthService', () => {
       mockData.role.findFirst
         .mockResolvedValueOnce(mockOwnerRole as any)
         .mockResolvedValueOnce(mockAdminRole as any)
-      mockData.organizationMember.update.mockResolvedValue({} as any)
       const result = await service.transferOrganizationOwnership(
         currentOwnerId,
         organizationId,
         newOwnerId,
       )
       expect(result).toBe(true)
-      expect(mockData.organizationMember.update).toHaveBeenCalledTimes(2)
+      // Under the membership lock, the owner is looked up by this organization's own Owner role,
+      // and every row of each user is written: the previous owner first, then the new one.
+      expect(mockData.$queryRaw).toHaveBeenCalledTimes(2)
+      expect(mockData.organizationMember.findFirst).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          where: {
+            userId: currentOwnerId,
+            organizationId,
+            role: { name: 'Owner', organizationId },
+          },
+        }),
+      )
+      expect(mockData.organizationMember.updateMany).toHaveBeenNthCalledWith(1, {
+        where: { userId: currentOwnerId, organizationId },
+        data: { roleId: 'role-admin' },
+      })
+      expect(mockData.organizationMember.updateMany).toHaveBeenNthCalledWith(2, {
+        where: { userId: newOwnerId, organizationId },
+        data: { roleId: 'role-owner' },
+      })
       // Written as part of the role-swap transaction, not after it.
       expect(mockData.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -2776,6 +2913,21 @@ describe('AuthService', () => {
       await expect(
         service.transferOrganizationOwnership(currentOwnerId, organizationId, newOwnerId),
       ).rejects.toThrow()
+    })
+    it('starts the transfer again after a write conflict', async () => {
+      const organizationId = 'org-789'
+      mockData.organizationMember.findFirst.mockResolvedValue({ id: 'member-1' } as any)
+      mockData.role.findFirst.mockResolvedValue({ id: 'role-1', organizationId } as any)
+      mockData.organizationMember.updateMany
+        .mockRejectedValueOnce(
+          new PrismaClientKnownRequestError('conflict', { code: 'P2034', clientVersion: 'test' }),
+        )
+        .mockResolvedValue({ count: 1 })
+
+      await expect(
+        service.transferOrganizationOwnership('owner-123', organizationId, 'user-456'),
+      ).resolves.toBe(true)
+      expect(mockData.auditLog.create).toHaveBeenCalledTimes(1)
     })
     it('should reject ownership transfer if new owner is not a member', async () => {
       const currentOwnerId = 'owner-123'
@@ -2910,6 +3062,7 @@ describe('AuthService', () => {
         status: 'PENDING',
         expiresAt: new Date(Date.now() + 86400000), // 1 day from now
         organizationId: 'org-123',
+        roleId: 'role-member',
         organization: {
           id: 'org-123',
           name: 'Test Organization',
@@ -2941,6 +3094,15 @@ describe('AuthService', () => {
       mockData.email.findFirst.mockResolvedValue({ email: 'invited@example.com', primary: true })
       const result = await service.registerWithInvitation(payload, {} as any)
       expect(result).toBeDefined()
+      // The invitation is used exactly once, under the membership lock.
+      expect(mockData.$queryRaw).toHaveBeenCalledTimes(2)
+      expect(mockData.invite.updateMany).toHaveBeenCalledWith({
+        where: { id: 'invite-123', status: 'PENDING' },
+        data: { status: 'ACCEPTED' },
+      })
+      expect(mockData.organizationMember.create).toHaveBeenCalledWith({
+        data: { userId: 'user-new', organizationId: 'org-123', roleId: 'role-member' },
+      })
       if (result) {
         expect(result.token).toBe('new-jwt-token')
       }
@@ -2961,6 +3123,122 @@ describe('AuthService', () => {
         }),
       )
     })
+    it('refuses an invitation whose role is not a role of its organization, before any account exists', async () => {
+      mockData.invite.findUnique.mockResolvedValue({
+        id: 'invite-123',
+        email: 'invited@example.com',
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 86400000),
+        organizationId: 'org-123',
+        roleId: 'role-of-another-organization',
+        organization: { id: 'org-123', name: 'Test Organization' },
+        role: { id: 'role-of-another-organization', name: 'Owner' },
+      } as any)
+      mockData.role.findFirst.mockResolvedValue(null)
+
+      await expect(
+        service.registerWithInvitation(
+          {
+            invitationToken: 'valid-invite-token',
+            email: 'invited@example.com',
+            firstName: 'New',
+            lastName: 'User',
+            password: 'Password123!',
+          },
+          {} as any,
+        ),
+      ).rejects.toThrow('Invitation is missing a role')
+      expect(mockData.role.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'role-of-another-organization', organizationId: 'org-123' },
+        }),
+      )
+      expect(mockData.user.create).not.toHaveBeenCalled()
+      expect(mockData.organizationMember.create).not.toHaveBeenCalled()
+    })
+    it('adds nobody when the invitation was used or cancelled in the meantime', async () => {
+      ;(require('./auth.helper').generateUsernameSlug as jest.Mock).mockReturnValue('new.user')
+      ;(require('./auth.helper').hashPassword as jest.Mock).mockReturnValue('hashed-password')
+      mockData.invite.findUnique.mockResolvedValue({
+        id: 'invite-123',
+        email: 'invited@example.com',
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 86400000),
+        organizationId: 'org-123',
+        roleId: 'role-member',
+        organization: { id: 'org-123', name: 'Test Organization' },
+        role: { id: 'role-member', name: 'Member' },
+      } as any)
+      mockData.role.findFirst.mockResolvedValue({ id: 'role-member' } as any)
+      mockData.user.findUnique.mockResolvedValue(null)
+      mockData.user.create.mockResolvedValue({
+        id: 'user-new',
+        username: 'new.user',
+        emails: [{ email: 'invited@example.com', primary: true }],
+      } as any)
+      mockData.invite.updateMany.mockResolvedValue({ count: 0 })
+
+      await expect(
+        service.registerWithInvitation(
+          {
+            invitationToken: 'valid-invite-token',
+            email: 'invited@example.com',
+            firstName: 'New',
+            lastName: 'User',
+            password: 'Password123!',
+          },
+          {} as any,
+        ),
+      ).rejects.toThrow('This invitation has already been used or expired')
+      expect(mockData.organizationMember.create).not.toHaveBeenCalled()
+      expect(mockSessionService.createSession).not.toHaveBeenCalled()
+      // The account made for the invitation is removed, so the address can register again.
+      expect(mockData.email.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-new' } })
+      expect(mockData.user.delete).toHaveBeenCalledWith({ where: { id: 'user-new' } })
+    })
+    it('starts the invitation transaction again after a write conflict, and keeps the account', async () => {
+      ;(require('./auth.helper').generateUsernameSlug as jest.Mock).mockReturnValue('new.user')
+      ;(require('./auth.helper').hashPassword as jest.Mock).mockReturnValue('hashed-password')
+      mockData.invite.findUnique.mockResolvedValue({
+        id: 'invite-123',
+        email: 'invited@example.com',
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 86400000),
+        organizationId: 'org-123',
+        roleId: 'role-member',
+        organization: { id: 'org-123', name: 'Test Organization' },
+        role: { id: 'role-member', name: 'Member' },
+      } as any)
+      mockData.role.findFirst.mockResolvedValue({ id: 'role-member' } as any)
+      mockData.user.findUnique.mockResolvedValue(null)
+      mockData.user.create.mockResolvedValue({
+        id: 'user-new',
+        username: 'new.user',
+        emails: [{ email: 'invited@example.com', primary: true }],
+      } as any)
+      mockData.invite.updateMany
+        .mockRejectedValueOnce(
+          new PrismaClientKnownRequestError('conflict', { code: 'P2034', clientVersion: 'test' }),
+        )
+        .mockResolvedValue({ count: 1 })
+      mockData.organizationMember.findFirst.mockResolvedValue(null)
+      mockSessionService.createSession.mockResolvedValue({ id: 'session-123' } as any)
+      mockJwtService.sign.mockReturnValue('jwt-token')
+
+      await service.registerWithInvitation(
+        {
+          invitationToken: 'valid-invite-token',
+          email: 'invited@example.com',
+          firstName: 'New',
+          lastName: 'User',
+          password: 'Password123!',
+        },
+        {} as any,
+      )
+      expect(mockData.invite.updateMany).toHaveBeenCalledTimes(2)
+      expect(mockData.organizationMember.create).toHaveBeenCalledTimes(1)
+      expect(mockData.user.delete).not.toHaveBeenCalled()
+    })
     it('with REQUIRE_EMAIL_VERIFICATION on, an invitee joins but gets no session until it verifies', async () => {
       configOverrides['signupProtection.requireEmailVerification'] = true
       ;(require('./auth.helper').generateUsernameSlug as jest.Mock).mockReturnValue('new.user')
@@ -2971,6 +3249,7 @@ describe('AuthService', () => {
         status: 'PENDING',
         expiresAt: new Date(Date.now() + 86400000),
         organizationId: 'org-123',
+        roleId: 'role-member',
         organization: { id: 'org-123', name: 'Test Organization' },
         role: { id: 'role-member', name: 'Member' },
       } as any)
@@ -2982,6 +3261,7 @@ describe('AuthService', () => {
       } as any)
       mockData.organizationMember.create.mockResolvedValue({} as any)
       mockData.invite.update = jest.fn().mockResolvedValue({} as any)
+      mockData.role.findFirst.mockResolvedValue({ id: 'role-member' } as any)
       mockData.email.findFirst.mockResolvedValue({ email: 'invited@example.com', primary: true })
 
       const result = await service.registerWithInvitation(
@@ -3018,6 +3298,7 @@ describe('AuthService', () => {
         status: 'PENDING',
         expiresAt: new Date(Date.now() + 86400000),
         organizationId: 'org-123',
+        roleId: 'role-member',
         organization: { id: 'org-123', name: 'Test Organization' },
         role: { id: 'role-member', name: 'Member' },
       } as any)

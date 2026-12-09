@@ -1,6 +1,7 @@
 import { defaultOrigin, normalizeApiOrigin } from './api-url'
 import { cookieDomainFromSetting } from './cookie-domain'
 import { sessionCookieName } from './cookie-name'
+import { cookieSecret, twoFactorEncryptionKey, twoFactorPreviousEncryptionKeys } from './secrets'
 
 // Treat unset OR `.env.example` placeholder values (e.g. `your-google-client-id`) as "not
 // configured", so a plain `cp .env.example .env` does not falsely report OAuth as enabled. Trim
@@ -185,7 +186,9 @@ export const configuration = () => ({
   api: {
     cookie: {
       name: sessionCookieName(),
-      secret: process.env['API_COOKIE_SECRET'] ?? 'secret',
+      // Undefined when API_COOKIE_SECRET is empty: the API then signs no cookie, never with a
+      // built-in value (secrets.ts).
+      secret: cookieSecret(),
       options: {
         // A host-only cookie for an unset value, `localhost`, `127.0.0.1` or `[::1]`; the first
         // entry of a comma-separated list otherwise (cookie-domain.ts).
@@ -234,8 +237,12 @@ export const configuration = () => ({
     issuer: process.env['TWO_FACTOR_ISSUER'] ?? process.env['APP_NAME'] ?? 'MyApp',
     // Window for time drift (in 30-second increments, 2 = 60 seconds tolerance)
     window: Number.parseInt(process.env['TWO_FACTOR_WINDOW'] ?? '2', 10),
-    // Encryption key for storing secrets (should be 32 characters)
-    encryptionKey: process.env['TWO_FACTOR_ENCRYPTION_KEY'] ?? process.env['JWT_SECRET'],
+    // Encryption key for stored 2FA secrets: TWO_FACTOR_ENCRYPTION_KEY, or JWT_SECRET when that is
+    // empty (secrets.ts). Never a built-in value.
+    encryptionKey: twoFactorEncryptionKey(),
+    // Decrypt-only keys for secrets the current key cannot read while a key change is rolled out
+    // (TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY; secrets.ts). Never used to encrypt.
+    previousEncryptionKeys: twoFactorPreviousEncryptionKeys(),
   },
   oauth: {
     google: {

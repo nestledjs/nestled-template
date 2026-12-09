@@ -9,8 +9,8 @@ import {
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
+import { safeStorageObjectParts } from '../storage-path'
 import { v4 as uuidv4 } from 'uuid'
-import * as path from 'node:path'
 
 /**
  * AWS S3 Storage Provider
@@ -83,12 +83,12 @@ export class S3StorageService implements IStorageService, OnModuleInit {
   }
 
   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
-    const ext = path.extname(options.filename)
-    const name = path.basename(options.filename, ext)
+    // The folder and file name become part of the object key, so neither is taken as given.
+    const { folder, stem: name, extension: ext } = safeStorageObjectParts(options)
     const uniqueFilename = `${name}-${uuidv4().split('-')[0]}${ext}`
 
     // Build the S3 key (path in bucket)
-    const key = options.folder ? `${options.folder}/${uniqueFilename}` : uniqueFilename
+    const key = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
 
     const command = new PutObjectCommand({
       Bucket: this.bucket,
@@ -119,7 +119,7 @@ export class S3StorageService implements IStorageService, OnModuleInit {
       filename: uniqueFilename,
       mimeType: options.mimeType,
       size: buffer.length,
-      folder: options.folder,
+      folder,
       width: options.width,
       height: options.height,
       metadata: options.metadata,

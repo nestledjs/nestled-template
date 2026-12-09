@@ -1,6 +1,7 @@
 import * as Joi from 'joi'
 import { DEFAULT_SESSION_COOKIE_NAME } from './cookie-name'
 import { defaultApiOrigin, defaultOrigin, isHttpOrigin, normalizeApiOrigin } from './api-url'
+import { secretsReport } from './secrets'
 
 export const validationSchema = Joi.object({
   NODE_ENV: Joi.string().valid('development', 'production', 'test'),
@@ -72,3 +73,17 @@ export const validationSchema = Joi.object({
   // Requests one user may make to /api/mcp per minute, per API instance. Unset or 0: no limit.
   MCP_RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(0),
 })
+  // JWT_SECRET, API_COOKIE_SECRET and TWO_FACTOR_ENCRYPTION_KEY (secrets.ts). Outside
+  // NODE_ENV=development and test, a missing JWT_SECRET or a placeholder value published with the
+  // template in any of the three stops startup, like a typo in a signup switch does: the API must
+  // not come up signing sessions with a key anyone can read. A secret that is merely short is a
+  // startup warning (main.ts), so an upgrade never stops an installation that already runs. The
+  // rule sits on the whole object because a key-level rule is not run for a variable that is unset.
+  // The message names the variables and never contains a value.
+  .custom((values: NodeJS.ProcessEnv, helpers) => {
+    const { errors } = secretsReport(values)
+    return errors.length > 0
+      ? helpers.error('secrets.refused', { problems: errors.join(' ') })
+      : values
+  }, 'placeholder secrets')
+  .messages({ 'secrets.refused': '{{#problems}}' })

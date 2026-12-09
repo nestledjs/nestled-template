@@ -19,6 +19,18 @@ export function verificationCodeHash(userId: string, email: string, code: string
     .digest('base64url')
 }
 
+/**
+ * The stored form of the code that confirms a sensitive change on an account with no password
+ * (requestAccountConfirmationCode): the same HMAC under its own purpose, tagged as a confirmation
+ * code so the address-verification forms leave it alone.
+ */
+export function accountConfirmationCodeHash(userId: string, email: string, code: string): string {
+  const hash = createHmac('sha256', apiSecret())
+    .update(`nestled-account-confirmation-code:${userId}:${email}:${code}`)
+    .digest('base64url')
+  return `account-confirmation:${hash}`
+}
+
 function base64url(value: object): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url')
 }

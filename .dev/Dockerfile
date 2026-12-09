@@ -21,8 +21,23 @@ COPY package.json pnpm-lock.yaml ./
 
 RUN pnpm install --frozen-lockfile --ignore-scripts
 
+# The build context is filtered by the root .dockerignore: no .env, no key files, no .git, no local
+# database data (.dev/tmp), no node_modules. It does not filter everything that is gitignored
+# (Railway's builds read the same file, so it stays narrow): build from a clean checkout, or check
+# what an untracked folder such as ./uploads holds first. Pass secrets at run time
+# (`docker run -e ...`), never with ARG or ENV here: both stay readable in the image.
 COPY . .
 
-RUN pnpm build
+# The API. (`pnpm build` and `pnpm start` do not exist: the scripts are per app.)
+RUN pnpm build:api
 
-CMD ["pnpm", "start"]
+# Not root. The API writes two paths: the GraphQL schema file it regenerates at startup, and the
+# local storage provider's folder.
+RUN mkdir -p uploads && chown node:node uploads api-schema.graphql
+USER node
+
+# Listen on every interface of the container, or a published port reaches nothing (the API binds
+# to localhost when HOST is unset). Override with `docker run -e HOST=...`.
+ENV HOST=0.0.0.0
+
+CMD ["pnpm", "start:api"]

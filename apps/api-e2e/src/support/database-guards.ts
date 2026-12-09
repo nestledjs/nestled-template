@@ -249,6 +249,34 @@ export function assertDisposableTestDatabase(
   )
 }
 
+/**
+ * The check a fixture makes before it writes: a script under src/support that a spec runs as a
+ * child process to call the API's own library code against the test database. Such a file ships
+ * with every project made from this template and would run against whatever DATABASE_URL is set,
+ * so it refuses unless it is plainly inside an e2e run:
+ *
+ * - NODE_ENV is exactly `test` (the spec that runs it sets it);
+ * - nothing in the environment points at a remote database (assertSafeE2eEnvironment);
+ * - DATABASE_URL is a disposable test database on this machine (assertDisposableTestDatabase: a
+ *   remote host is never let through, whatever opt-out is set).
+ *
+ * Returns the database URL to use.
+ */
+export function assertE2eFixtureEnvironment(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.NODE_ENV !== 'test') {
+    throw new Error(
+      'Refusing to run: this is a fixture of the API e2e suite and only runs with NODE_ENV=test.',
+    )
+  }
+  assertSafeE2eEnvironment(env)
+  const databaseUrl = env.DATABASE_URL?.trim()
+  if (!databaseUrl) {
+    throw new Error('Refusing to run: DATABASE_URL is not set.')
+  }
+  assertDisposableTestDatabase(databaseUrl, env)
+  return databaseUrl
+}
+
 export type DatabaseProbe = 'pg' | 'psql'
 
 /**

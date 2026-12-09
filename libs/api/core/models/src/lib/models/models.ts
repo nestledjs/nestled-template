@@ -210,9 +210,6 @@ export class Invite {
   email!: string
 
   @Field(() => String)
-  token!: string
-
-  @Field(() => String)
   inviterId!: string
 
   @Field(() => User, { nullable: true })
