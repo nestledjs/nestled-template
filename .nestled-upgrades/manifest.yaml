@@ -2592,7 +2592,7 @@ releases:
   - id: 2026.11.11
     date: 2026-11-21
     title: "2026.11.11: Sonar analyses two TypeScript programs (stops heap exhaustion); three reliability fixes it surfaced"
-    templateCommit: 5092032
+    templateCommit: "5092032"
     notes:
       - id: 2026-11-21-sonar-two-typescript-programs
         title: "SonarCloud: build two TypeScript programs written for analysis instead of one per project, so the scan stops running out of Node heap"
@@ -3064,7 +3064,7 @@ releases:
   - id: 2026.11.14
     date: 2026-11-25
     title: Restored pages hidden before reload
-    templateCommit: 67e9155
+    templateCommit: "67e9155"
     notes:
       - id: 2026-11-24-restored-document-hidden-before-reload
         title: A document that is being loaded again is hidden until the new one is there, and cannot stay blank; the pricing page returns the user to it after signing in
@@ -3320,7 +3320,7 @@ releases:
   - id: 2026.11.17
     date: 2026-11-29
     title: Dev service version pins, doctor 0.8.0
-    templateCommit: 7e84893
+    templateCommit: "7e84893"
     notes:
       - id: 2026-11-28-dev-service-version-pins
         title: Local and CI Postgres and Redis are pinned to the versions production runs, and nestled-doctor checks the pins and that every dev port stays on 127.0.0.1
@@ -3762,7 +3762,7 @@ releases:
   - id: 2026.12.8
     date: 2026-12-06
     title: Token membership order, forms 0.10.1, data-browser 1.0.32, mcp 0.5.0
-    templateCommit: 0e42253
+    templateCommit: "0e42253"
     notes:
       - id: 2026-12-06-mcp-0-5-0-redaction-words-tenant-warning
         title: "@nestledjs/mcp 0.5.0: the superadmin data tools redact by whole words, and dry runs can warn about cross-tenant links"
