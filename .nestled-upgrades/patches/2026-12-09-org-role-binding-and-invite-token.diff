@@ -1,0 +1,4187 @@
+diff --git a/apps/api-e2e/src/auth/defaults-and-invitations.spec.ts b/apps/api-e2e/src/auth/defaults-and-invitations.spec.ts
+index b352896..2e16dc8 100644
+--- a/apps/api-e2e/src/auth/defaults-and-invitations.spec.ts
++++ b/apps/api-e2e/src/auth/defaults-and-invitations.spec.ts
+@@ -16,7 +16,7 @@ const REGISTER = `mutation Register($input: RegisterInput!) {
+ const LOGIN = `mutation Login($input: LoginInput!) { login(input: $input) { token } }`
+ const MY_ORGANIZATIONS = `query { myOrganizations { id name } }`
+ const ME = `query { me { id emailValidated emailVerificationPending } }`
+-const GENERATE_TOKEN = `mutation Generate($input: GenerateApiTokenInput!) { generateApiToken(input: $input) { token } }`
++const GENERATE_TOKEN = `mutation Generate($input: GenerateApiTokenInput!, $confirmation: AccountConfirmationInput) { generateApiToken(input: $input, confirmation: $confirmation) { token } }`
+ const INVITE = `mutation Invite($input: CreateInvitationInput!) { createOrganizationInvitation(input: $input) }`
+ const REGISTER_INVITED = `mutation RegisterWithInvitation($input: RegisterWithInvitationInput!) {
+   registerWithInvitation(input: $input) { token status email user { id } }
+@@ -93,7 +93,10 @@ describe('with every switch at its default (verification optional)', () => {
+       emailValidated: false,
+       emailVerificationPending: false,
+     })
+-    const token = await as(api.client, session, GENERATE_TOKEN, { input: { name: 'defaults' } })
++    const token = await as(api.client, session, GENERATE_TOKEN, {
++      input: { name: 'defaults' },
++      confirmation: { currentPassword: user.password },
++    })
+     expect(token.data.errors).toBeUndefined()
+     const viaToken = await as(api.client, token.data.data.generateApiToken.token, MY_ORGANIZATIONS)
+     expect(viaToken.data.errors).toBeUndefined()
+@@ -118,8 +121,10 @@ describe('an invited account (REQUIRE_EMAIL_VERIFICATION on)', () => {
+       createOrganizationInvitation: string
+     }>(INVITE, inviter, { input: { organizationId, roleId, email: invitee.email } })
+     expect(invited.data.errors).toBeUndefined()
+-    // As on develop, the inviter is handed the invitation token: why the invitee starts unverified.
+-    const invitationToken = invited.data.data.createOrganizationInvitation
++    // The mutation answers with the invitation id; the token is only in the mailed link.
++    const invitationToken = TestHelpers.invitationTokenFor(
++      invited.data.data.createOrganizationInvitation,
++    )
+ 
+     const registered = await TestHelpers.graphql<{
+       registerWithInvitation: { token: string | null; status: string; email: string }
+diff --git a/apps/api-e2e/src/security/organization-role-binding.spec.ts b/apps/api-e2e/src/security/organization-role-binding.spec.ts
+new file mode 100644
+index 0000000..a2a26f3
+--- /dev/null
++++ b/apps/api-e2e/src/security/organization-role-binding.spec.ts
+@@ -0,0 +1,875 @@
++import { beforeAll, describe, expect, it } from 'vitest'
++import { spawn } from 'node:child_process'
++import { randomUUID } from 'node:crypto'
++import { resolve } from 'node:path'
++import type { AxiosResponse } from 'axios'
++import { TestHelpers, type GraphQLResponse, type TestUser } from '../support/test-helpers'
++import { DEFAULT_TEST_PASSWORD } from '../support/factories/user.factory'
++import { sql, testDatabaseUrl } from '../support/test-db'
++
++// Organization roles are per organization, the Owner role is handed out by owners only, an
++// invitation's token is never returned by the API, and a member list shows colleagues, not
++// accounts. One organization with an owner, an Admin and a Member; the Admin also owns an
++// organization of their own, whose roles must be worthless here.
++
++const ADD_MEMBER = `mutation Add($input: AddOrganizationMemberInput!) { addOrganizationMember(input: $input) }`
++const UPDATE_ROLE = `mutation Update($input: UpdateMemberRoleInput!) { updateOrganizationMemberRole(input: $input) }`
++const INVITE = `mutation Invite($input: CreateInvitationInput!) { createOrganizationInvitation(input: $input) }`
++
++type Errors = { message: string }[] | undefined
++
++/** The GraphQL errors of a request, whether it answered 200 with errors or 400 (validation). */
++async function errorsOf(
++  request: Promise<AxiosResponse<GraphQLResponse<unknown>>>,
++): Promise<Errors> {
++  try {
++    return (await request).data.errors
++  } catch (error) {
++    const response = (error as { response?: AxiosResponse<GraphQLResponse<unknown>> }).response
++    if (!response) throw error
++    return response.data.errors
++  }
++}
++
++/** A script on a connection of its own that does not block the test: resolves with its error text, or ''. */
++function sqlInBackground(statement: string, variables: Record<string, string>): Promise<string> {
++  return new Promise(done => {
++    const runner = spawn(process.execPath, [resolve(__dirname, '../support/sql-runner.mjs')], {
++      stdio: ['pipe', 'ignore', 'pipe'],
++    })
++    let stderr = ''
++    runner.stderr.on('data', chunk => (stderr += chunk))
++    runner.on('close', () => done(stderr.trim()))
++    runner.stdin.end(JSON.stringify({ url: testDatabaseUrl, statement, variables }))
++  })
++}
++
++function organizationOf(userId: string): string {
++  return sql(
++    `SELECT "organizationId" FROM "OrganizationMember" WHERE "userId" = :'id' ORDER BY "createdAt" LIMIT 1`,
++    { id: userId },
++  )
++}
++
++function roleOf(organizationId: string, name: string): string {
++  return sql(`SELECT id FROM "Role" WHERE "organizationId" = :'org' AND name = :'name'`, {
++    org: organizationId,
++    name,
++  })
++}
++
++function membershipCount(userId: string, organizationId: string): string {
++  return sql(
++    `SELECT count(*) FROM "OrganizationMember" WHERE "userId" = :'id' AND "organizationId" = :'org'`,
++    { id: userId, org: organizationId },
++  )
++}
++
++describe('organization role assignment, invitation tokens and member profiles', () => {
++  let owner: TestUser
++  let admin: TestUser
++  let member: TestUser
++  let organizationId: string
++  let otherOrganizationId: string
++  let roles: { owner: string; admin: string; member: string }
++  let otherOwnerRoleId: string
++
++  beforeAll(async () => {
++    owner = await TestHelpers.registerUser()
++    admin = await TestHelpers.registerUser()
++    member = await TestHelpers.registerUser()
++    organizationId = organizationOf(owner.id)
++    otherOrganizationId = organizationOf(admin.id)
++    roles = {
++      owner: roleOf(organizationId, 'Owner'),
++      admin: roleOf(organizationId, 'Admin'),
++      member: roleOf(organizationId, 'Member'),
++    }
++    otherOwnerRoleId = roleOf(otherOrganizationId, 'Owner')
++
++    for (const [user, roleId] of [
++      [admin, roles.admin],
++      [member, roles.member],
++    ] as const) {
++      const added = await TestHelpers.authenticatedGraphql(ADD_MEMBER, owner, {
++        input: { organizationId, userId: user.id, roleId },
++      })
++      expect(added.data.errors).toBeUndefined()
++    }
++  })
++
++  describe('a role is assigned only when it belongs to the organization', () => {
++    it('an Admin cannot add a member as Owner', async () => {
++      const target = await TestHelpers.registerUser()
++      const errors = await errorsOf(
++        TestHelpers.authenticatedGraphql(ADD_MEMBER, admin, {
++          input: { organizationId, userId: target.id, roleId: roles.owner },
++        }),
++      )
++      expect(errors?.[0]?.message).toMatch(/only organization owners/i)
++      expect(membershipCount(target.id, organizationId)).toBe('0')
++    })
++
++    it('an Admin cannot add a member with a role of another organization, or an unknown role', async () => {
++      const target = await TestHelpers.registerUser()
++      for (const roleId of [otherOwnerRoleId, randomUUID()]) {
++        const errors = await errorsOf(
++          TestHelpers.authenticatedGraphql(ADD_MEMBER, admin, {
++            input: { organizationId, userId: target.id, roleId },
++          }),
++        )
++        expect(errors?.[0]?.message).toMatch(/role not found in this organization/i)
++      }
++      expect(membershipCount(target.id, organizationId)).toBe('0')
++    })
++
++    it('an Admin cannot invite with a role of another organization, or as Owner', async () => {
++      const email = TestHelpers.generateTestEmail('bound-invite')
++      const foreign = await errorsOf(
++        TestHelpers.authenticatedGraphql(INVITE, admin, {
++          input: { organizationId, email, roleId: otherOwnerRoleId },
++        }),
++      )
++      expect(foreign?.[0]?.message).toMatch(/role not found in this organization/i)
++      const asOwner = await errorsOf(
++        TestHelpers.authenticatedGraphql(INVITE, admin, {
++          input: { organizationId, email, roleId: roles.owner },
++        }),
++      )
++      expect(asOwner?.[0]?.message).toMatch(/only organization owners/i)
++      expect(sql(`SELECT count(*) FROM "Invite" WHERE email = :'email'`, { email })).toBe('0')
++    })
++
++    it('an owner cannot change a member to a role of another organization', async () => {
++      const errors = await errorsOf(
++        TestHelpers.authenticatedGraphql(UPDATE_ROLE, owner, {
++          input: { organizationId, userId: member.id, roleId: otherOwnerRoleId },
++        }),
++      )
++      expect(errors?.[0]?.message).toMatch(/role not found in this organization/i)
++      expect(
++        sql(
++          `SELECT "roleId" FROM "OrganizationMember" WHERE "userId" = :'id' AND "organizationId" = :'org'`,
++          { id: member.id, org: organizationId },
++        ),
++      ).toBe(roles.member)
++    })
++
++    it('an Admin still adds a member with a role they may grant', async () => {
++      const target = await TestHelpers.registerUser()
++      const added = await TestHelpers.authenticatedGraphql<{ addOrganizationMember: boolean }>(
++        ADD_MEMBER,
++        admin,
++        { input: { organizationId, userId: target.id, roleId: roles.member } },
++      )
++      expect(added.data.errors).toBeUndefined()
++      expect(added.data.data.addOrganizationMember).toBe(true)
++      expect(membershipCount(target.id, organizationId)).toBe('1')
++    })
++
++    it('the database refuses a membership or an invitation with a role of another organization', async () => {
++      const target = await TestHelpers.registerUser()
++      expect(() =>
++        sql(
++          `INSERT INTO "OrganizationMember" (id, "updatedAt", "userId", "organizationId", "roleId")
++           VALUES (gen_random_uuid(), now(), :'user', :'org', :'role')`,
++          { user: target.id, org: organizationId, role: otherOwnerRoleId },
++        ),
++      ).toThrow()
++      expect(() =>
++        sql(
++          `UPDATE "OrganizationMember" SET "roleId" = :'role'
++           WHERE "userId" = :'user' AND "organizationId" = :'org'`,
++          { user: member.id, org: organizationId, role: otherOwnerRoleId },
++        ),
++      ).toThrow()
++      expect(() =>
++        sql(
++          `INSERT INTO "Invite" (id, "updatedAt", "expiresAt", email, token, "inviterId", "organizationId", "roleId")
++           VALUES (gen_random_uuid(), now(), now() + interval '1 day', :'email', :'token', :'user', :'org', :'role')`,
++          {
++            email: TestHelpers.generateTestEmail('trigger'),
++            token: randomUUID(),
++            user: owner.id,
++            org: organizationId,
++            role: otherOwnerRoleId,
++          },
++        ),
++      ).toThrow()
++      expect(membershipCount(target.id, organizationId)).toBe('0')
++    })
++  })
++
++  describe('the invitation token', () => {
++    it('is not what creating an invitation returns, and no invitation field carries it', async () => {
++      const email = TestHelpers.generateTestEmail('secret-invite')
++      const invited = await TestHelpers.authenticatedGraphql<{
++        createOrganizationInvitation: string
++      }>(INVITE, admin, { input: { organizationId, email, roleId: roles.member } })
++      expect(invited.data.errors).toBeUndefined()
++      const invitationId = invited.data.data.createOrganizationInvitation
++      const token = TestHelpers.invitationTokenFor(invitationId)
++      expect(token).toMatch(/^[0-9a-f]{64}$/)
++      expect(invitationId).not.toBe(token)
++
++      // The field does not exist: asking for it is refused before anything runs.
++      const asked = await errorsOf(
++        TestHelpers.authenticatedGraphql(
++          `query Q($organizationId: String!) { organizationInvitations(organizationId: $organizationId) { id token } }`,
++          member,
++          { organizationId },
++        ),
++      )
++      expect(asked?.[0]?.message).toMatch(/cannot query field "token"/i)
++
++      const listed = await TestHelpers.authenticatedGraphql<{
++        organizationInvitations: { id: string; email: string }[]
++      }>(
++        `query Q($organizationId: String!) {
++          organizationInvitations(organizationId: $organizationId) {
++            id email status expiresAt role { id name } inviter { id firstName lastName }
++          }
++        }`,
++        member,
++        { organizationId },
++      )
++      expect(listed.data.errors).toBeUndefined()
++      expect(listed.data.data.organizationInvitations.map(invite => invite.id)).toContain(
++        invitationId,
++      )
++      expect(JSON.stringify(listed.data)).not.toContain(token)
++
++      // The mailed link still works for the invitee.
++      const details = await TestHelpers.graphql<{ getInvitationDetails: { email: string } }>(
++        `query D($token: String!) { getInvitationDetails(token: $token) { email } }`,
++        { token },
++      )
++      expect(details.data.data.getInvitationDetails.email).toBe(email)
++    })
++  })
++
++  describe('a member list', () => {
++    it('shows who the colleagues are', async () => {
++      const listed = await TestHelpers.authenticatedGraphql<{
++        userOrganizationMembers: {
++          userId: string
++          user: { id: string; firstName: string; emails: { email: string; primary: boolean }[] }
++          role: { name: string }
++        }[]
++      }>(
++        `query M($organizationId: String!) {
++          userOrganizationMembers(organizationId: $organizationId) {
++            id userId roleId createdAt
++            user { id firstName lastName displayName emails { id email primary } }
++            role { id name }
++          }
++        }`,
++        member,
++        { organizationId },
++      )
++      expect(listed.data.errors).toBeUndefined()
++      const ownerRow = listed.data.data.userOrganizationMembers.find(row => row.userId === owner.id)
++      expect(ownerRow?.role.name).toBe('Owner')
++      expect(ownerRow?.user.emails).toEqual([
++        expect.objectContaining({ email: owner.email, primary: true }),
++      ])
++    })
++
++    it('does not carry how a colleague secures or uses their account', async () => {
++      // The owner has signed in and verified, so the columns hold values to leak.
++      expect(
++        sql(
++          `SELECT "lastSuccessfulLogin" IS NOT NULL AND "accountVerifiedAt" IS NOT NULL
++             AND "activeOrganizationId" IS NOT NULL FROM "User" WHERE id = :'id'`,
++          { id: owner.id },
++        ),
++      ).toBe('t')
++
++      const nullable = await TestHelpers.authenticatedGraphql<{
++        userOrganizationMembers: { user: Record<string, unknown> }[]
++      }>(
++        `query M($organizationId: String!) {
++          userOrganizationMembers(organizationId: $organizationId) {
++            user { id lastSuccessfulLogin lastFailedLogin lockedUntil accountVerifiedAt activeOrganizationId }
++          }
++        }`,
++        member,
++        { organizationId },
++      )
++      expect(nullable.data.errors).toBeUndefined()
++      for (const row of nullable.data.data.userOrganizationMembers) {
++        expect(row.user).toEqual({
++          id: expect.any(String),
++          lastSuccessfulLogin: null,
++          lastFailedLogin: null,
++          lockedUntil: null,
++          accountVerifiedAt: null,
++          activeOrganizationId: null,
++        })
++      }
++
++      for (const field of [
++        'isSuperAdmin',
++        'twoFactorEnabled',
++        'twoFactorMethod',
++        'failedLoginCount',
++        'emailValidated',
++        'isActive',
++        'emails { verified }',
++      ]) {
++        const response = await TestHelpers.authenticatedGraphql<{
++          userOrganizationMembers: { user: unknown }[] | null
++        }>(
++          `query M($organizationId: String!) {
++            userOrganizationMembers(organizationId: $organizationId) { user { ${field} } }
++          }`,
++          member,
++          { organizationId },
++        )
++        // A non-null field that was not loaded: an error, and no value anywhere in the answer.
++        expect(response.data.errors, field).toBeDefined()
++        expect(JSON.stringify(response.data.data ?? null), field).not.toMatch(/true|false|NONE|\d/)
++      }
++    })
++  })
++
++  describe('grant ceiling through the API', () => {
++    it('an Admin invites another Admin', async () => {
++      const email = TestHelpers.generateTestEmail('admin-invites-admin')
++      const invited = await TestHelpers.authenticatedGraphql<{
++        createOrganizationInvitation: string
++      }>(INVITE, admin, { input: { organizationId, email, roleId: roles.admin } })
++      expect(invited.data.errors).toBeUndefined()
++      expect(
++        sql(`SELECT "roleId" FROM "Invite" WHERE id = :'id'`, {
++          id: invited.data.data.createOrganizationInvitation,
++        }),
++      ).toBe(roles.admin)
++    })
++
++    it('a member who may invite cannot resend an invitation for a role above their own', async () => {
++      // A custom role that may invite and read, held by a new member.
++      const created = await TestHelpers.authenticatedGraphql<{
++        userCreateOrganizationRole: { id: string }
++      }>(
++        `mutation R($input: CreateOrganizationRoleInput!) { userCreateOrganizationRole(input: $input) { id } }`,
++        owner,
++        {
++          input: {
++            organizationId,
++            name: `Inviter ${randomUUID().slice(0, 8)}`,
++            // Everything the Member role holds, plus inviting: enough to invite Members only.
++            permissionKeys: [
++              'member:invite',
++              'member:read',
++              'organization:read',
++              'role:read',
++              'team:read',
++            ],
++          },
++        },
++      )
++      expect(created.data.errors).toBeUndefined()
++      const inviterRoleId = created.data.data.userCreateOrganizationRole.id
++      const inviter = await TestHelpers.registerUser()
++      const added = await TestHelpers.authenticatedGraphql(ADD_MEMBER, owner, {
++        input: { organizationId, userId: inviter.id, roleId: inviterRoleId },
++      })
++      expect(added.data.errors).toBeUndefined()
++
++      // The owner's invitation for an Admin: more than the inviter role holds.
++      const invited = await TestHelpers.authenticatedGraphql<{
++        createOrganizationInvitation: string
++      }>(INVITE, owner, {
++        input: {
++          organizationId,
++          email: TestHelpers.generateTestEmail('above-ceiling'),
++          roleId: roles.admin,
++        },
++      })
++      expect(invited.data.errors).toBeUndefined()
++      const invitationId = invited.data.data.createOrganizationInvitation
++      const tokenBefore = TestHelpers.invitationTokenFor(invitationId)
++
++      const RESEND = `mutation Resend($input: ResendInvitationInput!) { resendOrganizationInvitation(input: $input) }`
++      const refused = await errorsOf(
++        TestHelpers.authenticatedGraphql(RESEND, inviter, { input: { invitationId } }),
++      )
++      expect(refused?.[0]?.message).toMatch(/cannot grant permissions above your own/i)
++      expect(TestHelpers.invitationTokenFor(invitationId)).toBe(tokenBefore)
++
++      // Within its own permissions the same member resends, and so does the owner here.
++      const own = await TestHelpers.authenticatedGraphql<{ createOrganizationInvitation: string }>(
++        INVITE,
++        inviter,
++        {
++          input: {
++            organizationId,
++            email: TestHelpers.generateTestEmail('within-ceiling'),
++            roleId: roles.member,
++          },
++        },
++      )
++      expect(own.data.errors).toBeUndefined()
++      const resent = await TestHelpers.authenticatedGraphql(RESEND, inviter, {
++        input: { invitationId: own.data.data.createOrganizationInvitation },
++      })
++      expect(resent.data.errors).toBeUndefined()
++      const byOwner = await TestHelpers.authenticatedGraphql(RESEND, owner, {
++        input: { invitationId },
++      })
++      expect(byOwner.data.errors).toBeUndefined()
++      expect(TestHelpers.invitationTokenFor(invitationId)).not.toBe(tokenBefore)
++    })
++  })
++
++  describe('one membership per user', () => {
++    it('adding the same user many times at once creates one membership', async () => {
++      const target = await TestHelpers.registerUser()
++      const results = await Promise.all(
++        Array.from({ length: 8 }, () =>
++          errorsOf(
++            TestHelpers.authenticatedGraphql(ADD_MEMBER, owner, {
++              input: { organizationId, userId: target.id, roleId: roles.member },
++            }),
++          ),
++        ),
++      )
++      expect(results.filter(errors => errors === undefined)).toHaveLength(1)
++      expect(membershipCount(target.id, organizationId)).toBe('1')
++    })
++
++    it('accepting the same invitation many times at once, while being added, creates one membership', async () => {
++      const invitee = await TestHelpers.registerUser()
++      const invited = await TestHelpers.authenticatedGraphql<{
++        createOrganizationInvitation: string
++      }>(INVITE, owner, {
++        input: { organizationId, email: invitee.email, roleId: roles.member },
++      })
++      expect(invited.data.errors).toBeUndefined()
++      const token = TestHelpers.invitationTokenFor(invited.data.data.createOrganizationInvitation)
++
++      const ACCEPT = `mutation Accept($input: AcceptInvitationInput!) { acceptOrganizationInvitation(input: $input) { id } }`
++      const results = await Promise.all([
++        ...Array.from({ length: 6 }, () =>
++          errorsOf(TestHelpers.authenticatedGraphql(ACCEPT, invitee, { input: { token } })),
++        ),
++        errorsOf(
++          TestHelpers.authenticatedGraphql(ADD_MEMBER, owner, {
++            input: { organizationId, userId: invitee.id, roleId: roles.member },
++          }),
++        ),
++      ])
++      expect(results.filter(errors => errors === undefined)).toHaveLength(1)
++      expect(membershipCount(invitee.id, organizationId)).toBe('1')
++    })
++
++    it('removing or re-roling a member acts on every row they have', async () => {
++      const target = await TestHelpers.registerUser()
++      // Two rows for one user, as a double submit could leave them before this release.
++      for (let row = 0; row < 2; row++) {
++        sql(
++          `INSERT INTO "OrganizationMember" (id, "updatedAt", "userId", "organizationId", "roleId")
++           VALUES (gen_random_uuid(), now(), :'user', :'org', :'role')`,
++          { user: target.id, org: organizationId, role: roles.member },
++        )
++      }
++      expect(membershipCount(target.id, organizationId)).toBe('2')
++
++      const changed = await TestHelpers.authenticatedGraphql(UPDATE_ROLE, owner, {
++        input: { organizationId, userId: target.id, roleId: roles.admin },
++      })
++      expect(changed.data.errors).toBeUndefined()
++      expect(
++        sql(
++          `SELECT count(*) FROM "OrganizationMember"
++           WHERE "userId" = :'user' AND "organizationId" = :'org' AND "roleId" = :'role'`,
++          { user: target.id, org: organizationId, role: roles.admin },
++        ),
++      ).toBe('2')
++
++      const removed = await TestHelpers.authenticatedGraphql(
++        `mutation Remove($input: RemoveOrganizationMemberInput!) { removeOrganizationMember(input: $input) }`,
++        owner,
++        { input: { organizationId, userId: target.id } },
++      )
++      expect(removed.data.errors).toBeUndefined()
++      expect(membershipCount(target.id, organizationId)).toBe('0')
++    })
++
++    it('two ownership transfers at once leave exactly one owner', async () => {
++      const founder = await TestHelpers.registerUser()
++      const org = organizationOf(founder.id)
++      const ownerRoleId = roleOf(org, 'Owner')
++      const candidates = [await TestHelpers.registerUser(), await TestHelpers.registerUser()]
++      for (const candidate of candidates) {
++        const added = await TestHelpers.authenticatedGraphql(ADD_MEMBER, founder, {
++          input: { organizationId: org, userId: candidate.id, roleId: roleOf(org, 'Member') },
++        })
++        expect(added.data.errors).toBeUndefined()
++      }
++
++      // A transfer is confirmed with the owner's password, so both requests carry it.
++      const TRANSFER = `mutation T($input: TransferOwnershipInput!, $confirmation: AccountConfirmationInput) {
++        transferOrganizationOwnership(input: $input, confirmation: $confirmation)
++      }`
++      const results = await Promise.all(
++        candidates.map(candidate =>
++          errorsOf(
++            TestHelpers.authenticatedGraphql(TRANSFER, founder, {
++              input: { organizationId: org, newOwnerUserId: candidate.id },
++              confirmation: { currentPassword: DEFAULT_TEST_PASSWORD },
++            }),
++          ),
++        ),
++      )
++      expect(results.filter(errors => errors === undefined)).toHaveLength(1)
++      expect(
++        sql(
++          `SELECT count(*) FROM "OrganizationMember" WHERE "organizationId" = :'org' AND "roleId" = :'role'`,
++          { org, role: ownerRoleId },
++        ),
++      ).toBe('1')
++    })
++  })
++
++  describe('an invitation stored with a role of another organization', () => {
++    // The state a deployment could hold from before the binding existed. The trigger refuses to
++    // write it now, so the row is planted with the trigger off, inside one transaction.
++    function plantForeignRoleInvitation(email: string): string {
++      const token = `${randomUUID()}${randomUUID()}`.replaceAll('-', '')
++      sql(
++        `BEGIN;
++         ALTER TABLE "Invite" DISABLE TRIGGER "Invite_role_binding";
++         INSERT INTO "Invite" (id, "updatedAt", "expiresAt", email, token, "inviterId", "organizationId", "roleId")
++         VALUES (gen_random_uuid(), now(), now() + interval '1 day', :'email', :'token', :'inviter', :'org', :'role');
++         ALTER TABLE "Invite" ENABLE TRIGGER "Invite_role_binding";
++         COMMIT;`,
++        { email, token, inviter: admin.id, org: organizationId, role: otherOwnerRoleId },
++      )
++      return token
++    }
++
++    it('cannot be used to register: no account, no membership', async () => {
++      const email = TestHelpers.generateTestEmail('foreign-role-register')
++      const token = plantForeignRoleInvitation(email)
++
++      const errors = await errorsOf(
++        TestHelpers.graphql(
++          `mutation R($input: RegisterWithInvitationInput!) { registerWithInvitation(input: $input) { token status } }`,
++          {
++            input: {
++              invitationToken: token,
++              email,
++              firstName: 'Foreign',
++              lastName: 'Role',
++              password: 'SecurePass123!',
++            },
++          },
++        ),
++      )
++      expect(errors?.[0]?.message).toMatch(/invitation is missing a role/i)
++      expect(
++        sql(`SELECT count(*) FROM "Email" WHERE lower(email) = lower(:'email')`, { email }),
++      ).toBe('0')
++      expect(sql(`SELECT status FROM "Invite" WHERE token = :'token'`, { token })).toBe('PENDING')
++    })
++
++    it('cannot be accepted by an existing account', async () => {
++      const invitee = await TestHelpers.registerUser()
++      const token = plantForeignRoleInvitation(invitee.email)
++
++      const errors = await errorsOf(
++        TestHelpers.authenticatedGraphql(
++          `mutation Accept($input: AcceptInvitationInput!) { acceptOrganizationInvitation(input: $input) { id } }`,
++          invitee,
++          { input: { token } },
++        ),
++      )
++      expect(errors?.[0]?.message).toMatch(/invitation is missing a role/i)
++      expect(membershipCount(invitee.id, organizationId)).toBe('0')
++    })
++  })
++
++  describe('the database keeps roles, members and teams in one organization', () => {
++    it('refuses moving a membership or an invitation to another organization', async () => {
++      expect(() =>
++        sql(
++          `UPDATE "OrganizationMember" SET "organizationId" = :'other'
++           WHERE "userId" = :'user' AND "organizationId" = :'org'`,
++          { other: otherOrganizationId, user: member.id, org: organizationId },
++        ),
++      ).toThrow(/does not belong to this organization/)
++
++      const invited = await TestHelpers.authenticatedGraphql<{
++        createOrganizationInvitation: string
++      }>(INVITE, owner, {
++        input: {
++          organizationId,
++          email: TestHelpers.generateTestEmail('moved-invite'),
++          roleId: roles.member,
++        },
++      })
++      expect(invited.data.errors).toBeUndefined()
++      expect(() =>
++        sql(`UPDATE "Invite" SET "organizationId" = :'other' WHERE id = :'id'`, {
++          other: otherOrganizationId,
++          id: invited.data.data.createOrganizationInvitation,
++        }),
++      ).toThrow(/does not belong to this organization/)
++    })
++
++    it('refuses moving a role that is in use to another organization', async () => {
++      expect(() =>
++        sql(`UPDATE "Role" SET "organizationId" = :'other' WHERE id = :'role'`, {
++          other: otherOrganizationId,
++          role: roles.member,
++        }),
++      ).toThrow(/cannot move to another organization/)
++      expect(
++        sql(`SELECT "organizationId" FROM "Role" WHERE id = :'role'`, { role: roles.member }),
++      ).toBe(organizationId)
++    })
++
++    const insertRole = (roleOrganizationId: string) => {
++      const roleId = randomUUID()
++      sql(`INSERT INTO "Role" (id, name, "organizationId") VALUES (:'id', :'name', :'org')`, {
++        id: roleId,
++        name: `Binding ${roleId}`,
++        org: roleOrganizationId,
++      })
++      return roleId
++    }
++    const insertInvite = (roleId: string) =>
++      sql(
++        `INSERT INTO "Invite" (id, "updatedAt", "expiresAt", email, "inviterId", "organizationId", "roleId")
++         VALUES (gen_random_uuid(), now(), now() + interval '1 day', :'email', :'inviter', :'org', :'role')`,
++        {
++          email: TestHelpers.generateTestEmail('binding-invite'),
++          inviter: owner.id,
++          org: organizationId,
++          role: roleId,
++        },
++      )
++
++    it('lets a role that is in use be detached from its organization', async () => {
++      // What deleting an organization does to its roles (ON DELETE SET NULL): not a move.
++      const roleId = insertRole(organizationId)
++      insertInvite(roleId)
++      sql(`UPDATE "Role" SET "organizationId" = NULL WHERE id = :'role'`, { role: roleId })
++      expect(sql(`SELECT "organizationId" FROM "Role" WHERE id = :'role'`, { role: roleId })).toBe(
++        '',
++      )
++    })
++
++    it('does not let a role move away while a write that uses it is being checked', async () => {
++      const roleId = insertRole(organizationId)
++      // Another connection moves the still unused role and holds its transaction open.
++      const move = sqlInBackground(
++        `BEGIN;
++         UPDATE "Role" SET "organizationId" = :'other' WHERE id = :'role';
++         SELECT pg_sleep(1.5);
++         COMMIT;`,
++        { other: otherOrganizationId, role: roleId },
++      )
++      await new Promise(done => setTimeout(done, 500))
++      // The invitation waits for the move, then sees the role is no longer this organization's.
++      expect(() => insertInvite(roleId)).toThrow(/does not belong to this organization/)
++      expect(await move).toBe('')
++      expect(sql(`SELECT count(*) FROM "Invite" WHERE "roleId" = :'role'`, { role: roleId })).toBe(
++        '0',
++      )
++    })
++
++    it('refuses a team member whose role belongs to another organization, and moving such a team', async () => {
++      const teamId = randomUUID()
++      sql(
++        `INSERT INTO "Team" (id, "updatedAt", name, "organizationId") VALUES (:'team', now(), 'Binding', :'org')`,
++        { team: teamId, org: organizationId },
++      )
++      const insertTeamMember = (roleId: string) =>
++        sql(
++          `INSERT INTO "TeamMember" (id, "updatedAt", "teamId", "userId", "roleId")
++           VALUES (gen_random_uuid(), now(), :'team', :'user', :'role')`,
++          { team: teamId, user: member.id, role: roleId },
++        )
++      expect(() => insertTeamMember(otherOwnerRoleId)).toThrow(
++        /does not belong to the organization of this team/,
++      )
++      insertTeamMember(roles.member)
++      expect(() =>
++        sql(`UPDATE "TeamMember" SET "roleId" = :'role' WHERE "teamId" = :'team'`, {
++          role: otherOwnerRoleId,
++          team: teamId,
++        }),
++      ).toThrow(/does not belong to the organization of this team/)
++      expect(() =>
++        sql(`UPDATE "Team" SET "organizationId" = :'other' WHERE id = :'team'`, {
++          other: otherOrganizationId,
++          team: teamId,
++        }),
++      ).toThrow(/cannot move to another organization/)
++    })
++  })
++
++  describe('Organization.members, the field on an organization', () => {
++    const MEMBERS_OF = (userFields: string) => `query {
++      myOrganizations { id members { userId role { name } user { ${userFields} } } }
++    }`
++    const usersIn = (data: unknown) =>
++      (
++        (data as { myOrganizations?: { members?: { user: unknown }[] | null }[] } | null)
++          ?.myOrganizations ?? []
++      ).flatMap(org => (org.members ?? []).map(row => row.user))
++
++    it('shows colleagues by name and primary email', async () => {
++      const listed = await TestHelpers.authenticatedGraphql<{
++        myOrganizations: {
++          id: string
++          members: { userId: string; user: { firstName: string; emails: { email: string }[] } }[]
++        }[]
++      }>(MEMBERS_OF('id firstName lastName emails { email primary }'), member)
++      expect(listed.data.errors).toBeUndefined()
++      const here = listed.data.data.myOrganizations.find(org => org.id === organizationId)
++      const ownerRow = here?.members.find(row => row.userId === owner.id)
++      expect(ownerRow?.user.emails).toEqual([{ email: owner.email, primary: true }])
++    })
++
++    it('does not carry how a colleague secures or uses their account', async () => {
++      const nullable = await TestHelpers.authenticatedGraphql<{
++        myOrganizations: { members: { user: Record<string, unknown> }[] }[]
++      }>(
++        MEMBERS_OF(
++          'id lastSuccessfulLogin lockedUntil accountVerifiedAt activeOrganizationId emailVerificationPending',
++        ),
++        member,
++      )
++      expect(nullable.data.errors).toBeUndefined()
++      for (const org of nullable.data.data.myOrganizations) {
++        for (const row of org.members) {
++          expect(row.user).toEqual({
++            id: expect.any(String),
++            lastSuccessfulLogin: null,
++            lockedUntil: null,
++            accountVerifiedAt: null,
++            activeOrganizationId: null,
++            // Unknown for a colleague, not "false".
++            emailVerificationPending: null,
++          })
++        }
++      }
++
++      for (const field of [
++        'isSuperAdmin',
++        'twoFactorEnabled',
++        'failedLoginCount',
++        'emailValidated',
++      ]) {
++        const response = await TestHelpers.authenticatedGraphql<unknown>(MEMBERS_OF(field), member)
++        // A non-null field that was not loaded: an error, and no value for any colleague.
++        expect(response.data.errors, field).toBeDefined()
++        expect(
++          usersIn(response.data.data).every(user => user === null),
++          field,
++        ).toBe(true)
++      }
++    })
++  })
++
++  describe('generic lists for a platform superadmin', () => {
++    let superAdmin: TestUser
++
++    beforeAll(async () => {
++      superAdmin = await TestHelpers.registerUser()
++      sql(`UPDATE "User" SET "isSuperAdmin" = true WHERE id = :'id'`, { id: superAdmin.id })
++    })
++
++    it('refuse to search a column the API does not return', async () => {
++      const cases: [string, string][] = [
++        ['invitesCount', 'token'],
++        ['usersCount', 'password'],
++        ['usersCount', 'twoFactorSecret'],
++        ['usersCount', 'passwordResetToken'],
++        ['emailsCount', 'verifyToken'],
++      ]
++      for (const [operation, field] of cases) {
++        const errors = await errorsOf(
++          TestHelpers.authenticatedGraphql(
++            `query C($input: ${operation === 'invitesCount' ? 'ListInviteInput' : operation === 'usersCount' ? 'ListUserInput' : 'ListEmailInput'}) {
++              ${operation}(input: $input) { filteredTotal total }
++            }`,
++            superAdmin,
++            { input: { search: 'a', searchFields: [field] } },
++          ),
++        )
++        expect(errors?.[0]?.message, `${operation} ${field}`).toMatch(/cannot be searched/i)
++      }
++      const list = await errorsOf(
++        TestHelpers.authenticatedGraphql(
++          `query L($input: ListInviteInput) { invites(input: $input) { id } }`,
++          superAdmin,
++          { input: { search: 'a', searchFields: ['email', 'token'] } },
++        ),
++      )
++      expect(list?.[0]?.message).toMatch(/cannot be searched/i)
++    })
++
++    it('still search a readable column', async () => {
++      const email = TestHelpers.generateTestEmail('searchable-invite')
++      const invited = await TestHelpers.authenticatedGraphql(INVITE, owner, {
++        input: { organizationId, email, roleId: roles.member },
++      })
++      expect(invited.data.errors).toBeUndefined()
++      const counted = await TestHelpers.authenticatedGraphql<{
++        invitesCount: { filteredTotal: number }
++      }>(
++        `query C($input: ListInviteInput) { invitesCount(input: $input) { filteredTotal } }`,
++        superAdmin,
++        { input: { search: email, searchFields: ['email'] } },
++      )
++      expect(counted.data.errors).toBeUndefined()
++      expect(counted.data.data.invitesCount.filteredTotal).toBe(1)
++    })
++
++    it('load a list whose stored search fields include a column that is not text', async () => {
++      const query = `query L($input: ListUserInput) { users(input: $input) { id } }`
++      // No search term (every list load of the data browser): the names are not looked at.
++      const loaded = await TestHelpers.authenticatedGraphql(query, superAdmin, {
++        input: { search: '', searchFields: ['firstName', 'isSuperAdmin', 'createdAt'] },
++      })
++      expect(loaded.data.errors).toBeUndefined()
++      // With a term, the readable non-text names are left out and the text one is searched.
++      const searched = await TestHelpers.authenticatedGraphql<{ users: { id: string }[] }>(
++        query,
++        superAdmin,
++        {
++          input: { search: 'a', searchFields: ['isSuperAdmin', 'firstName', 'createdAt'] },
++        },
++      )
++      expect(searched.data.errors).toBeUndefined()
++    })
++
++    it('create an invitation without ever holding its token', async () => {
++      const email = TestHelpers.generateTestEmail('generic-invite')
++      const created = await TestHelpers.authenticatedGraphql<{ createInvite: { id: string } }>(
++        `mutation C($input: CreateInviteInput!) { createInvite(input: $input) { id email status } }`,
++        superAdmin,
++        {
++          input: {
++            email,
++            expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
++            inviterId: owner.id,
++            organizationId,
++            roleId: roles.member,
++          },
++        },
++      )
++      expect(created.data.errors).toBeUndefined()
++      // The database gave it a random token nobody was shown.
++      expect(TestHelpers.invitationTokenFor(created.data.data.createInvite.id)).toMatch(
++        /^[0-9a-f]{64}$/,
++      )
++      expect(JSON.stringify(created.data)).not.toMatch(/[0-9a-f]{64}/)
++    })
++  })
++})
+diff --git a/apps/api-e2e/src/security/permissions.spec.ts b/apps/api-e2e/src/security/permissions.spec.ts
+index 2fbefdb..ce5df1e 100644
+--- a/apps/api-e2e/src/security/permissions.spec.ts
++++ b/apps/api-e2e/src/security/permissions.spec.ts
+@@ -183,11 +183,13 @@ describe('CRITICAL: Permission Enforcement', () => {
+         `Failed to create member invitation: ${JSON.stringify(memberInviteResponse.data.errors)}`,
+       )
+     }
+-    const adminToken = adminInviteResponse.data.data.createOrganizationInvitation
+-    const memberToken = memberInviteResponse.data.data.createOrganizationInvitation
+-    console.log('\n🔍 Invitation tokens:')
+-    console.log(`  - Admin token: ${adminToken}`)
+-    console.log(`  - Member token: ${memberToken}`)
++    // The mutation answers with the invitation id; the token is only in the mailed link.
++    const adminToken = TestHelpers.invitationTokenFor(
++      adminInviteResponse.data.data.createOrganizationInvitation,
++    )
++    const memberToken = TestHelpers.invitationTokenFor(
++      memberInviteResponse.data.data.createOrganizationInvitation,
++    )
+     console.log(`  - Expected admin role ID: ${roleIds.admin}`)
+     console.log(`  - Expected member role ID: ${roleIds.member}`)
+     // Check invitation details before acceptance
+@@ -355,7 +357,9 @@ describe('CRITICAL: Permission Enforcement', () => {
+         ...tempUserRegUser,
+       }
+       // Accept invitation
+-      const tempToken = inviteResponse.data.data.createOrganizationInvitation
++      const tempToken = TestHelpers.invitationTokenFor(
++        inviteResponse.data.data.createOrganizationInvitation,
++      )
+       await TestHelpers.authenticatedGraphql(
+         `mutation AcceptInvitation($input: AcceptInvitationInput!) {
+           acceptOrganizationInvitation(input: $input) { id }
+diff --git a/apps/api-e2e/src/support/test-helpers.ts b/apps/api-e2e/src/support/test-helpers.ts
+index 397f739..1b68c4f 100644
+--- a/apps/api-e2e/src/support/test-helpers.ts
++++ b/apps/api-e2e/src/support/test-helpers.ts
+@@ -155,6 +155,14 @@ export class TestHelpers {
+     return token
+   }
+ 
++  /**
++   * The token of an invitation, read from the database: the API never returns it (the invitee gets
++   * it in the mailed link), so a test that plays the invitee looks it up by the invitation's id.
++   */
++  static invitationTokenFor(invitationId: string): string {
++    return sql(`SELECT token FROM "Invite" WHERE id = :'id'`, { id: invitationId })
++  }
++
+   static async loginUser(email: string, password = 'TestPassword123!'): Promise<TestUser> {
+     const loginMutation = `
+       mutation Login($input: LoginInput!) {
+diff --git a/apps/web/app/routes/settings/members.tsx b/apps/web/app/routes/settings/members.tsx
+index 605e8d0..b7f4891 100644
+--- a/apps/web/app/routes/settings/members.tsx
++++ b/apps/web/app/routes/settings/members.tsx
+@@ -34,6 +34,13 @@ import {
+   type OrganizationRolesQuery,
+ } from '@nestled-template/shared/sdk'
+ import { useReadQuery, useQuery, useMutation } from '@apollo/client/react'
++import {
++  AccountConfirmationFields,
++  type AccountConfirmationValue,
++  EMPTY_ACCOUNT_CONFIRMATION,
++  accountConfirmationInput,
++  isAccountConfirmationComplete,
++} from '../../components/account-confirmation'
+ 
+ // Permission descriptions for display
+ const permissionDescriptions: Record<string, string> = {
+@@ -184,7 +191,22 @@ function getAssignableRoles(
+   activeOrganizationMember: ActiveOrganizationMember | null | undefined,
+ ) {
+   if (isOwnerRole(activeOrganizationMember?.role?.name)) return roles
+-  return roles.filter(role => !isOwnerRole(role.name))
++  // What the API accepts from anyone else: never Owner, and never a role holding a permission
++  // the caller lacks. Offering only those keeps the picker from proposing a refused choice.
++  const held = new Set(
++    (activeOrganizationMember?.role?.permissions ?? []).map(
++      permission => `${permission.subject}:${permission.action}`,
++    ),
++  )
++  const holdsEverything = held.has('all:manage')
++  return roles.filter(
++    role =>
++      !isOwnerRole(role.name) &&
++      (holdsEverything ||
++        (role.permissions ?? []).every(permission =>
++          held.has(`${permission.subject}:${permission.action}`),
++        )),
++  )
+ }
+ 
+ export const loader = apolloLoader()(({ preloadQuery }) => {
+@@ -195,6 +217,87 @@ export const loader = apolloLoader()(({ preloadQuery }) => {
+   return { myOrganizationsQueryRef, meQueryRef }
+ })
+ 
++type AccountConfirmationInput = ReturnType<typeof accountConfirmationInput>
++
++/**
++ * What an owner is asked before someone is made an Owner (by role change, invitation, or resending
++ * an Owner invitation): their password, or the mailed code. The API refuses the grant without it.
++ * `run` rejects when the API refuses; the message is shown here and the modal stays open.
++ */
++function OwnerGrantConfirmationModal({
++  message,
++  hasPassword,
++  run,
++  onClose,
++}: Readonly<{
++  message: string
++  hasPassword: boolean | null | undefined
++  run: (confirmation: AccountConfirmationInput) => Promise<void>
++  onClose: () => void
++}>) {
++  const [confirmation, setConfirmation] = useState<AccountConfirmationValue>(
++    EMPTY_ACCOUNT_CONFIRMATION,
++  )
++  const [error, setError] = useState<string | null>(null)
++  const [busy, setBusy] = useState(false)
++  const complete = isAccountConfirmationComplete(hasPassword, confirmation)
++
++  async function handleSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
++    event.preventDefault()
++    if (!complete || busy) return
++    setError(null)
++    setBusy(true)
++    try {
++      await run(accountConfirmationInput(hasPassword, confirmation))
++    } catch (caught) {
++      setError((caught as Error)?.message ?? 'The change could not be confirmed')
++      setBusy(false)
++    }
++  }
++
++  return (
++    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
++      <form
++        onSubmit={handleSubmit}
++        aria-label="Confirm granting the Owner role"
++        className="rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-6 shadow-xl max-w-md w-full"
++      >
++        <h3 className="text-lg font-semibold text-zinc-900 dark:text-white mb-2">
++          Confirm it is you
++        </h3>
++        <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-4">{message}</p>
++        {error && (
++          <p role="alert" className="mb-4 text-sm text-rose-600 dark:text-rose-400">
++            {error}
++          </p>
++        )}
++        <AccountConfirmationFields
++          hasPassword={hasPassword}
++          value={confirmation}
++          onChange={setConfirmation}
++          purpose="to grant the Owner role"
++        />
++        <div className="mt-6 flex gap-3">
++          <button
++            type="button"
++            onClick={onClose}
++            className="flex-1 px-4 py-2 bg-zinc-200 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-lg text-sm font-medium hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-colors"
++          >
++            Cancel
++          </button>
++          <button
++            type="submit"
++            disabled={!complete || busy}
++            className="flex-1 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
++          >
++            {busy ? 'Confirming…' : 'Grant Owner role'}
++          </button>
++        </div>
++      </form>
++    </div>
++  )
++}
++
+ export default function MembersSettings() {
+   const loaderData = useLoaderData<typeof loader>()
+   const { data: orgData } = useReadQuery(loaderData.myOrganizationsQueryRef)
+@@ -215,6 +318,11 @@ export default function MembersSettings() {
+     message: string
+     onConfirm: () => void
+   } | null>(null)
++  // Set while an owner is being asked to confirm a grant of the Owner role.
++  const [ownerGrant, setOwnerGrant] = useState<{
++    message: string
++    run: (confirmation: AccountConfirmationInput) => Promise<void>
++  } | null>(null)
+ 
+   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
+   const [inviteMember] = useMutation(CreateOrganizationInvitation, { errorPolicy: 'none' })
+@@ -256,6 +364,11 @@ export default function MembersSettings() {
+   const invitations =
+     invitationsData?.organizationInvitations?.filter(inv => inv.status === 'PENDING') || []
+ 
++  /** Whether this role is the organization's Owner role, which the API asks a confirmation for. */
++  function grantsOwner(roleId: string): boolean {
++    return isOwnerRole(roles.find(role => role.id === roleId)?.name)
++  }
++
+   async function handleInviteMember(input: { email: string; roleId: string }) {
+     setFormError(null)
+     setFormSuccess(null)
+@@ -264,28 +377,42 @@ export default function MembersSettings() {
+       setFormError('No active organization selected')
+       return
+     }
++    const organizationId = activeOrganization.id
+ 
+-    try {
++    const send = async (confirmation?: AccountConfirmationInput) => {
+       await inviteMember({
+         variables: {
+-          input: {
+-            organizationId: activeOrganization.id,
+-            email: input.email,
+-            roleId: input.roleId,
+-          },
++          input: { organizationId, email: input.email, roleId: input.roleId },
++          ...(confirmation ? { confirmation } : {}),
+         },
+       })
+-
++      setOwnerGrant(null)
+       setFormSuccess('Invitation sent successfully!')
+       setShowInviteForm(false)
+       refetch()
+       refetchInvitations()
++    }
++
++    if (grantsOwner(input.roleId)) {
++      setOwnerGrant({
++        message: `You are inviting ${input.email} as an Owner. Owners have full control of the organization.`,
++        run: send,
++      })
++      return
++    }
++
++    try {
++      await send()
+     } catch (error) {
+       setFormError((error as Error)?.message ?? 'Failed to send invitation')
+     }
+   }
+ 
+-  async function handleResendInvitation(invitationId: string, email: string) {
++  async function handleResendInvitation(
++    invitationId: string,
++    email: string,
++    roleName?: string | null,
++  ) {
+     setConfirmModal({
+       isOpen: true,
+       title: 'Resend Invitation',
+@@ -300,17 +427,26 @@ export default function MembersSettings() {
+           return
+         }
+ 
+-        try {
++        const send = async (confirmation?: AccountConfirmationInput) => {
+           await resendInvitation({
+-            variables: {
+-              input: {
+-                invitationId,
+-              },
+-            },
++            variables: { input: { invitationId }, ...(confirmation ? { confirmation } : {}) },
+           })
+-
++          setOwnerGrant(null)
+           setFormSuccess(`Invitation resent to ${email}`)
+           refetchInvitations()
++        }
++
++        // Resending an Owner invitation renews the offer of the Owner role.
++        if (isOwnerRole(roleName)) {
++          setOwnerGrant({
++            message: `You are renewing the invitation of ${email} as an Owner. Owners have full control of the organization.`,
++            run: send,
++          })
++          return
++        }
++
++        try {
++          await send()
+         } catch (error) {
+           setFormError((error as Error)?.message ?? 'Failed to resend invitation')
+         }
+@@ -394,22 +530,33 @@ export default function MembersSettings() {
+       return
+     }
+ 
+-    try {
++    const organizationId = activeOrganization.id
++    const editingUserName =
++      [editingUser.firstName, editingUser.lastName].filter(Boolean).join(' ') || 'member'
++
++    const send = async (confirmation?: AccountConfirmationInput) => {
+       await updateMemberRole({
+         variables: {
+-          input: {
+-            organizationId: activeOrganization.id,
+-            userId: editingUser.id,
+-            roleId: newRoleId,
+-          },
++          input: { organizationId, userId: editingUser.id, roleId: newRoleId },
++          ...(confirmation ? { confirmation } : {}),
+         },
+       })
+-
+-      const editingUserName =
+-        [editingUser.firstName, editingUser.lastName].filter(Boolean).join(' ') || 'member'
++      setOwnerGrant(null)
+       setFormSuccess(`Role updated successfully for ${editingUserName}`)
+       setEditingMember(null)
+       refetch()
++    }
++
++    if (grantsOwner(newRoleId)) {
++      setOwnerGrant({
++        message: `You are making ${editingUserName} an Owner. Owners have full control of the organization.`,
++        run: send,
++      })
++      return
++    }
++
++    try {
++      await send()
+     } catch (error) {
+       setFormError((error as Error)?.message ?? 'Failed to update member role')
+     }
+@@ -528,8 +675,17 @@ export default function MembersSettings() {
+           </div>
+         )}
+ 
++        {ownerGrant && (
++          <OwnerGrantConfirmationModal
++            message={ownerGrant.message}
++            hasPassword={user?.hasPassword}
++            run={ownerGrant.run}
++            onClose={() => setOwnerGrant(null)}
++          />
++        )}
++
+         {/* Edit Member Role Modal */}
+-        {editingMember && (
++        {editingMember && !ownerGrant && (
+           <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+             <div className="rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-white/5 p-6 backdrop-blur shadow-xl max-w-md w-full">
+               <div className="flex items-center gap-3 mb-4">
+@@ -768,7 +924,13 @@ export default function MembersSettings() {
+                     <RequirePermission permission="member:invite" fallback={null}>
+                       <div className="flex items-center gap-1">
+                         <button
+-                          onClick={() => handleResendInvitation(invitation.id, invitation.email)}
++                          onClick={() =>
++                            handleResendInvitation(
++                              invitation.id,
++                              invitation.email,
++                              invitation.role?.name,
++                            )
++                          }
+                           className="p-1.5 rounded text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-500/10"
+                           title="Resend invitation"
+                         >
+diff --git a/apps/web/tests/routes/settings/members.spec.tsx b/apps/web/tests/routes/settings/members.spec.tsx
+index 1ffbe85..065c18e 100644
+--- a/apps/web/tests/routes/settings/members.spec.tsx
++++ b/apps/web/tests/routes/settings/members.spec.tsx
+@@ -1,5 +1,5 @@
+ import React from 'react'
+-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
++import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+ import { beforeEach, describe, expect, it, vi } from 'vitest'
+ import { createTestRouter } from '../../helpers/createTestRouter'
+ import MembersSettings from '../../../app/routes/settings/members'
+@@ -19,6 +19,9 @@ const refetchInvitations = vi.fn()
+ let mutationIndex = 0
+ let queryIndex = 0
+ let mockLastFormFields: any[] = []
++// What the stubbed invite form submits, and the role of the pending invitation.
++let ownerInvite = false
++let pendingInvitationRole = 'Member'
+ 
+ vi.mock('react-router', async importOriginal => {
+   const actual = await importOriginal<typeof import('react-router')>()
+@@ -48,7 +51,9 @@ vi.mock('@nestledjs/forms', () => ({
+     return (
+       <button
+         type="button"
+-        onClick={() => submit({ email: 'new@example.com', roleId: 'role-member' })}
++        onClick={() =>
++          submit({ email: 'new@example.com', roleId: ownerInvite ? 'role-owner' : 'role-member' })
++        }
+       >
+         Submit Invite Form
+       </button>
+@@ -71,6 +76,7 @@ vi.mock('@nestled-template/shared/sdk', async importOriginal => {
+     UserOrganizationMembers: doc,
+     OrganizationRoles: doc,
+     OrganizationInvitations: doc,
++    RequestAccountConfirmationCode: { ...doc, requestsConfirmationCode: true },
+   }
+ })
+ 
+@@ -130,6 +136,8 @@ describe('MembersSettings', () => {
+     mutationIndex = 0
+     queryIndex = 0
+     mockLastFormFields = []
++    ownerInvite = false
++    pendingInvitationRole = 'Member'
+     Object.values(mutationMocks).forEach(mock => mock.mockResolvedValue({ data: {} }))
+ 
+     mockUseReadQuery.mockImplementation((queryRef: any) => {
+@@ -137,7 +145,9 @@ describe('MembersSettings', () => {
+       return { data: { me: { id: 'user-current' } } }
+     })
+ 
+-    mockUseMutation.mockImplementation(() => {
++    mockUseMutation.mockImplementation((document: { requestsConfirmationCode?: boolean }) => {
++      // The confirmation fields' own mutation, rendered only while an Owner grant is confirmed.
++      if (document?.requestsConfirmationCode) return [vi.fn(), { loading: false }]
+       const mutations = [
+         mutationMocks.invite,
+         mutationMocks.resend,
+@@ -174,7 +184,7 @@ describe('MembersSettings', () => {
+               status: 'PENDING',
+               expiresAt: '2026-06-01T00:00:00.000Z',
+               inviter: { firstName: 'Current', lastName: 'User' },
+-              role: { name: 'Member' },
++              role: { name: pendingInvitationRole },
+             },
+             {
+               id: 'inv-2',
+@@ -281,6 +291,74 @@ describe('MembersSettings', () => {
+     expect(roleLabels).not.toContain('Owner')
+   })
+ 
++  it('offers only the roles within the permissions of the member who is inviting', () => {
++    mockUseReadQuery.mockImplementation((queryRef: any) => {
++      if (queryRef.query === 'orgs') {
++        return {
++          data: {
++            myOrganizations: [
++              {
++                ...organization,
++                members: [
++                  {
++                    id: 'member-current',
++                    userId: 'user-current',
++                    role: {
++                      name: 'Inviter',
++                      permissions: [
++                        { subject: 'member', action: 'invite' },
++                        { subject: 'member', action: 'read' },
++                      ],
++                    },
++                  },
++                ],
++              },
++            ],
++          },
++        }
++      }
++      return { data: { me: { id: 'user-current' } } }
++    })
++    mockUseQuery.mockImplementation(() => {
++      const currentQuery = queryIndex % 3
++      queryIndex += 1
++      if (currentQuery === 0) {
++        return { data: { userOrganizationMembers: members }, loading: false, error: null }
++      }
++      if (currentQuery === 1) {
++        return {
++          data: {
++            organizationRoles: [
++              roles[0],
++              {
++                id: 'role-billing',
++                name: 'Billing',
++                description: null,
++                permissions: [{ id: 'p-1', subject: 'billing', action: 'manage' }],
++              },
++              {
++                id: 'role-reader',
++                name: 'Reader',
++                description: null,
++                permissions: [{ id: 'p-2', subject: 'member', action: 'read' }],
++              },
++              roles[2],
++            ],
++          },
++        }
++      }
++      return { data: { organizationInvitations: [] }, loading: false }
++    })
++
++    renderRoute()
++
++    fireEvent.click(screen.getByRole('button', { name: /Invite Member/i }))
++
++    const roleField = mockLastFormFields.find(field => field.key === 'roleId')
++    const roleLabels = roleField.options.options.map((option: { label: string }) => option.label)
++    expect(roleLabels).toEqual(['Select a role...', 'Reader', 'Member'])
++  })
++
+   it('resends invitations after confirmation', async () => {
+     renderRoute()
+ 
+@@ -332,7 +410,7 @@ describe('MembersSettings', () => {
+ 
+     fireEvent.click(screen.getByTitle('Edit role'))
+     fireEvent.change(screen.getByLabelText('Select New Role'), {
+-      target: { value: 'role-owner' },
++      target: { value: 'role-admin' },
+     })
+ 
+     await waitFor(() => {
+@@ -341,11 +419,147 @@ describe('MembersSettings', () => {
+           input: {
+             organizationId: 'org-1',
+             userId: 'user-other',
+-            roleId: 'role-owner',
++            roleId: 'role-admin',
+           },
+         },
+       })
+     })
+     expect(screen.getByText('Role updated successfully for Other Member')).toBeInTheDocument()
++    expect(screen.queryByRole('form', { name: /granting the Owner role/i })).toBeNull()
++  })
++
++  describe('granting the Owner role', () => {
++    const confirmWith = (password: string) => {
++      fireEvent.change(screen.getByLabelText(/Current password/), { target: { value: password } })
++      fireEvent.click(screen.getByRole('button', { name: 'Grant Owner role' }))
++    }
++
++    it('asks the owner for their password before making a member an Owner', async () => {
++      renderRoute()
++
++      fireEvent.click(screen.getByTitle('Edit role'))
++      fireEvent.change(screen.getByLabelText('Select New Role'), {
++        target: { value: 'role-owner' },
++      })
++
++      // Nothing is sent until the owner has confirmed.
++      expect(screen.getByRole('form', { name: /granting the Owner role/i })).toBeInTheDocument()
++      expect(screen.getByText(/making Other Member an Owner/)).toBeInTheDocument()
++      expect(mutationMocks.updateRole).not.toHaveBeenCalled()
++      expect(screen.getByRole('button', { name: 'Grant Owner role' })).toBeDisabled()
++
++      confirmWith('my-password')
++
++      await waitFor(() => {
++        expect(mutationMocks.updateRole).toHaveBeenCalledWith({
++          variables: {
++            input: { organizationId: 'org-1', userId: 'user-other', roleId: 'role-owner' },
++            confirmation: { currentPassword: 'my-password' },
++          },
++        })
++      })
++      await waitFor(() =>
++        expect(screen.getByText('Role updated successfully for Other Member')).toBeInTheDocument(),
++      )
++      expect(screen.queryByRole('form', { name: /granting the Owner role/i })).toBeNull()
++    })
++
++    it('shows the refusal and keeps asking when the password is wrong', async () => {
++      mutationMocks.updateRole.mockRejectedValue(new Error('Current password is incorrect'))
++      renderRoute()
++
++      fireEvent.click(screen.getByTitle('Edit role'))
++      fireEvent.change(screen.getByLabelText('Select New Role'), {
++        target: { value: 'role-owner' },
++      })
++      confirmWith('wrong')
++
++      await waitFor(() =>
++        expect(screen.getByRole('alert')).toHaveTextContent('Current password is incorrect'),
++      )
++      expect(screen.getByRole('form', { name: /granting the Owner role/i })).toBeInTheDocument()
++    })
++
++    it('grants nothing when the owner cancels', () => {
++      renderRoute()
++
++      fireEvent.click(screen.getByTitle('Edit role'))
++      fireEvent.change(screen.getByLabelText('Select New Role'), {
++        target: { value: 'role-owner' },
++      })
++      const dialog = screen.getByRole('form', { name: /granting the Owner role/i })
++      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
++
++      expect(screen.queryByRole('form', { name: /granting the Owner role/i })).toBeNull()
++      expect(mutationMocks.updateRole).not.toHaveBeenCalled()
++    })
++
++    it('asks an account with no password for the mailed code', async () => {
++      mockUseReadQuery.mockImplementation((queryRef: any) => {
++        if (queryRef.query === 'orgs') return { data: { myOrganizations: [organization] } }
++        return { data: { me: { id: 'user-current', hasPassword: false } } }
++      })
++      renderRoute()
++
++      fireEvent.click(screen.getByTitle('Edit role'))
++      fireEvent.change(screen.getByLabelText('Select New Role'), {
++        target: { value: 'role-owner' },
++      })
++      fireEvent.change(screen.getByLabelText(/Confirmation code/), { target: { value: '482913' } })
++      fireEvent.click(screen.getByRole('button', { name: 'Grant Owner role' }))
++
++      await waitFor(() =>
++        expect(mutationMocks.updateRole.mock.calls[0][0].variables.confirmation).toEqual({
++          emailCode: '482913',
++        }),
++      )
++    })
++
++    it('asks before inviting someone as an Owner', async () => {
++      ownerInvite = true
++      renderRoute()
++
++      fireEvent.click(screen.getByRole('button', { name: /Invite Member/i }))
++      fireEvent.click(screen.getByRole('button', { name: /Submit Invite Form/i }))
++
++      expect(screen.getByText(/inviting new@example.com as an Owner/)).toBeInTheDocument()
++      expect(mutationMocks.invite).not.toHaveBeenCalled()
++
++      confirmWith('my-password')
++
++      await waitFor(() => {
++        expect(mutationMocks.invite).toHaveBeenCalledWith({
++          variables: {
++            input: { organizationId: 'org-1', email: 'new@example.com', roleId: 'role-owner' },
++            confirmation: { currentPassword: 'my-password' },
++          },
++        })
++      })
++      await waitFor(() =>
++        expect(screen.getByText('Invitation sent successfully!')).toBeInTheDocument(),
++      )
++    })
++
++    it('asks before resending an Owner invitation', async () => {
++      pendingInvitationRole = 'Owner'
++      renderRoute()
++
++      fireEvent.click(screen.getByTitle('Resend invitation'))
++      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
++
++      expect(screen.getByText(/renewing the invitation of pending@example.com/)).toBeInTheDocument()
++      expect(mutationMocks.resend).not.toHaveBeenCalled()
++
++      confirmWith('my-password')
++
++      await waitFor(() => {
++        expect(mutationMocks.resend).toHaveBeenCalledWith({
++          variables: {
++            input: { invitationId: 'inv-1' },
++            confirmation: { currentPassword: 'my-password' },
++          },
++        })
++      })
++    })
+   })
+ })
+diff --git a/libs/api/core/models/src/lib/models/models.ts b/libs/api/core/models/src/lib/models/models.ts
+index 1050a11..ad3dbba 100644
+--- a/libs/api/core/models/src/lib/models/models.ts
++++ b/libs/api/core/models/src/lib/models/models.ts
+@@ -209,9 +209,6 @@ export class Invite {
+   @Field(() => String)
+   email!: string
+ 
+-  @Field(() => String)
+-  token!: string
+-
+   @Field(() => String)
+   inviterId!: string
+ 
+diff --git a/libs/api/custom/src/lib/default/organization/organization.resolver.ts b/libs/api/custom/src/lib/default/organization/organization.resolver.ts
+index 42e54a4..f8cc123 100644
+--- a/libs/api/custom/src/lib/default/organization/organization.resolver.ts
++++ b/libs/api/custom/src/lib/default/organization/organization.resolver.ts
+@@ -1,4 +1,5 @@
+-import { Args, Mutation, Query, ResolveField, Resolver, Parent } from '@nestjs/graphql'
++import { Args, Context, Mutation, Query, ResolveField, Resolver, Parent } from '@nestjs/graphql'
++import { ModuleRef } from '@nestjs/core'
+ import { UseGuards, Injectable } from '@nestjs/common'
+ import {
+   Authenticated,
+@@ -10,6 +11,7 @@ import {
+   RequireOrganizationPermission,
+   RequireVerifiedEmail,
+ } from '@nestled-template/api/utils'
++import type { NestContextType } from '@nestled-template/api/utils'
+ import {
+   Organization,
+   User,
+@@ -18,6 +20,12 @@ import {
+   Role,
+ } from '@nestled-template/api/core/models'
+ import { OrganizationService } from './organization.service'
++import {
++  ACCOUNT_CONFIRMATION_ARG,
++  AccountConfirmationGuard,
++  confirmAccountOwner,
++} from '../../plugins/auth/account-confirmation.guard'
++import { AccountConfirmationInput } from '../../plugins/auth/dto/account-confirmation.input'
+ import {
+   AddOrganizationMemberInput,
+   RemoveOrganizationMemberInput,
+@@ -40,7 +48,18 @@ import {
+ @Resolver(() => Organization)
+ @Injectable()
+ export class OrganizationResolver {
+-  constructor(private readonly customService: OrganizationService) {}
++  constructor(
++    private readonly customService: OrganizationService,
++    private readonly moduleRef: ModuleRef,
++  ) {}
++
++  /**
++   * How the service asks the acting owner to confirm their account. It runs this only when the
++   * role being handed out is the organization's Owner role: every other role is assigned as before.
++   */
++  private ownerGrantConfirmation(context: NestContextType, confirmation: unknown) {
++    return () => confirmAccountOwner(this.moduleRef, context.req, confirmation)
++  }
+ 
+   // Custom user-specific Organization operations
+ 
+@@ -86,8 +105,14 @@ export class OrganizationResolver {
+   async addOrganizationMember(
+     @CtxUser() user: User,
+     @Args('input') input: AddOrganizationMemberInput,
++    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) confirmation?: AccountConfirmationInput,
++    @Context() context?: NestContextType,
+   ): Promise<boolean> {
+-    return this.customService.addOrganizationMember(user.id, input)
++    return this.customService.addOrganizationMember(
++      user.id,
++      input,
++      this.ownerGrantConfirmation(context as NestContextType, confirmation),
++    )
+   }
+ 
+   @Mutation(() => Boolean)
+@@ -108,13 +133,22 @@ export class OrganizationResolver {
+   async updateOrganizationMemberRole(
+     @CtxUser() user: User,
+     @Args('input') input: UpdateMemberRoleInput,
++    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) confirmation?: AccountConfirmationInput,
++    @Context() context?: NestContextType,
+   ): Promise<boolean> {
+-    return this.customService.updateOrganizationMemberRole(user.id, input)
++    return this.customService.updateOrganizationMemberRole(
++      user.id,
++      input,
++      this.ownerGrantConfirmation(context as NestContextType, confirmation),
++    )
+   }
+ 
+   // Invitation Management
+ 
+-  @Mutation(() => String)
++  @Mutation(() => String, {
++    description:
++      'Creates the invitation and mails its link. Returns the invitation id, never the token.',
++  })
+   @RequireOrganizationPermission(['member:invite'], {
+     organizationIdPath: 'input.organizationId',
+   })
+@@ -122,8 +156,14 @@ export class OrganizationResolver {
+   async createOrganizationInvitation(
+     @CtxUser() user: User,
+     @Args('input') input: CreateInvitationInput,
++    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) confirmation?: AccountConfirmationInput,
++    @Context() context?: NestContextType,
+   ): Promise<string> {
+-    return this.customService.createOrganizationInvitation(user.id, input)
++    return this.customService.createOrganizationInvitation(
++      user.id,
++      input,
++      this.ownerGrantConfirmation(context as NestContextType, confirmation),
++    )
+   }
+ 
+   @Mutation(() => Boolean)
+@@ -133,8 +173,14 @@ export class OrganizationResolver {
+   async resendOrganizationInvitation(
+     @CtxUser() user: User,
+     @Args('input') input: ResendInvitationInput,
++    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) confirmation?: AccountConfirmationInput,
++    @Context() context?: NestContextType,
+   ): Promise<boolean> {
+-    return this.customService.resendOrganizationInvitation(user.id, input)
++    return this.customService.resendOrganizationInvitation(
++      user.id,
++      input,
++      this.ownerGrantConfirmation(context as NestContextType, confirmation),
++    )
+   }
+ 
+   @Mutation(() => Boolean)
+@@ -181,13 +227,17 @@ export class OrganizationResolver {
+ 
+   // Organization Ownership Transfer
+ 
++  // AccountConfirmationGuard is listed above the permission decorator so it runs after its
++  // guards: the owner's password (or mailed code) is asked for once the request is authenticated.
+   @Mutation(() => Boolean)
++  @UseGuards(AccountConfirmationGuard)
+   @RequireOrganizationPermission(['organization:update'], {
+     organizationIdPath: 'input.organizationId',
+   })
+   async transferOrganizationOwnership(
+     @CtxUser() user: User,
+     @Args('input') input: TransferOrganizationOwnershipInput,
++    @Args(ACCOUNT_CONFIRMATION_ARG, { nullable: true }) _confirmation?: AccountConfirmationInput,
+   ): Promise<boolean> {
+     return this.customService.transferOrganizationOwnership(user.id, input)
+   }
+diff --git a/libs/api/custom/src/lib/default/organization/organization.service.spec.ts b/libs/api/custom/src/lib/default/organization/organization.service.spec.ts
+index 11ced58..11978e9 100644
+--- a/libs/api/custom/src/lib/default/organization/organization.service.spec.ts
++++ b/libs/api/custom/src/lib/default/organization/organization.service.spec.ts
+@@ -40,6 +40,7 @@ describe('OrganizationService', () => {
+         findFirst: jest.fn(),
+         findMany: jest.fn(),
+         update: jest.fn(),
++        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+         delete: jest.fn(),
+         deleteMany: jest.fn(),
+       },
+@@ -49,6 +50,7 @@ describe('OrganizationService', () => {
+         findUnique: jest.fn(),
+         findMany: jest.fn(),
+         update: jest.fn(),
++        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+         deleteMany: jest.fn(),
+       },
+       email: {
+@@ -93,6 +95,14 @@ describe('OrganizationService', () => {
+   afterEach(() => {
+     jest.clearAllMocks()
+   })
++  /** A role of org-123 as findOrganizationRole reads it. No permissions: within any grant ceiling. */
++  const organizationRole = (overrides: Record<string, unknown> = {}) => ({
++    id: 'role-member',
++    name: 'Member',
++    organizationId: 'org-123',
++    permissions: [],
++    ...overrides,
++  })
+   describe('userCreateOrganization', () => {
+     it('replaces an active organization the user is no longer a member of', async () => {
+       data.organization.create.mockResolvedValue({ id: 'org-new', name: 'New' } as any)
+@@ -187,7 +197,7 @@ describe('OrganizationService', () => {
+       const input = { name: 'Updated Name' }
+       data.organizationMember.findFirst.mockResolvedValue({
+         id: 'member-123',
+-        role: { name: 'Owner' },
++        role: { name: 'Owner', organizationId: 'org-123' },
+       } as any)
+       data.organization.update.mockResolvedValue({
+         id: organizationId,
+@@ -224,7 +234,9 @@ describe('OrganizationService', () => {
+   })
+   describe('userDeleteOrganization', () => {
+     it('retries the complete transaction on a rolled-back membership conflict', async () => {
+-      data.organizationMember.findFirst.mockResolvedValue({ role: { name: 'Owner' } })
++      data.organizationMember.findFirst.mockResolvedValue({
++        role: { name: 'Owner', organizationId: 'org-123' },
++      })
+       data.organizationMember.deleteMany.mockRejectedValueOnce(
+         new Prisma.PrismaClientKnownRequestError('conflict', {
+           code: 'P2034',
+@@ -232,7 +244,7 @@ describe('OrganizationService', () => {
+         }),
+       )
+ 
+-      await expect(service.userDeleteOrganization('owner', 'org')).resolves.toBe(true)
++      await expect(service.userDeleteOrganization('owner', 'org-123')).resolves.toBe(true)
+       expect(data.$transaction).toHaveBeenCalledTimes(2)
+       expect(data.$queryRaw).toHaveBeenCalledTimes(2)
+       expect(data.invite.deleteMany).toHaveBeenCalledTimes(2)
+@@ -242,14 +254,16 @@ describe('OrganizationService', () => {
+     it.each(['P2034', 'P2003'])(
+       'bounds conflict retries and does not retry other failures (%s)',
+       async code => {
+-        data.organizationMember.findFirst.mockResolvedValue({ role: { name: 'Owner' } })
++        data.organizationMember.findFirst.mockResolvedValue({
++          role: { name: 'Owner', organizationId: 'org-123' },
++        })
+         const failure = new Prisma.PrismaClientKnownRequestError('failed', {
+           code,
+           clientVersion: 'test',
+         })
+         data.organizationMember.deleteMany.mockRejectedValue(failure)
+ 
+-        await expect(service.userDeleteOrganization('owner', 'org')).rejects.toBe(failure)
++        await expect(service.userDeleteOrganization('owner', 'org-123')).rejects.toBe(failure)
+         expect(data.$transaction).toHaveBeenCalledTimes(code === 'P2034' ? 6 : 1)
+         expect(data.auditLog.create).not.toHaveBeenCalled()
+       },
+@@ -263,7 +277,7 @@ describe('OrganizationService', () => {
+       // Mock owner check
+       data.organizationMember.findFirst.mockResolvedValue({
+         id: 'member-123',
+-        role: { name: 'Owner' },
++        role: { name: 'Owner', organizationId: 'org-123' },
+       } as any)
+       data.invite.deleteMany.mockResolvedValue({ count: 2 } as any)
+       data.organizationMember.deleteMany.mockImplementation(async () => {
+@@ -306,6 +320,7 @@ describe('OrganizationService', () => {
+   })
+   describe('addOrganizationMember', () => {
+     it('should add member when user has invite permission', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole())
+       const userId = 'user-123'
+       const input = {
+         organizationId: 'org-123',
+@@ -361,16 +376,23 @@ describe('OrganizationService', () => {
+     })
+   })
+   describe('removeOrganizationMember', () => {
+-    it("clears the removed member's active organization in the same transaction", async () => {
++    const canRemove = { role: { permissions: [{ subject: 'member', action: 'remove' }] } }
++    const input = { organizationId: 'org-123', userId: 'target-user-456' }
++    const memberRow = (id: string, role: Record<string, unknown> = {}) => ({
++      id,
++      roleId: 'role-member',
++      role: { name: 'Member', organizationId: 'org-123', ...role },
++    })
++
++    it("locks, then removes the membership and clears the member's active organization in one transaction", async () => {
+       const order: string[] = []
+-      data.$queryRaw.mockImplementation(async () => order.push('lock-owner'))
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          role: { permissions: [{ subject: 'member', action: 'remove' }] },
+-        } as any)
+-        .mockResolvedValueOnce({ role: { name: 'Member' } } as any)
+-        .mockResolvedValueOnce({ id: 'member-to-delete' } as any)
+-      data.organizationMember.delete.mockImplementation(async () => order.push('delete'))
++      data.$queryRaw.mockImplementation(async () => order.push('lock'))
++      data.organizationMember.findFirst.mockResolvedValueOnce(canRemove)
++      data.organizationMember.findMany.mockImplementation(async () => {
++        order.push('read')
++        return [memberRow('member-to-delete')]
++      })
++      data.organizationMember.deleteMany.mockImplementation(async () => order.push('delete'))
+       data.user.updateMany.mockImplementation(async () => {
+         order.push('clear')
+         return { count: 1 }
+@@ -382,133 +404,135 @@ describe('OrganizationService', () => {
+         return result
+       })
+ 
+-      await service.removeOrganizationMember('user-123', {
+-        organizationId: 'org-123',
+-        userId: 'target-user-456',
+-      })
++      await service.removeOrganizationMember('user-123', input)
+ 
+       expect(data.user.updateMany).toHaveBeenCalledWith({
+         where: { id: 'target-user-456', activeOrganizationId: 'org-123' },
+         data: { activeOrganizationId: null },
+       })
+-      expect(order).toEqual(['begin', 'lock-owner', 'delete', 'clear', 'commit'])
++      // Two lock statements (the account, then the organization) before anything is read.
++      expect(order).toEqual(['begin', 'lock', 'lock', 'read', 'delete', 'clear', 'commit'])
+     })
+-    it('should remove member when user has permission', async () => {
+-      const userId = 'user-123'
+-      const input = {
+-        organizationId: 'org-123',
+-        userId: 'target-user-456',
+-      }
+-      // Has remove permission
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          role: { permissions: [{ subject: 'member', action: 'remove' }] },
+-        } as any)
+-        .mockResolvedValueOnce({ role: { name: 'Member' } } as any) // Target is not owner
+-        .mockResolvedValueOnce({ id: 'member-to-delete' } as any) // Find member to delete
+-      data.organizationMember.delete.mockResolvedValue({} as any)
+-      const result = await service.removeOrganizationMember(userId, input)
++    it('removes every membership row the user has in the organization', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canRemove)
++      data.organizationMember.findMany.mockResolvedValue([
++        memberRow('member-to-delete'),
++        memberRow('duplicate-row'),
++      ])
++      const result = await service.removeOrganizationMember('user-123', input)
+       expect(result).toBe(true)
+-      expect(data.organizationMember.delete).toHaveBeenCalledWith({
++      expect(data.organizationMember.findMany).toHaveBeenCalledWith({
++        where: { userId: input.userId, organizationId: input.organizationId },
++        include: { role: true },
++      })
++      expect(data.organizationMember.deleteMany).toHaveBeenCalledWith({
+         where: {
+-          id: 'member-to-delete',
+           userId: input.userId,
+           organizationId: input.organizationId,
+-          role: { name: { not: 'Owner' } },
++          NOT: { role: { name: 'Owner', organizationId: input.organizationId } },
+         },
+       })
++      expect(data.organizationMember.delete).not.toHaveBeenCalled()
+       expect(data.auditLog.create).toHaveBeenCalledWith({
+         data: expect.objectContaining({
+-          userId,
++          userId: 'user-123',
+           organizationId: input.organizationId,
+           entityId: input.userId,
+           entityType: 'OrganizationMember',
+           action: 'ORGANIZATION_MEMBER_REMOVED',
++          changes: { removedUserId: input.userId, membershipId: 'member-to-delete' },
+         }),
+       })
+     })
++    it('removes a member whose role is merely called Owner in another organization', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canRemove)
++      data.organizationMember.findMany.mockResolvedValue([
++        memberRow('member-to-delete', { name: 'Owner', organizationId: 'another-organization' }),
++      ])
++      await expect(service.removeOrganizationMember('user-123', input)).resolves.toBe(true)
++      expect(data.organizationMember.deleteMany).toHaveBeenCalled()
++    })
+     it('should throw BadRequestException when trying to remove self', async () => {
+-      const userId = 'user-123'
+-      const input = {
+-        organizationId: 'org-123',
+-        userId: 'user-123', // Same as caller
+-      }
+-      data.organizationMember.findFirst.mockResolvedValueOnce({
+-        role: { permissions: [{ subject: 'member', action: 'remove' }] },
+-      } as any)
+-      await expect(service.removeOrganizationMember(userId, input)).rejects.toThrow(
+-        BadRequestException,
+-      )
++      data.organizationMember.findFirst.mockResolvedValueOnce(canRemove)
++      await expect(
++        service.removeOrganizationMember('user-123', {
++          organizationId: 'org-123',
++          userId: 'user-123', // Same as caller
++        }),
++      ).rejects.toThrow(BadRequestException)
+     })
+-    it('should throw BadRequestException when trying to remove owner', async () => {
+-      const userId = 'user-123'
+-      const input = {
+-        organizationId: 'org-123',
+-        userId: 'owner-user',
+-      }
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          role: { permissions: [{ subject: 'member', action: 'remove' }] },
+-        } as any)
+-        .mockResolvedValueOnce({ role: { name: 'Owner' } } as any) // Target IS owner
+-      await expect(service.removeOrganizationMember(userId, input)).rejects.toThrow(
+-        BadRequestException,
++    it('refuses to remove the owner, read under the lock, even from a duplicated membership', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canRemove)
++      data.organizationMember.findMany.mockResolvedValue([
++        memberRow('member-row'),
++        memberRow('owner-row', { name: 'Owner' }),
++      ])
++      await expect(service.removeOrganizationMember('user-123', input)).rejects.toThrow(
++        new BadRequestException('Cannot remove the organization owner'),
+       )
++      expect(data.$queryRaw).toHaveBeenCalledTimes(2)
++      expect(data.organizationMember.deleteMany).not.toHaveBeenCalled()
+     })
+   })
+   describe('updateOrganizationMemberRole', () => {
+-    it('should update member role when user has permission', async () => {
+-      const userId = 'user-123'
+-      const input = {
+-        organizationId: 'org-123',
+-        userId: 'target-user',
+-        roleId: 'new-role-id',
+-      }
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          role: { permissions: [{ subject: 'member', action: 'update' }] },
+-        } as any)
+-        .mockResolvedValueOnce({ role: { name: 'Member' } } as any) // Not owner
+-        .mockResolvedValueOnce({ id: 'member-to-update', roleId: 'old-role-id' } as any)
+-      data.organizationMember.update.mockResolvedValue({} as any)
+-      const result = await service.updateOrganizationMemberRole(userId, input)
++    const canUpdate = { role: { permissions: [{ subject: 'member', action: 'update' }] } }
++    const input = { organizationId: 'org-123', userId: 'target-user', roleId: 'new-role-id' }
++
++    it('changes the role on every membership row the user has, under the lock', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole({ id: 'new-role-id' }))
++      data.organizationMember.findFirst.mockResolvedValueOnce(canUpdate)
++      data.organizationMember.findMany.mockResolvedValue([
++        {
++          id: 'member-to-update',
++          roleId: 'old-role-id',
++          role: { name: 'Member', organizationId: 'org-123' },
++        },
++        {
++          id: 'duplicate-row',
++          roleId: 'old-role-id',
++          role: { name: 'Member', organizationId: 'org-123' },
++        },
++      ])
++      const result = await service.updateOrganizationMemberRole('user-123', input)
+       expect(result).toBe(true)
+-      expect(data.organizationMember.update).toHaveBeenCalledWith({
+-        where: { id: 'member-to-update' },
++      expect(data.$queryRaw).toHaveBeenCalledTimes(2)
++      expect(data.organizationMember.updateMany).toHaveBeenCalledWith({
++        where: { userId: 'target-user', organizationId: 'org-123' },
+         data: { roleId: 'new-role-id' },
+       })
+       expect(data.auditLog.create).toHaveBeenCalledWith({
+         data: expect.objectContaining({
+-          userId,
++          userId: 'user-123',
+           organizationId: input.organizationId,
+           entityId: input.userId,
+           entityType: 'OrganizationMember',
+           action: 'ORGANIZATION_MEMBER_ROLE_UPDATED',
+           changes: expect.objectContaining({
++            membershipId: 'member-to-update',
+             roleId: { before: 'old-role-id', after: 'new-role-id' },
+           }),
+         }),
+       })
+     })
+-    it('should throw BadRequestException when trying to change owner role', async () => {
+-      const userId = 'user-123'
+-      const input = {
+-        organizationId: 'org-123',
+-        userId: 'owner-user',
+-        roleId: 'new-role-id',
+-      }
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          role: { permissions: [{ subject: 'member', action: 'update' }] },
+-        } as any)
+-        .mockResolvedValueOnce({ role: { name: 'Owner' } } as any) // Target IS owner
+-      await expect(service.updateOrganizationMemberRole(userId, input)).rejects.toThrow(
+-        BadRequestException,
++    it('refuses to change the role of the owner, read under the lock', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole({ id: 'new-role-id' }))
++      data.organizationMember.findFirst.mockResolvedValueOnce(canUpdate)
++      data.organizationMember.findMany.mockResolvedValue([
++        {
++          id: 'owner-row',
++          roleId: 'role-owner',
++          role: { name: 'Owner', organizationId: 'org-123' },
++        },
++      ])
++      await expect(service.updateOrganizationMemberRole('user-123', input)).rejects.toThrow(
++        new BadRequestException('Cannot change the role of the organization owner'),
+       )
++      expect(data.organizationMember.updateMany).not.toHaveBeenCalled()
+     })
+   })
+   describe('createOrganizationInvitation', () => {
+     it('should create invitation and send email', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole())
+       const userId = 'user-123'
+       const input = {
+         organizationId: 'org-123',
+@@ -531,9 +555,22 @@ describe('OrganizationService', () => {
+         id: userId,
+         firstName: 'John',
+         displayName: 'John Doe',
++        organizations: [],
+       } as any)
+-      const token = await service.createOrganizationInvitation(userId, input)
+-      expect(token).toBeTruthy()
++      const result = await service.createOrganizationInvitation(userId, input)
++      // The invitation id, never the token: the token goes out in the mailed link only.
++      expect(result).toBe('invite-123')
++      const storedToken = data.invite.create.mock.calls[0][0].data.token
++      expect(storedToken).toMatch(/^[0-9a-f]{64}$/)
++      expect(result).not.toBe(storedToken)
++      expect(emailService.sendTemplate).toHaveBeenCalledWith(
++        'newuser@example.com',
++        expect.objectContaining({
++          variables: expect.objectContaining({
++            invitationUrl: `http://localhost:3000/accept-invitation?token=${storedToken}`,
++          }),
++        }),
++      )
+       expect(data.invite.create).toHaveBeenCalled()
+       expect(data.auditLog.create).toHaveBeenCalledWith({
+         data: expect.objectContaining({
+@@ -586,16 +623,17 @@ describe('OrganizationService', () => {
+           role: { permissions: [{ subject: 'member', action: 'invite' }] },
+         } as any)
+         .mockResolvedValueOnce({ role: { name: 'Admin' } } as any)
+-      data.role.findFirst.mockResolvedValue({ name: 'Owner' } as any)
++      data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-owner', name: 'Owner' }))
+ 
+       await expect(service.createOrganizationInvitation(userId, input)).rejects.toThrow(
+-        ForbiddenException,
++        'Only organization owners can assign the Owner role',
+       )
+       expect(data.invite.create).not.toHaveBeenCalled()
+     })
+   })
+   describe('acceptOrganizationInvitation', () => {
+     it('should accept valid invitation and add user to organization', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole())
+       const userId = 'user-123'
+       const input = { token: 'valid-token' }
+       data.invite.findUnique.mockResolvedValue({
+@@ -624,8 +662,10 @@ describe('OrganizationService', () => {
+       const result = await service.acceptOrganizationInvitation(userId, input)
+       expect(result.name).toBe('Test Org')
+       expect(data.organizationMember.create).toHaveBeenCalled()
+-      expect(data.invite.update).toHaveBeenCalledWith({
+-        where: { id: 'invite-123' },
++      // Used exactly once: only a still-pending invitation is claimed, under the lock.
++      expect(data.$queryRaw).toHaveBeenCalledTimes(2)
++      expect(data.invite.updateMany).toHaveBeenCalledWith({
++        where: { id: 'invite-123', status: 'PENDING' },
+         data: { status: 'ACCEPTED' },
+       })
+       expect(data.auditLog.create).toHaveBeenCalledWith({
+@@ -747,7 +787,7 @@ describe('OrganizationService', () => {
+       data.organizationMember.findMany.mockResolvedValue([
+         {
+           organization: { id: 'org-1', name: 'Org 1', logo: { id: 'logo-1' }, images: [] },
+-          role: { name: 'Owner' },
++          role: { name: 'Owner', organizationId: 'org-123' },
+         },
+         {
+           organization: { id: 'org-2', name: 'Org 2', logo: null, images: [] },
+@@ -774,118 +814,136 @@ describe('OrganizationService', () => {
+     })
+   })
+   describe('transferOrganizationOwnership', () => {
+-    it('should transfer ownership when current user is owner', async () => {
+-      const userId = 'current-owner'
+-      const input = {
+-        organizationId: 'org-123',
+-        newOwnerUserId: 'new-owner',
+-      }
+-      // Current user is owner
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          id: 'member-current',
+-          role: { name: 'Owner' },
+-        } as any)
+-        .mockResolvedValueOnce({
+-          id: 'member-new',
+-          roleId: 'role-admin',
+-          role: { name: 'Admin' },
+-        } as any)
+-        .mockResolvedValueOnce({
+-          id: 'member-current',
+-        } as any)
+-      data.role.findFirst.mockResolvedValue({
+-        id: 'role-owner',
+-        name: 'Owner',
+-      } as any)
+-      data.$transaction.mockImplementation((arg: any) => {
+-        // Handle both callback and array forms
+-        if (typeof arg === 'function') {
+-          return arg(data)
+-        }
+-        return Promise.all(arg)
++    const input = { organizationId: 'org-123', newOwnerUserId: 'new-owner-456' }
++    const ownerRow = {
++      id: 'current-owner-member',
++      roleId: 'owner-role-id',
++      role: { name: 'Owner', organizationId: 'org-123' },
++    }
++    const targetRow = (role: Record<string, unknown> = {}) => ({
++      id: 'target-member',
++      roleId: 'member-role-id',
++      role: { name: 'Member', organizationId: 'org-123', ...role },
++    })
++    /** Membership rows by user, as the transfer reads them under the lock. */
++    const memberships = (rows: Record<string, unknown[]>) =>
++      data.organizationMember.findMany.mockImplementation(
++        async ({ where }: any) => rows[where.userId] ?? [],
++      )
++
++    it("moves ownership under the lock and gives the previous owner the new owner's role", async () => {
++      const order: string[] = []
++      data.$queryRaw.mockImplementation(async () => order.push('lock'))
++      memberships({ 'user-123': [ownerRow], 'new-owner-456': [targetRow()] })
++      data.role.findFirst.mockResolvedValue({ id: 'owner-role-id', name: 'Owner' })
++      data.organizationMember.updateMany.mockImplementation(async () => {
++        order.push('write')
++        return { count: 1 }
+       })
+-      data.organizationMember.update.mockResolvedValue({} as any)
+-      const result = await service.transferOrganizationOwnership(userId, input)
++
++      const result = await service.transferOrganizationOwnership('user-123', input)
++
+       expect(result).toBe(true)
+-      expect(data.$transaction).toHaveBeenCalled()
++      expect(data.$transaction).toHaveBeenCalledTimes(1)
++      expect(order).toEqual(['lock', 'lock', 'write', 'write'])
++      expect(data.organizationMember.updateMany).toHaveBeenNthCalledWith(1, {
++        where: { userId: 'new-owner-456', organizationId: 'org-123' },
++        data: { roleId: 'owner-role-id' },
++      })
++      expect(data.organizationMember.updateMany).toHaveBeenNthCalledWith(2, {
++        where: { userId: 'user-123', organizationId: 'org-123' },
++        data: { roleId: 'member-role-id' },
++      })
++      expect(data.auditLog.create).toHaveBeenCalledWith({
++        data: expect.objectContaining({
++          action: 'ORGANIZATION_OWNERSHIP_TRANSFERRED',
++          changes: {
++            previousOwnerUserId: 'user-123',
++            newOwnerUserId: 'new-owner-456',
++            previousOwnerNewRoleId: 'member-role-id',
++          },
++        }),
++      })
+     })
+-    it('should throw ForbiddenException when current user is not owner', async () => {
+-      const userId = 'not-owner'
+-      const input = {
+-        organizationId: 'org-123',
+-        newOwnerUserId: 'new-owner',
+-      }
+-      // Current user is NOT owner
+-      data.organizationMember.findFirst.mockResolvedValue({
+-        id: 'member-123',
+-        role: { name: 'Admin' },
+-      } as any)
+-      await expect(service.transferOrganizationOwnership(userId, input)).rejects.toThrow(
++
++    it('refuses when the caller is no longer the owner once the lock is held', async () => {
++      memberships({
++        'user-123': [{ ...ownerRow, role: { name: 'Admin', organizationId: 'org-123' } }],
++        'new-owner-456': [targetRow()],
++      })
++      await expect(service.transferOrganizationOwnership('user-123', input)).rejects.toThrow(
++        new ForbiddenException('Only the organization owner can transfer ownership'),
++      )
++      expect(data.organizationMember.updateMany).not.toHaveBeenCalled()
++    })
++
++    it('refuses a caller whose role is merely called Owner in another organization', async () => {
++      memberships({
++        'user-123': [{ ...ownerRow, role: { name: 'Owner', organizationId: 'another' } }],
++        'new-owner-456': [targetRow()],
++      })
++      await expect(service.transferOrganizationOwnership('user-123', input)).rejects.toThrow(
+         ForbiddenException,
+       )
+     })
++
+     it('should throw BadRequestException when target user is not a member', async () => {
+-      const userId = 'current-owner'
+-      const input = {
+-        organizationId: 'org-123',
+-        newOwnerUserId: 'non-member',
+-      }
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          id: 'member-current',
+-          role: { name: 'Owner' },
+-        } as any)
+-        .mockResolvedValueOnce(null) // Target is not a member
+-      await expect(service.transferOrganizationOwnership(userId, input)).rejects.toThrow(
+-        BadRequestException,
++      memberships({ 'user-123': [ownerRow] })
++      await expect(service.transferOrganizationOwnership('user-123', input)).rejects.toThrow(
++        new BadRequestException('Target user is not a member of this organization'),
+       )
++      expect(data.organizationMember.updateMany).not.toHaveBeenCalled()
+     })
++
+     it('should throw Error when owner role not found', async () => {
+-      const userId = 'current-owner'
+-      const input = {
+-        organizationId: 'org-123',
+-        newOwnerUserId: 'new-owner',
+-      }
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          id: 'member-current',
+-          role: { name: 'Owner' },
+-        } as any)
+-        .mockResolvedValueOnce({
+-          id: 'member-new',
+-          roleId: 'role-admin',
+-          role: { name: 'Admin' },
+-        } as any)
+-      data.role.findFirst.mockResolvedValue(null) // Owner role not found
+-      await expect(service.transferOrganizationOwnership(userId, input)).rejects.toThrow(
++      memberships({ 'user-123': [ownerRow], 'new-owner-456': [targetRow()] })
++      data.role.findFirst.mockResolvedValue(null)
++      await expect(service.transferOrganizationOwnership('user-123', input)).rejects.toThrow(
+         'Owner role not found for this organization',
+       )
+     })
+-    it('should throw Error when current owner member record not found', async () => {
+-      const userId = 'current-owner'
+-      const input = {
+-        organizationId: 'org-123',
+-        newOwnerUserId: 'new-owner',
+-      }
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          id: 'member-current',
+-          role: { name: 'Owner' },
+-        } as any)
+-        .mockResolvedValueOnce({
+-          id: 'member-new',
+-          roleId: 'role-admin',
+-          role: { name: 'Admin' },
+-        } as any)
+-        .mockResolvedValueOnce(null) // Current owner member not found
+-      data.role.findFirst.mockResolvedValue({
+-        id: 'role-owner',
+-        name: 'Owner',
+-      } as any)
+-      await expect(service.transferOrganizationOwnership(userId, input)).rejects.toThrow(
+-        'Current owner member record not found',
++
++    it('gives the previous owner the Admin role when the new owner held a role of another organization', async () => {
++      memberships({
++        'user-123': [ownerRow],
++        'new-owner-456': [targetRow({ name: 'Owner', organizationId: 'another-organization' })],
++      })
++      data.role.findFirst.mockResolvedValue({ id: 'owner-role-id', name: 'Owner' })
++      data.role.findMany.mockResolvedValue([
++        { id: 'member-role', name: 'Member' },
++        { id: 'admin-role', name: 'Admin' },
++      ])
++
++      await expect(service.transferOrganizationOwnership('user-123', input)).resolves.toBe(true)
++      expect(data.role.findMany).toHaveBeenCalledWith({
++        where: { organizationId: 'org-123', name: { in: ['Admin', 'Member'] } },
++        select: { id: true, name: true },
++      })
++      expect(data.organizationMember.updateMany).toHaveBeenNthCalledWith(2, {
++        where: { userId: 'user-123', organizationId: 'org-123' },
++        data: { roleId: 'admin-role' },
++      })
++    })
++
++    it('falls back to Member, and refuses clearly when the organization has neither role', async () => {
++      memberships({
++        'user-123': [ownerRow],
++        'new-owner-456': [targetRow({ organizationId: 'another-organization' })],
++      })
++      data.role.findFirst.mockResolvedValue({ id: 'owner-role-id', name: 'Owner' })
++      data.role.findMany.mockResolvedValueOnce([{ id: 'member-role', name: 'Member' }])
++      await expect(service.transferOrganizationOwnership('user-123', input)).resolves.toBe(true)
++      expect(data.organizationMember.updateMany).toHaveBeenLastCalledWith({
++        where: { userId: 'user-123', organizationId: 'org-123' },
++        data: { roleId: 'member-role' },
++      })
++
++      data.organizationMember.updateMany.mockClear()
++      data.role.findMany.mockResolvedValueOnce([])
++      await expect(service.transferOrganizationOwnership('user-123', input)).rejects.toThrow(
++        /holds a role that is not one of this organization/,
+       )
++      expect(data.organizationMember.updateMany).not.toHaveBeenCalled()
+     })
+   })
+   describe('getOrganizationMembers', () => {
+@@ -1139,6 +1197,7 @@ describe('OrganizationService', () => {
+   })
+   describe('resendOrganizationInvitation', () => {
+     it('should resend invitation with new token', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole())
+       const userId = 'user-123'
+       const input = { invitationId: 'invite-123' }
+       data.invite.findUnique.mockResolvedValue({
+@@ -1146,6 +1205,7 @@ describe('OrganizationService', () => {
+         email: 'invited@example.com',
+         status: 'PENDING',
+         organizationId: 'org-123',
++        roleId: 'role-member',
+         organization: { name: 'Test Org' },
+         role: { name: 'Member' },
+       } as any)
+@@ -1157,6 +1217,7 @@ describe('OrganizationService', () => {
+         id: userId,
+         firstName: 'John',
+         displayName: 'John Doe',
++        organizations: [],
+       } as any)
+       const result = await service.resendOrganizationInvitation(userId, input)
+       expect(result).toBe(true)
+@@ -1215,6 +1276,7 @@ describe('OrganizationService', () => {
+       )
+     })
+     it('should throw Error when inviter details not found', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole())
+       const userId = 'user-123'
+       const input = { invitationId: 'invite-123' }
+       data.invite.findUnique.mockResolvedValue({
+@@ -1222,6 +1284,7 @@ describe('OrganizationService', () => {
+         email: 'invited@example.com',
+         status: 'PENDING',
+         organizationId: 'org-123',
++        roleId: 'role-member',
+         organization: { name: 'Test Org' },
+         role: { name: 'Member' },
+       } as any)
+@@ -1309,7 +1372,7 @@ describe('OrganizationService', () => {
+         id: 'invite-123',
+         organizationId: 'org-123',
+         status: 'PENDING',
+-        role: { name: 'Owner' },
++        role: { name: 'Owner', organizationId: 'org-123' },
+       } as any)
+       data.organizationMember.findFirst
+         .mockResolvedValueOnce({
+@@ -1441,20 +1504,17 @@ describe('OrganizationService', () => {
+   })
+   describe('removeOrganizationMember - not found case', () => {
+     it('should throw NotFoundException when member not found', async () => {
+-      const userId = 'user-123'
+-      const input = {
+-        organizationId: 'org-123',
+-        userId: 'target-user-456',
+-      }
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          role: { permissions: [{ subject: 'member', action: 'remove' }] },
+-        } as any)
+-        .mockResolvedValueOnce({ role: { name: 'Member' } } as any) // Target is not owner
+-        .mockResolvedValueOnce(null) // Member to delete not found
+-      await expect(service.removeOrganizationMember(userId, input)).rejects.toThrow(
+-        NotFoundException,
+-      )
++      data.organizationMember.findFirst.mockResolvedValueOnce({
++        role: { permissions: [{ subject: 'member', action: 'remove' }] },
++      } as any)
++      data.organizationMember.findMany.mockResolvedValue([])
++      await expect(
++        service.removeOrganizationMember('user-123', {
++          organizationId: 'org-123',
++          userId: 'target-user-456',
++        }),
++      ).rejects.toThrow(NotFoundException)
++      expect(data.organizationMember.deleteMany).not.toHaveBeenCalled()
+     })
+     it('should throw ForbiddenException when user lacks remove permission', async () => {
+       const userId = 'user-123'
+@@ -1472,21 +1532,19 @@ describe('OrganizationService', () => {
+   })
+   describe('updateOrganizationMemberRole - not found case', () => {
+     it('should throw NotFoundException when member not found', async () => {
+-      const userId = 'user-123'
+-      const input = {
+-        organizationId: 'org-123',
+-        userId: 'target-user',
+-        roleId: 'new-role-id',
+-      }
+-      data.organizationMember.findFirst
+-        .mockResolvedValueOnce({
+-          role: { permissions: [{ subject: 'member', action: 'update' }] },
+-        } as any)
+-        .mockResolvedValueOnce({ role: { name: 'Member' } } as any) // Not owner
+-        .mockResolvedValueOnce(null) // Member not found
+-      await expect(service.updateOrganizationMemberRole(userId, input)).rejects.toThrow(
+-        NotFoundException,
+-      )
++      data.role.findFirst.mockResolvedValue(organizationRole({ id: 'new-role-id' }))
++      data.organizationMember.findFirst.mockResolvedValueOnce({
++        role: { permissions: [{ subject: 'member', action: 'update' }] },
++      } as any)
++      data.organizationMember.findMany.mockResolvedValue([])
++      await expect(
++        service.updateOrganizationMemberRole('user-123', {
++          organizationId: 'org-123',
++          userId: 'target-user',
++          roleId: 'new-role-id',
++        }),
++      ).rejects.toThrow(NotFoundException)
++      expect(data.organizationMember.updateMany).not.toHaveBeenCalled()
+     })
+     it('should throw ForbiddenException when user lacks update permission', async () => {
+       const userId = 'user-123'
+@@ -1519,6 +1577,7 @@ describe('OrganizationService', () => {
+       )
+     })
+     it('should throw Error when organization or inviter details not found', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole())
+       const userId = 'user-123'
+       const input = {
+         organizationId: 'org-123',
+@@ -1569,6 +1628,7 @@ describe('OrganizationService', () => {
+         status: 'PENDING',
+         expiresAt: new Date(Date.now() + 10000),
+         organizationId: 'org-123',
++        roleId: 'role-member',
+         organization: { id: 'org-123', name: 'Test Org' },
+         role: { name: 'Member' },
+       } as any)
+@@ -1576,12 +1636,17 @@ describe('OrganizationService', () => {
+         email: 'user@example.com',
+         primary: true,
+       } as any)
++      data.role.findFirst.mockResolvedValue(organizationRole())
+       data.organizationMember.findFirst.mockResolvedValue({
+         id: 'existing-member', // Already a member
+       } as any)
+       await expect(service.acceptOrganizationInvitation(userId, input)).rejects.toThrow(
+         'You are already a member of this organization',
+       )
++      // Found under the lock, and the invitation is left unused.
++      expect(data.$queryRaw).toHaveBeenCalledTimes(2)
++      expect(data.invite.updateMany).not.toHaveBeenCalled()
++      expect(data.organizationMember.create).not.toHaveBeenCalled()
+     })
+   })
+ 
+@@ -1716,4 +1781,462 @@ describe('OrganizationService', () => {
+       expect(data.role.delete).not.toHaveBeenCalled()
+     })
+   })
++
++  describe('role assignment is bound to the organization', () => {
++    const canInvite = { role: { permissions: [{ subject: 'member', action: 'invite' }] } }
++    const canUpdate = { role: { permissions: [{ subject: 'member', action: 'update' }] } }
++    const adminMembership = { role: { name: 'Admin', organizationId: 'org-123' } }
++    const ownerMembership = { role: { name: 'Owner', organizationId: 'org-123' } }
++    const addInput = { organizationId: 'org-123', userId: 'new-user', roleId: 'role-x' }
++    /** The acting user as the grant ceiling reads them, holding exactly these permissions. */
++    const actorWith = (...keys: string[]) => ({
++      isSuperAdmin: false,
++      organizations: [
++        {
++          role: {
++            permissions: keys.map(key => {
++              const [subject, action] = key.split(':')
++              return { subject, action }
++            }),
++          },
++        },
++      ],
++    })
++
++    it('looks the role up inside the organization and refuses an id that is not one of its roles', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canInvite)
++      // What the lookup answers for another organization's role id, or an unknown one.
++      data.role.findFirst.mockResolvedValue(null)
++
++      await expect(service.addOrganizationMember('admin-user', addInput)).rejects.toThrow(
++        new BadRequestException('Role not found in this organization'),
++      )
++      expect(data.role.findFirst).toHaveBeenCalledWith(
++        expect.objectContaining({ where: { id: 'role-x', organizationId: 'org-123' } }),
++      )
++      expect(data.organizationMember.create).not.toHaveBeenCalled()
++    })
++
++    it('checks for an existing membership and inserts under one lock', async () => {
++      const order: string[] = []
++      data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-x' }))
++      data.organizationMember.findFirst
++        .mockResolvedValueOnce(canInvite)
++        .mockImplementationOnce(async () => {
++          order.push('check')
++          return null
++        })
++      data.$queryRaw.mockImplementation(async () => order.push('lock'))
++      data.organizationMember.create.mockImplementation(async () => {
++        order.push('insert')
++        return { id: 'membership-1' }
++      })
++      data.$transaction.mockImplementation(async (fn: any) => {
++        order.push('begin')
++        const result = await fn(data)
++        order.push('commit')
++        return result
++      })
++
++      await expect(service.addOrganizationMember('admin-user', addInput)).resolves.toBe(true)
++      expect(order).toEqual(['begin', 'lock', 'lock', 'check', 'insert', 'commit'])
++    })
++
++    it('adds nobody when the user became a member before the lock was held', async () => {
++      data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-x' }))
++      data.organizationMember.findFirst
++        .mockResolvedValueOnce(canInvite)
++        .mockResolvedValueOnce({ id: 'membership-of-the-other-request' })
++
++      await expect(service.addOrganizationMember('admin-user', addInput)).rejects.toThrow(
++        new BadRequestException('User is already a member of this organization'),
++      )
++      expect(data.organizationMember.create).not.toHaveBeenCalled()
++    })
++
++    it('refuses a non-owner adding a member as Owner', async () => {
++      data.organizationMember.findFirst
++        .mockResolvedValueOnce(canInvite)
++        .mockResolvedValueOnce(adminMembership)
++      data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-x', name: 'Owner' }))
++
++      await expect(service.addOrganizationMember('admin-user', addInput)).rejects.toThrow(
++        new ForbiddenException('Only organization owners can assign the Owner role'),
++      )
++      expect(data.organizationMember.create).not.toHaveBeenCalled()
++    })
++
++    it('lets an owner add a member as Owner', async () => {
++      data.organizationMember.findFirst
++        .mockResolvedValueOnce(canInvite)
++        .mockResolvedValueOnce(ownerMembership)
++        .mockResolvedValueOnce(null) // not a member yet
++      data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-x', name: 'Owner' }))
++      data.organizationMember.create.mockResolvedValue({ id: 'membership-1' })
++
++      const confirm = jest.fn().mockResolvedValue(undefined)
++
++      await expect(service.addOrganizationMember('owner-user', addInput, confirm)).resolves.toBe(
++        true,
++      )
++      expect(confirm).toHaveBeenCalledTimes(1)
++      expect(data.organizationMember.create).toHaveBeenCalledWith({
++        data: { userId: 'new-user', organizationId: 'org-123', roleId: 'role-x' },
++      })
++    })
++
++    describe('handing out the Owner role asks the owner to confirm their account', () => {
++      const refused = new ForbiddenException('Enter your current password to confirm this change.')
++      const asOwner = (permission = canInvite) => {
++        data.organizationMember.findFirst
++          .mockResolvedValueOnce(permission)
++          .mockResolvedValueOnce(ownerMembership)
++        data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-x', name: 'Owner' }))
++      }
++
++      it('adds nobody as Owner when the owner does not confirm', async () => {
++        asOwner()
++
++        await expect(
++          service.addOrganizationMember(
++            'owner-user',
++            addInput,
++            jest.fn().mockRejectedValue(refused),
++          ),
++        ).rejects.toBe(refused)
++        expect(data.organizationMember.create).not.toHaveBeenCalled()
++      })
++
++      it('adds nobody as Owner when the caller has no way to confirm', async () => {
++        asOwner()
++
++        await expect(service.addOrganizationMember('owner-user', addInput)).rejects.toThrow(
++          new ForbiddenException('Assigning the Owner role needs the owner to confirm it'),
++        )
++        expect(data.organizationMember.create).not.toHaveBeenCalled()
++      })
++
++      it('makes no member an Owner when the owner does not confirm', async () => {
++        asOwner(canUpdate)
++
++        await expect(
++          service.updateOrganizationMemberRole(
++            'owner-user',
++            { organizationId: 'org-123', userId: 'member-1', roleId: 'role-x' } as never,
++            jest.fn().mockRejectedValue(refused),
++          ),
++        ).rejects.toBe(refused)
++        expect(data.organizationMember.updateMany).not.toHaveBeenCalled()
++      })
++
++      it('invites nobody as Owner when the owner does not confirm', async () => {
++        asOwner()
++
++        await expect(
++          service.createOrganizationInvitation(
++            'owner-user',
++            { organizationId: 'org-123', email: 'new@example.com', roleId: 'role-x' } as never,
++            jest.fn().mockRejectedValue(refused),
++          ),
++        ).rejects.toBe(refused)
++        expect(data.invite.create).not.toHaveBeenCalled()
++      })
++
++      it('does not renew an Owner invitation when the owner does not confirm', async () => {
++        data.invite.findUnique.mockResolvedValue({
++          id: 'invite-1',
++          organizationId: 'org-123',
++          roleId: 'role-x',
++          status: 'PENDING',
++        })
++        asOwner()
++
++        await expect(
++          service.resendOrganizationInvitation(
++            'owner-user',
++            { invitationId: 'invite-1' } as never,
++            jest.fn().mockRejectedValue(refused),
++          ),
++        ).rejects.toBe(refused)
++        expect(data.invite.update).not.toHaveBeenCalled()
++      })
++
++      it('asks for nothing when the role is not the Owner role', async () => {
++        data.organizationMember.findFirst
++          .mockResolvedValueOnce(canInvite)
++          .mockResolvedValueOnce(null)
++        data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-x' }))
++        data.organizationMember.create.mockResolvedValue({ id: 'membership-1' })
++        const confirm = jest.fn()
++
++        await expect(service.addOrganizationMember('admin-user', addInput, confirm)).resolves.toBe(
++          true,
++        )
++        expect(confirm).not.toHaveBeenCalled()
++      })
++    })
++
++    it('refuses adding a member with a role holding a permission the caller lacks', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canInvite)
++      data.role.findFirst.mockResolvedValue(
++        organizationRole({
++          id: 'role-x',
++          name: 'Remover',
++          permissions: [{ subject: 'member', action: 'remove' }],
++        }),
++      )
++      data.user.findUnique.mockResolvedValue(actorWith('member:invite', 'member:read'))
++
++      await expect(service.addOrganizationMember('admin-user', addInput)).rejects.toThrow(
++        new ForbiddenException('You cannot grant permissions above your own organization role'),
++      )
++      expect(data.organizationMember.create).not.toHaveBeenCalled()
++    })
++
++    it('lets a caller add a member with a role within their own permissions', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canInvite).mockResolvedValueOnce(null)
++      data.role.findFirst.mockResolvedValue(
++        organizationRole({ id: 'role-x', permissions: [{ subject: 'member', action: 'read' }] }),
++      )
++      data.user.findUnique.mockResolvedValue(actorWith('member:invite', 'member:read'))
++      data.organizationMember.create.mockResolvedValue({ id: 'membership-1' })
++
++      await expect(service.addOrganizationMember('admin-user', addInput)).resolves.toBe(true)
++    })
++
++    it('refuses changing a member to a role that is not one of the organization', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canUpdate)
++      data.role.findFirst.mockResolvedValue(null)
++
++      await expect(
++        service.updateOrganizationMemberRole('manager', {
++          organizationId: 'org-123',
++          userId: 'target',
++          roleId: 'role-of-another-organization',
++        }),
++      ).rejects.toThrow(new BadRequestException('Role not found in this organization'))
++      expect(data.organizationMember.update).not.toHaveBeenCalled()
++    })
++
++    it('refuses changing a member, oneself included, to a role above the caller', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canUpdate)
++      data.role.findFirst.mockResolvedValue(
++        organizationRole({
++          id: 'role-admin',
++          name: 'Admin',
++          permissions: [
++            { subject: 'member', action: 'update' },
++            { subject: 'organization', action: 'update' },
++          ],
++        }),
++      )
++      data.user.findUnique.mockResolvedValue(actorWith('member:update'))
++
++      await expect(
++        service.updateOrganizationMemberRole('manager', {
++          organizationId: 'org-123',
++          userId: 'manager',
++          roleId: 'role-admin',
++        }),
++      ).rejects.toThrow(ForbiddenException)
++      expect(data.organizationMember.update).not.toHaveBeenCalled()
++    })
++
++    it('refuses an invitation carrying a role that is not one of the organization', async () => {
++      data.organizationMember.findFirst.mockResolvedValueOnce(canInvite)
++      data.role.findFirst.mockResolvedValue(null)
++
++      await expect(
++        service.createOrganizationInvitation('admin-user', {
++          organizationId: 'org-123',
++          email: 'someone@example.com',
++          roleId: 'owner-role-of-another-organization',
++        }),
++      ).rejects.toThrow(new BadRequestException('Role not found in this organization'))
++      expect(data.invite.create).not.toHaveBeenCalled()
++      expect(emailService.sendTemplate).not.toHaveBeenCalled()
++    })
++
++    it('does not treat a role merely called Owner as ownership of this organization', async () => {
++      data.organizationMember.findFirst.mockResolvedValue({
++        role: { name: 'Owner', organizationId: 'another-organization' },
++      })
++
++      await expect(
++        service.userUpdateOrganization('user-123', 'org-123', { name: 'Renamed' }),
++      ).rejects.toThrow(ForbiddenException)
++      await expect(service.userDeleteOrganization('user-123', 'org-123')).rejects.toThrow(
++        ForbiddenException,
++      )
++      expect(data.organization.update).not.toHaveBeenCalled()
++      expect(data.organization.delete).not.toHaveBeenCalled()
++    })
++
++    describe('using an invitation', () => {
++      const pendingInvite = (overrides: Record<string, unknown> = {}) => ({
++        id: 'invite-123',
++        email: 'user@example.com',
++        status: 'PENDING',
++        expiresAt: new Date(Date.now() + 10000),
++        organizationId: 'org-123',
++        roleId: 'role-x',
++        organization: { id: 'org-123', name: 'Test Org' },
++        role: { id: 'role-x', name: 'Owner' },
++        ...overrides,
++      })
++
++      it('refuses to accept one whose role is not a role of its organization', async () => {
++        data.invite.findUnique.mockResolvedValue(pendingInvite())
++        data.email.findFirst.mockResolvedValue({ email: 'user@example.com', primary: true })
++        data.organizationMember.findFirst.mockResolvedValue(null)
++        data.role.findFirst.mockResolvedValue(null)
++
++        await expect(
++          service.acceptOrganizationInvitation('user-123', { token: 'valid-token' }),
++        ).rejects.toThrow(new BadRequestException('Invitation is missing a role'))
++        expect(data.role.findFirst).toHaveBeenCalledWith(
++          expect.objectContaining({ where: { id: 'role-x', organizationId: 'org-123' } }),
++        )
++        expect(data.organizationMember.create).not.toHaveBeenCalled()
++        expect(data.invite.update).not.toHaveBeenCalled()
++      })
++
++      it('refuses to accept one with no role', async () => {
++        data.invite.findUnique.mockResolvedValue(pendingInvite({ roleId: null, role: null }))
++        data.email.findFirst.mockResolvedValue({ email: 'user@example.com', primary: true })
++        data.organizationMember.findFirst.mockResolvedValue(null)
++
++        await expect(
++          service.acceptOrganizationInvitation('user-123', { token: 'valid-token' }),
++        ).rejects.toThrow(new BadRequestException('Invitation is missing a role'))
++        expect(data.role.findFirst).not.toHaveBeenCalled()
++        expect(data.organizationMember.create).not.toHaveBeenCalled()
++      })
++
++      it('refuses to resend one whose role is not a role of its organization', async () => {
++        data.invite.findUnique.mockResolvedValue(pendingInvite())
++        data.organizationMember.findFirst.mockResolvedValueOnce(canInvite)
++        data.role.findFirst.mockResolvedValue(null)
++
++        await expect(
++          service.resendOrganizationInvitation('admin-user', { invitationId: 'invite-123' }),
++        ).rejects.toThrow(BadRequestException)
++        expect(data.invite.update).not.toHaveBeenCalled()
++        expect(emailService.sendTemplate).not.toHaveBeenCalled()
++      })
++
++      it('refuses to resend one whose role holds a permission the caller lacks', async () => {
++        data.invite.findUnique.mockResolvedValue(
++          pendingInvite({ role: { id: 'role-x', name: 'Billing' } }),
++        )
++        data.organizationMember.findFirst.mockResolvedValueOnce(canInvite)
++        data.role.findFirst.mockResolvedValue(
++          organizationRole({
++            id: 'role-x',
++            name: 'Billing',
++            permissions: [{ subject: 'billing', action: 'manage' }],
++          }),
++        )
++        data.user.findUnique.mockResolvedValue(actorWith('member:invite', 'member:read'))
++
++        await expect(
++          service.resendOrganizationInvitation('admin-user', { invitationId: 'invite-123' }),
++        ).rejects.toThrow(
++          new ForbiddenException('You cannot grant permissions above your own organization role'),
++        )
++        expect(data.invite.update).not.toHaveBeenCalled()
++        expect(emailService.sendTemplate).not.toHaveBeenCalled()
++      })
++
++      it('adds nobody when the invitation was used or cancelled before the lock was held', async () => {
++        data.invite.findUnique.mockResolvedValue(pendingInvite())
++        data.email.findFirst.mockResolvedValue({ email: 'user@example.com', primary: true })
++        data.organizationMember.findFirst.mockResolvedValue(null)
++        data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-x' }))
++        data.invite.updateMany.mockResolvedValue({ count: 0 })
++
++        await expect(
++          service.acceptOrganizationInvitation('user-123', { token: 'valid-token' }),
++        ).rejects.toThrow(
++          new BadRequestException('This invitation has already been used or expired'),
++        )
++        expect(data.organizationMember.create).not.toHaveBeenCalled()
++        expect(data.auditLog.create).not.toHaveBeenCalled()
++      })
++
++      it('lets only an owner resend an Owner invitation', async () => {
++        data.invite.findUnique.mockResolvedValue(pendingInvite())
++        data.organizationMember.findFirst
++          .mockResolvedValueOnce(canInvite)
++          .mockResolvedValueOnce(adminMembership)
++        data.role.findFirst.mockResolvedValue(organizationRole({ id: 'role-x', name: 'Owner' }))
++
++        await expect(
++          service.resendOrganizationInvitation('admin-user', { invitationId: 'invite-123' }),
++        ).rejects.toThrow(
++          new ForbiddenException('Only organization owners can assign the Owner role'),
++        )
++        expect(data.invite.update).not.toHaveBeenCalled()
++        expect(emailService.sendTemplate).not.toHaveBeenCalled()
++      })
++    })
++  })
++
++  describe('what members see of each other', () => {
++    const securityFields = [
++      'isSuperAdmin',
++      'twoFactorEnabled',
++      'twoFactorMethod',
++      'emailValidated',
++      'accountVerifiedAt',
++      'lastSuccessfulLogin',
++      'lastFailedLogin',
++      'failedLoginCount',
++      'lockedUntil',
++      'isActive',
++      'activeOrganizationId',
++    ]
++
++    it('selects a colleague profile for a member list, never the account row', async () => {
++      data.user.findUnique.mockResolvedValue({ isSuperAdmin: false })
++      data.organizationMember.findFirst.mockResolvedValue({ id: 'membership-1' })
++      data.organizationMember.findMany.mockResolvedValue([])
++
++      await service.getOrganizationMembers('user-123', 'org-123')
++
++      const { include } = data.organizationMember.findMany.mock.calls[0][0]
++      expect(include.user.include).toBeUndefined()
++      expect(Object.keys(include.user.select).sort((a, b) => a.localeCompare(b))).toEqual([
++        'avatar',
++        'displayName',
++        'emails',
++        'firstName',
++        'id',
++        'lastName',
++      ])
++      for (const field of securityFields) expect(include.user.select).not.toHaveProperty(field)
++      expect(include.user.select.emails).toEqual({
++        where: { primary: true },
++        select: { id: true, email: true, primary: true },
++      })
++    })
++
++    it('lists invitations without their token, and the inviter as a colleague profile', async () => {
++      data.organizationMember.findFirst.mockResolvedValue({
++        role: { permissions: [{ subject: 'member', action: 'read' }] },
++      })
++      data.invite.findMany.mockResolvedValue([])
++
++      await service.getOrganizationInvitations('user-123', 'org-123')
++
++      const query = data.invite.findMany.mock.calls[0][0]
++      expect(query.include).toBeUndefined()
++      expect(query.select).not.toHaveProperty('token')
++      expect(query.select).toMatchObject({ id: true, email: true, status: true, role: true })
++      expect(query.select.inviter.include).toBeUndefined()
++      for (const field of securityFields) {
++        expect(query.select.inviter.select).not.toHaveProperty(field)
++      }
++    })
++  })
+ })
+diff --git a/libs/api/custom/src/lib/default/organization/organization.service.ts b/libs/api/custom/src/lib/default/organization/organization.service.ts
+index 25e7c5b..9887858 100644
+--- a/libs/api/custom/src/lib/default/organization/organization.service.ts
++++ b/libs/api/custom/src/lib/default/organization/organization.service.ts
+@@ -28,8 +28,23 @@ import {
+ } from './dto'
+ import { EmailService } from '@nestled-template/api/integrations'
+ import { ConfigService } from '@nestjs/config'
+-import { randomBytes, randomInt } from 'node:crypto'
++import { randomBytes } from 'node:crypto'
+ import { AuthCacheService } from '@nestled-template/api/utils'
++import {
++  findOrganizationRole,
++  isOrganizationOwnerRole,
++  lockOrganizationMemberships,
++  ORGANIZATION_MEMBER_USER_SELECT,
++  OWNER_ROLE_NAME,
++  retryMembershipTransaction,
++  type OrganizationRole,
++} from '../../shared/organization-role'
++
++/**
++ * Asks the acting owner to confirm their account (password, or the mailed code). Run only when
++ * the role being handed out is the organization's Owner role; rejects when not confirmed.
++ */
++export type OwnerGrantConfirmation = () => Promise<void>
+ 
+ @Injectable()
+ export class OrganizationService {
+@@ -40,25 +55,12 @@ export class OrganizationService {
+     @Optional() private readonly authCache?: AuthCacheService,
+   ) {}
+ 
+-  private async retryMembershipTransaction<T>(
++  // Memberships can change after the owner snapshot. Each retry is a fresh transaction, so its
++  // owner set is refreshed and every write is repeated only after Prisma rolled it all back.
++  private retryMembershipTransaction<T>(
+     work: (tx: Prisma.TransactionClient) => Promise<T>,
+-    attempt = 0,
+   ): Promise<T> {
+-    try {
+-      return await this.data.$transaction(work)
+-    } catch (error) {
+-      if (
+-        attempt >= 5 ||
+-        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+-        error.code !== 'P2034'
+-      ) {
+-        throw error
+-      }
+-      // Memberships can change after the owner snapshot. Start a fresh transaction so its
+-      // owner set is refreshed, and repeat every write only after Prisma rolled it all back.
+-      await new Promise(resolve => setTimeout(resolve, 50 * 2 ** attempt + randomInt(50)))
+-      return this.retryMembershipTransaction(work, attempt + 1)
+-    }
++    return retryMembershipTransaction(this.data, work)
+   }
+ 
+   private async recordAuditLog(input: {
+@@ -134,7 +136,8 @@ export class OrganizationService {
+   }
+ 
+   /**
+-   * Check if user is owner of organization
++   * Check if user is owner of organization: their membership carries this organization's own
++   * Owner role, not merely a role that is called Owner.
+    */
+   private async isOwner(userId: string, organizationId: string): Promise<boolean> {
+     const member = await this.data.organizationMember.findFirst({
+@@ -147,25 +150,63 @@ export class OrganizationService {
+       },
+     })
+ 
+-    return member?.role.name === 'Owner'
++    return isOrganizationOwnerRole(member?.role, organizationId)
+   }
+ 
++  /**
++   * The one gate for every path that puts a role on a member or on an invitation. The role must
++   * belong to the organization (an unknown id is refused, never waved through), only an owner
++   * hands out the Owner role, and only after confirming their account (`confirmOwnerGrant`, run
++   * for the Owner role alone), and nobody hands out a role holding permissions they lack.
++   */
+   private async assertCanAssignRole(
+     userId: string,
+     organizationId: string,
+     roleId: string,
+-  ): Promise<void> {
+-    const role = await this.data.role.findFirst({
+-      where: { id: roleId, organizationId },
+-      select: { name: true },
+-    })
++    confirmOwnerGrant?: OwnerGrantConfirmation,
++  ): Promise<OrganizationRole> {
++    const role = await findOrganizationRole(this.data, organizationId, roleId)
++    if (!role) {
++      throw new BadRequestException('Role not found in this organization')
++    }
+ 
+-    if (role?.name !== 'Owner') return
++    if (role.name === OWNER_ROLE_NAME) {
++      const actorIsOwner = await this.isOwner(userId, organizationId)
++      if (!actorIsOwner) {
++        throw new ForbiddenException('Only organization owners can assign the Owner role')
++      }
++      // Making someone an owner lasts beyond the session that did it, like transferring the
++      // organization does, so the owner confirms it is them. Without a way to ask, refuse.
++      if (!confirmOwnerGrant) {
++        throw new ForbiddenException('Assigning the Owner role needs the owner to confirm it')
++      }
++      await confirmOwnerGrant()
++      return role
++    }
+ 
+-    const inviterIsOwner = await this.isOwner(userId, organizationId)
+-    if (!inviterIsOwner) {
+-      throw new ForbiddenException('Only organization owners can assign the Owner role')
++    await this.assertOrganizationGrantCeiling(
++      userId,
++      organizationId,
++      role.permissions.map(permission => `${permission.subject}:${permission.action}`),
++    )
++    return role
++  }
++
++  /**
++   * An invitation is only usable while its role still belongs to its organization. Refuses one
++   * whose role was removed, or that was stored with another organization's role.
++   */
++  private async requireInvitationRole(invite: {
++    organizationId: string
++    roleId: string | null
++  }): Promise<OrganizationRole> {
++    const role = invite.roleId
++      ? await findOrganizationRole(this.data, invite.organizationId, invite.roleId)
++      : null
++    if (!role) {
++      throw new BadRequestException('Invitation is missing a role')
+     }
++    return role
+   }
+ 
+   /**
+@@ -378,7 +419,11 @@ export class OrganizationService {
+   /**
+    * Add member to organization (requires member:invite permission)
+    */
+-  async addOrganizationMember(userId: string, input: AddOrganizationMemberInput): Promise<boolean> {
++  async addOrganizationMember(
++    userId: string,
++    input: AddOrganizationMemberInput,
++    confirmOwnerGrant?: OwnerGrantConfirmation,
++  ): Promise<boolean> {
+     // Check if user has permission to invite members
+     const canInvite = await this.hasPermission(userId, input.organizationId, 'member', 'invite')
+ 
+@@ -386,25 +431,30 @@ export class OrganizationService {
+       throw new ForbiddenException('You do not have permission to add members to this organization')
+     }
+ 
+-    // Check if user is already a member
+-    const existingMember = await this.data.organizationMember.findFirst({
+-      where: {
+-        userId: input.userId,
+-        organizationId: input.organizationId,
+-      },
+-    })
++    await this.assertCanAssignRole(userId, input.organizationId, input.roleId, confirmOwnerGrant)
+ 
+-    if (existingMember) {
+-      throw new BadRequestException('User is already a member of this organization')
+-    }
++    // The membership check and the insert are one step: two requests for the same user wait on
++    // the lock, and the second one finds the first one's row.
++    const member = await this.retryMembershipTransaction(async tx => {
++      await lockOrganizationMemberships(tx, input.organizationId, [input.userId])
++      const existingMember = await tx.organizationMember.findFirst({
++        where: {
++          userId: input.userId,
++          organizationId: input.organizationId,
++        },
++      })
+ 
+-    // Add the member
+-    const member = await this.data.organizationMember.create({
+-      data: {
+-        userId: input.userId,
+-        organizationId: input.organizationId,
+-        roleId: input.roleId,
+-      },
++      if (existingMember) {
++        throw new BadRequestException('User is already a member of this organization')
++      }
++
++      return tx.organizationMember.create({
++        data: {
++          userId: input.userId,
++          organizationId: input.organizationId,
++          roleId: input.roleId,
++        },
++      })
+     })
+ 
+     await this.recordAuditLog({
+@@ -448,42 +498,41 @@ export class OrganizationService {
+       throw new BadRequestException('You cannot remove yourself from the organization')
+     }
+ 
+-    // Cannot remove the owner
+-    const targetIsOwner = await this.isOwner(input.userId, input.organizationId)
+-    if (targetIsOwner) {
+-      throw new BadRequestException('Cannot remove the organization owner')
+-    }
+-
+-    // Remove the member
+-    const member = await this.data.organizationMember.findFirst({
+-      where: {
+-        userId: input.userId,
+-        organizationId: input.organizationId,
+-      },
+-    })
++    // Every membership row the user has here goes, together with their active organization (when
++    // it is this one). Read under the lock: an ownership transfer or a role change that finished
++    // first is seen, so the owner is never removed and no row is left behind.
++    const memberships = await this.retryMembershipTransaction(async tx => {
++      await lockOrganizationMemberships(tx, input.organizationId, [input.userId])
++      const rows = await tx.organizationMember.findMany({
++        where: {
++          userId: input.userId,
++          organizationId: input.organizationId,
++        },
++        include: { role: true },
++      })
+ 
+-    if (!member) {
+-      throw new NotFoundException('Member not found in this organization')
+-    }
++      if (rows.length === 0) {
++        throw new NotFoundException('Member not found in this organization')
++      }
++      if (rows.some(row => isOrganizationOwnerRole(row.role, input.organizationId))) {
++        throw new BadRequestException('Cannot remove the organization owner')
++      }
+ 
+-    // The membership and the removed user's active organization (when it is this one) go together.
+-    await this.data.$transaction(async tx => {
+-      // Lock even when another organization is active: the membership trigger locks its owner
+-      // unconditionally. Waiting here holds no membership lock and cannot invert that order.
+-      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${input.userId} FOR NO KEY UPDATE`
+-      await tx.organizationMember.delete({
++      await tx.organizationMember.deleteMany({
+         where: {
+-          id: member.id,
+           userId: input.userId,
+           organizationId: input.organizationId,
+-          role: { name: { not: 'Owner' } },
++          // Never this organization's owner. A role merely called Owner does not protect a member.
++          NOT: { role: { name: OWNER_ROLE_NAME, organizationId: input.organizationId } },
+         },
+       })
+       await tx.user.updateMany({
+         where: { id: input.userId, activeOrganizationId: input.organizationId },
+         data: { activeOrganizationId: null },
+       })
++      return rows
+     })
++    const member = memberships[0]
+ 
+     await this.recordAuditLog({
+       actorUserId: userId,
+@@ -516,6 +565,7 @@ export class OrganizationService {
+   async updateOrganizationMemberRole(
+     userId: string,
+     input: UpdateMemberRoleInput,
++    confirmOwnerGrant?: OwnerGrantConfirmation,
+   ): Promise<boolean> {
+     // Check if user has permission to update members
+     const canUpdate = await this.hasPermission(userId, input.organizationId, 'member', 'update')
+@@ -526,30 +576,37 @@ export class OrganizationService {
+       )
+     }
+ 
+-    await this.assertCanAssignRole(userId, input.organizationId, input.roleId)
++    await this.assertCanAssignRole(userId, input.organizationId, input.roleId, confirmOwnerGrant)
+ 
+-    // Cannot change owner's role
+-    const targetIsOwner = await this.isOwner(input.userId, input.organizationId)
+-    if (targetIsOwner) {
+-      throw new BadRequestException('Cannot change the role of the organization owner')
+-    }
+-
+-    // Update the member's role
+-    const member = await this.data.organizationMember.findFirst({
+-      where: {
+-        userId: input.userId,
+-        organizationId: input.organizationId,
+-      },
+-    })
++    // Every membership row the user has here gets the role. Read under the lock, so an ownership
++    // transfer that finished first is seen and the owner's role is never changed this way.
++    const memberships = await this.retryMembershipTransaction(async tx => {
++      await lockOrganizationMemberships(tx, input.organizationId, [input.userId])
++      const rows = await tx.organizationMember.findMany({
++        where: {
++          userId: input.userId,
++          organizationId: input.organizationId,
++        },
++        include: { role: true },
++      })
+ 
+-    if (!member) {
+-      throw new NotFoundException('Member not found in this organization')
+-    }
++      if (rows.length === 0) {
++        throw new NotFoundException('Member not found in this organization')
++      }
++      if (rows.some(row => isOrganizationOwnerRole(row.role, input.organizationId))) {
++        throw new BadRequestException('Cannot change the role of the organization owner')
++      }
+ 
+-    await this.data.organizationMember.update({
+-      where: { id: member.id },
+-      data: { roleId: input.roleId },
++      await tx.organizationMember.updateMany({
++        where: {
++          userId: input.userId,
++          organizationId: input.organizationId,
++        },
++        data: { roleId: input.roleId },
++      })
++      return rows
+     })
++    const member = memberships[0]
+ 
+     await this.recordAuditLog({
+       actorUserId: userId,
+@@ -585,6 +642,7 @@ export class OrganizationService {
+   async createOrganizationInvitation(
+     userId: string,
+     input: CreateInvitationInput,
++    confirmOwnerGrant?: OwnerGrantConfirmation,
+   ): Promise<string> {
+     // Check if user has permission to invite members
+     const canInvite = await this.hasPermission(userId, input.organizationId, 'member', 'invite')
+@@ -595,7 +653,7 @@ export class OrganizationService {
+       )
+     }
+ 
+-    await this.assertCanAssignRole(userId, input.organizationId, input.roleId)
++    await this.assertCanAssignRole(userId, input.organizationId, input.roleId, confirmOwnerGrant)
+ 
+     // Check if email already has a pending invitation
+     const existingInvite = await this.data.invite.findFirst({
+@@ -670,9 +728,9 @@ export class OrganizationService {
+ 
+     Logger.log(`User ${userId} invited ${input.email} to organization ${input.organizationId}`)
+ 
+-    // Return the token so it can be used to accept the invitation
+-    // In production, users get this token from the email link
+-    return token
++    // The invitation id, for resending or cancelling it. The token is a bearer secret that only
++    // the mailed link carries: it is never returned, not even to the inviter.
++    return invitation.id
+   }
+ 
+   /**
+@@ -734,6 +792,7 @@ export class OrganizationService {
+   async resendOrganizationInvitation(
+     userId: string,
+     input: ResendInvitationInput,
++    confirmOwnerGrant?: OwnerGrantConfirmation,
+   ): Promise<boolean> {
+     // Find the invitation
+     const invite = await this.data.invite.findUnique({
+@@ -759,6 +818,13 @@ export class OrganizationService {
+       throw new BadRequestException('Can only resend pending invitations')
+     }
+ 
++    // Resending renews the offer of the role, so it needs everything making the offer needed:
++    // a role of this organization, an owner for the Owner role, and the caller's grant ceiling.
++    if (!invite.roleId) {
++      throw new BadRequestException('Invitation is missing a role')
++    }
++    await this.assertCanAssignRole(userId, invite.organizationId, invite.roleId, confirmOwnerGrant)
++
+     // Generate new invitation token
+     const token = randomBytes(32).toString('hex')
+     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // 7 days
+@@ -837,7 +903,7 @@ export class OrganizationService {
+       )
+     }
+ 
+-    if (invite.role?.name === 'Owner') {
++    if (invite.role?.name === OWNER_ROLE_NAME) {
+       const userIsOwner = await this.isOwner(userId, invite.organizationId)
+       if (!userIsOwner) {
+         throw new ForbiddenException('Only organization owners can cancel Owner invitations')
+@@ -913,39 +979,42 @@ export class OrganizationService {
+       throw new BadRequestException('This invitation was sent to a different email address')
+     }
+ 
+-    // Check if already a member
+-    const existingMember = await this.data.organizationMember.findFirst({
+-      where: {
+-        userId,
+-        organizationId: invite.organizationId,
+-      },
+-    })
+-
+-    if (existingMember) {
+-      throw new BadRequestException('You are already a member of this organization')
+-    }
+-
+-    // Add user to organization
++    // Add user to organization, with the invitation's role only while it is this organization's
++    const { id: roleId, name: roleName } = await this.requireInvitationRole(invite)
+     Logger.log(
+-      `Adding user ${userId} to organization ${invite.organizationId} with role ${invite.roleId} (${invite.role?.name})`,
++      `Adding user ${userId} to organization ${invite.organizationId} with role ${roleId} (${roleName})`,
+     )
+-    const roleId = invite.roleId ?? invite.role?.id
+-    if (!roleId) {
+-      throw new BadRequestException('Invitation is missing a role')
+-    }
+ 
+-    const membership = await this.data.organizationMember.create({
+-      data: {
+-        userId,
+-        organizationId: invite.organizationId,
+-        roleId,
+-      },
+-    })
++    // One step under the lock: the membership check, the single use of the invitation and the
++    // insert. A double submit, or an add-member racing this, ends with one membership.
++    const membership = await this.retryMembershipTransaction(async tx => {
++      await lockOrganizationMemberships(tx, invite.organizationId, [userId])
++      const existingMember = await tx.organizationMember.findFirst({
++        where: {
++          userId,
++          organizationId: invite.organizationId,
++        },
++      })
+ 
+-    // Mark invitation as accepted
+-    await this.data.invite.update({
+-      where: { id: invite.id },
+-      data: { status: 'ACCEPTED' },
++      if (existingMember) {
++        throw new BadRequestException('You are already a member of this organization')
++      }
++
++      const claimed = await tx.invite.updateMany({
++        where: { id: invite.id, status: 'PENDING' },
++        data: { status: 'ACCEPTED' },
++      })
++      if (claimed.count !== 1) {
++        throw new BadRequestException('This invitation has already been used or expired')
++      }
++
++      return tx.organizationMember.create({
++        data: {
++          userId,
++          organizationId: invite.organizationId,
++          roleId,
++        },
++      })
+     })
+ 
+     // Set as active organization if user doesn't have a usable one
+@@ -1119,11 +1188,8 @@ export class OrganizationService {
+     const members = await this.data.organizationMember.findMany({
+       where: { organizationId },
+       include: {
+-        user: {
+-          include: {
+-            emails: { where: { primary: true } },
+-          },
+-        },
++        // Members see who their colleagues are, not how their accounts are secured.
++        user: { select: ORGANIZATION_MEMBER_USER_SELECT },
+         role: {
+           include: {
+             permissions: true,
+@@ -1153,12 +1219,19 @@ export class OrganizationService {
+         organizationId,
+         status: 'PENDING',
+       },
+-      include: {
+-        inviter: {
+-          include: {
+-            emails: { where: { primary: true } },
+-          },
+-        },
++      // An explicit list: the token is a bearer secret and never leaves the service, and the
++      // inviter is shown as a colleague, not as an account.
++      select: {
++        id: true,
++        createdAt: true,
++        updatedAt: true,
++        expiresAt: true,
++        email: true,
++        status: true,
++        organizationId: true,
++        inviterId: true,
++        roleId: true,
++        inviter: { select: ORGANIZATION_MEMBER_USER_SELECT },
+         role: true,
+       },
+     })
+@@ -1446,89 +1519,96 @@ export class OrganizationService {
+     userId: string,
+     input: TransferOrganizationOwnershipInput,
+   ): Promise<boolean> {
+-    // Verify current user is the owner
+-    const isCurrentOwner = await this.isOwner(userId, input.organizationId)
+-    if (!isCurrentOwner) {
+-      throw new ForbiddenException('Only the organization owner can transfer ownership')
+-    }
++    const { organizationId, newOwnerUserId } = input
+ 
+-    // Verify target user is a member of the organization
+-    const targetMember = await this.data.organizationMember.findFirst({
+-      where: {
+-        userId: input.newOwnerUserId,
+-        organizationId: input.organizationId,
+-      },
+-      include: {
+-        role: true,
+-      },
+-    })
+-
+-    if (!targetMember) {
+-      throw new BadRequestException('Target user is not a member of this organization')
+-    }
++    // Everything is read and written under the membership lock. Two transfers, or a transfer
++    // racing a removal or a role change, run one after the other, and the later one sees what
++    // the earlier one did: never two owners by accident, never none.
++    await this.retryMembershipTransaction(async tx => {
++      await lockOrganizationMemberships(tx, organizationId, [userId, newOwnerUserId])
+ 
+-    // Get the owner role for this organization
+-    const ownerRole = await this.data.role.findFirst({
+-      where: {
+-        name: 'Owner',
+-        organizationId: input.organizationId,
+-      },
+-    })
++      const currentOwnerRows = await tx.organizationMember.findMany({
++        where: { userId, organizationId },
++        include: { role: true },
++      })
++      if (!currentOwnerRows.some(row => isOrganizationOwnerRole(row.role, organizationId))) {
++        throw new ForbiddenException('Only the organization owner can transfer ownership')
++      }
+ 
+-    if (!ownerRole) {
+-      throw new Error('Owner role not found for this organization')
+-    }
++      const targetRows = await tx.organizationMember.findMany({
++        where: { userId: newOwnerUserId, organizationId },
++        include: { role: true },
++      })
++      const targetMember = targetRows[0]
++      if (!targetMember) {
++        throw new BadRequestException('Target user is not a member of this organization')
++      }
+ 
+-    // Get current owner member record
+-    const currentOwnerMember = await this.data.organizationMember.findFirst({
+-      where: {
+-        userId,
+-        organizationId: input.organizationId,
+-      },
+-    })
++      const ownerRole = await tx.role.findFirst({
++        where: { name: OWNER_ROLE_NAME, organizationId },
++      })
++      if (!ownerRole) {
++        throw new Error('Owner role not found for this organization')
++      }
+ 
+-    if (!currentOwnerMember) {
+-      throw new Error('Current owner member record not found')
+-    }
++      // The previous owner takes the new owner's previous role, when that is a role of this
++      // organization. A membership stored with another organization's role is not handed on:
++      // the previous owner then gets this organization's Admin role, or its Member role.
++      let previousOwnerRoleId: string | undefined =
++        targetMember.role.organizationId === organizationId ? targetMember.roleId : undefined
++      if (!previousOwnerRoleId) {
++        const fallbackRoles = await tx.role.findMany({
++          where: { organizationId, name: { in: ['Admin', 'Member'] } },
++          select: { id: true, name: true },
++        })
++        previousOwnerRoleId = (
++          fallbackRoles.find(role => role.name === 'Admin') ??
++          fallbackRoles.find(role => role.name === 'Member')
++        )?.id
++      }
++      if (!previousOwnerRoleId) {
++        throw new BadRequestException(
++          'The new owner holds a role that is not one of this organization, and the organization has no Admin or Member role to give the previous owner. Give the member a role of this organization first.',
++        )
++      }
+ 
+-    // Transfer ownership: Update both members' roles
+-    await this.data.$transaction([
+-      // Update target user to Owner role
+-      this.data.organizationMember.update({
+-        where: { id: targetMember.id },
++      // All rows of each user, so a duplicated membership cannot keep a stale role.
++      await tx.organizationMember.updateMany({
++        where: { userId: newOwnerUserId, organizationId },
+         data: { roleId: ownerRole.id },
+-      }),
+-      // Update current owner to their previous role (or default to Member role)
+-      this.data.organizationMember.update({
+-        where: { id: currentOwnerMember.id },
+-        data: { roleId: targetMember.roleId }, // Give current owner the new owner's previous role
+-      }),
+-      this.data.auditLog.create({
++      })
++      if (newOwnerUserId !== userId) {
++        await tx.organizationMember.updateMany({
++          where: { userId, organizationId },
++          data: { roleId: previousOwnerRoleId },
++        })
++      }
++      await tx.auditLog.create({
+         data: {
+           userId,
+-          organizationId: input.organizationId,
+-          entityId: input.organizationId,
++          organizationId,
++          entityId: organizationId,
+           entityType: 'Organization',
+           action: 'ORGANIZATION_OWNERSHIP_TRANSFERRED',
+           changes: {
+             previousOwnerUserId: userId,
+-            newOwnerUserId: input.newOwnerUserId,
+-            previousOwnerNewRoleId: targetMember.roleId,
++            newOwnerUserId,
++            previousOwnerNewRoleId: previousOwnerRoleId,
+           },
+         },
+-      }),
+-    ])
++      })
++    })
+ 
+     // Invalidate cached memberships for both users
+     if (this.authCache?.isEnabled()) {
+       await Promise.all([
+-        this.authCache.invalidateMembership(userId, input.organizationId),
+-        this.authCache.invalidateMembership(input.newOwnerUserId, input.organizationId),
++        this.authCache.invalidateMembership(userId, organizationId),
++        this.authCache.invalidateMembership(newOwnerUserId, organizationId),
+       ])
+     }
+ 
+     Logger.log(
+-      `Organization ownership transferred from ${userId} to ${input.newOwnerUserId} for organization ${input.organizationId}`,
++      `Organization ownership transferred from ${userId} to ${newOwnerUserId} for organization ${organizationId}`,
+     )
+ 
+     return true
+diff --git a/libs/api/custom/src/lib/plugins/auth/user-extension.resolver.spec.ts b/libs/api/custom/src/lib/plugins/auth/user-extension.resolver.spec.ts
+new file mode 100644
+index 0000000..44da626
+--- /dev/null
++++ b/libs/api/custom/src/lib/plugins/auth/user-extension.resolver.spec.ts
+@@ -0,0 +1,68 @@
++import { ForbiddenException } from '@nestjs/common'
++import type { AuthService } from './auth.service'
++import { UserExtensionResolver } from './user-extension.resolver'
++
++jest.mock('./auth.service', () => ({ AuthService: class AuthService {} }))
++
++describe('UserExtensionResolver.emailVerificationPending', () => {
++  const refusal = jest.fn()
++  const resolver = new UserExtensionResolver({
++    emailVerificationRefusal: refusal,
++  } as unknown as AuthService)
++
++  beforeEach(() => refusal.mockReset())
++
++  it('answers from the account when its verification state was loaded', () => {
++    refusal.mockReturnValueOnce(new ForbiddenException()).mockReturnValueOnce(null)
++
++    expect(resolver.emailVerificationPending({ id: 'u1', accountVerifiedAt: null } as never)).toBe(
++      true,
++    )
++    expect(
++      resolver.emailVerificationPending({ id: 'u1', accountVerifiedAt: new Date() } as never),
++    ).toBe(false)
++  })
++
++  it('answers null, not false, for a user whose verification state was not loaded', () => {
++    // A colleague in a member list: only the profile fields are selected.
++    expect(resolver.emailVerificationPending({ id: 'u2', firstName: 'Ada' } as never)).toBeNull()
++    expect(refusal).not.toHaveBeenCalled()
++  })
++
++  it('still answers for an emulated session', () => {
++    refusal.mockReturnValue(null)
++    expect(resolver.emailVerificationPending({ id: 'u3', isEmulating: true } as never)).toBe(false)
++  })
++})
++
++describe('UserExtensionResolver.hasPassword', () => {
++  const resolver = new UserExtensionResolver({} as any)
++  const as = (id?: string) => ({ req: { user: id ? { id } : undefined } }) as any
++
++  it("tells the caller whether their own account has a password, never the password's hash", () => {
++    expect(
++      resolver.hasPassword({ id: 'user-1', password: 'stored-hash' } as any, as('user-1')),
++    ).toBe(true)
++    expect(resolver.hasPassword({ id: 'user-1', password: null } as any, as('user-1'))).toBe(false)
++    expect(resolver.hasPassword({ id: 'user-1', password: '' } as any, as('user-1'))).toBe(false)
++  })
++
++  it("answers nothing about someone else's account", () => {
++    const other = { id: 'user-2', password: 'stored-hash' } as any
++
++    expect(resolver.hasPassword(other, as('user-1'))).toBeNull()
++    expect(resolver.hasPassword({ id: 'user-2', password: null } as any, as('user-1'))).toBeNull()
++  })
++
++  it('answers nothing to a caller who is not signed in', () => {
++    const row = { id: 'user-1', password: 'stored-hash' } as any
++
++    expect(resolver.hasPassword(row, as())).toBeNull()
++    expect(resolver.hasPassword(row, {} as any)).toBeNull()
++  })
++
++  it('answers nothing from a row that does not carry the credential column', () => {
++    // A row selected without `password` says nothing either way: null, not "no password".
++    expect(resolver.hasPassword({ id: 'user-1' } as any, as('user-1'))).toBeNull()
++  })
++})
+diff --git a/libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts b/libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts
+index 00b6498..d4cf87f 100644
+--- a/libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts
++++ b/libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts
+@@ -1,4 +1,4 @@
+-import { Parent, ResolveField, Resolver } from '@nestjs/graphql'
++import { Context, Parent, ResolveField, Resolver } from '@nestjs/graphql'
+ import { User } from '@nestled-template/api/core/models'
+ import {
+   Authenticated,
+@@ -6,6 +6,7 @@ import {
+   InheritedParentAuthorization,
+   Public,
+ } from '@nestled-template/api/utils'
++import type { NestContextType } from '@nestled-template/api/utils'
+ import { UseGuards } from '@nestjs/common'
+ import { AuthService } from './auth.service'
+ 
+@@ -22,14 +23,37 @@ export class UserExtensionResolver {
+    * (REQUIRE_EMAIL_VERIFICATION and no verified email yet). The web shows the "verify your email"
+    * screen instead of the app when it is true. A projection of the parent row and one setting, so
+    * it adds nothing to what the parent operation authorized.
++   *
++   * Null when the parent did not load `accountVerifiedAt` (a colleague in a member list, whose
++   * verification state is not shown): unknown is not the same as "not pending".
+    */
+-  @ResolveField(() => Boolean)
++  @ResolveField(() => Boolean, { nullable: true })
+   @Public()
+   @InheritedParentAuthorization()
+-  emailVerificationPending(@Parent() user: User): boolean {
++  emailVerificationPending(@Parent() user: User & { isEmulating?: boolean }): boolean | null {
++    if (user.accountVerifiedAt === undefined && !user.isEmulating) return null
+     return this.auth.emailVerificationRefusal(user) !== null
+   }
+ 
++  /**
++   * Whether the signed-in account has a password, so its settings pages know how a sensitive
++   * change is confirmed: with the password, or (an account that signs in through a provider only)
++   * with a code mailed to its address. Answered for the caller's own account only, and only from a
++   * row that carries the credential column; null for anyone else's and in the sign-in response.
++   * Never the hash.
++   */
++  @ResolveField(() => Boolean, { nullable: true })
++  @Public()
++  @InheritedParentAuthorization()
++  hasPassword(
++    @Parent() user: User & { password?: string | null },
++    @Context() context: NestContextType,
++  ): boolean | null {
++    const callerId = context?.req?.user?.id
++    if (!callerId || callerId !== user.id || !('password' in user)) return null
++    return typeof user.password === 'string' && user.password.length > 0
++  }
++
+   /**
+    * Indicates if the current session is an admin emulating this user
+    */
+diff --git a/libs/api/custom/src/lib/shared/organization-role.spec.ts b/libs/api/custom/src/lib/shared/organization-role.spec.ts
+new file mode 100644
+index 0000000..76271b7
+--- /dev/null
++++ b/libs/api/custom/src/lib/shared/organization-role.spec.ts
+@@ -0,0 +1,98 @@
++import {
++  findOrganizationRole,
++  isOrganizationOwnerRole,
++  lockOrganizationMemberships,
++  ORGANIZATION_MEMBER_USER_SELECT,
++} from './organization-role'
++
++describe('findOrganizationRole', () => {
++  it('asks for the role inside the organization, with its permissions', async () => {
++    const role = { id: 'role-1', name: 'Member', organizationId: 'org-1', permissions: [] }
++    const findFirst = jest.fn().mockResolvedValue(role)
++
++    await expect(findOrganizationRole({ role: { findFirst } }, 'org-1', 'role-1')).resolves.toBe(
++      role,
++    )
++    expect(findFirst).toHaveBeenCalledWith({
++      where: { id: 'role-1', organizationId: 'org-1' },
++      select: {
++        id: true,
++        name: true,
++        organizationId: true,
++        permissions: { select: { subject: true, action: true } },
++      },
++    })
++  })
++
++  it('answers null for a role the organization does not have', async () => {
++    const findFirst = jest.fn().mockResolvedValue(null)
++    await expect(
++      findOrganizationRole({ role: { findFirst } }, 'org-1', 'role-of-another-organization'),
++    ).resolves.toBeNull()
++  })
++})
++
++describe('isOrganizationOwnerRole', () => {
++  it('is true only for the Owner role of that organization', () => {
++    expect(isOrganizationOwnerRole({ name: 'Owner', organizationId: 'org-1' }, 'org-1')).toBe(true)
++    expect(isOrganizationOwnerRole({ name: 'Owner', organizationId: 'org-2' }, 'org-1')).toBe(false)
++    expect(isOrganizationOwnerRole({ name: 'Owner', organizationId: null }, 'org-1')).toBe(false)
++    expect(isOrganizationOwnerRole({ name: 'Owner' }, 'org-1')).toBe(false)
++    expect(isOrganizationOwnerRole({ name: 'Admin', organizationId: 'org-1' }, 'org-1')).toBe(false)
++    expect(isOrganizationOwnerRole(null, 'org-1')).toBe(false)
++    expect(isOrganizationOwnerRole(undefined, 'org-1')).toBe(false)
++  })
++})
++
++describe('ORGANIZATION_MEMBER_USER_SELECT', () => {
++  it('names identity fields only', () => {
++    expect(Object.keys(ORGANIZATION_MEMBER_USER_SELECT)).toEqual([
++      'id',
++      'firstName',
++      'lastName',
++      'displayName',
++      'avatar',
++      'emails',
++    ])
++    expect(ORGANIZATION_MEMBER_USER_SELECT.emails.select).toEqual({
++      id: true,
++      email: true,
++      primary: true,
++    })
++  })
++})
++
++describe('lockOrganizationMemberships', () => {
++  /** The SQL text and values of each tagged-template call, in order. */
++  const statements = (queryRaw: jest.Mock) =>
++    queryRaw.mock.calls.map(([strings, ...values]) => ({
++      sql: (strings as readonly string[]).join('?').replaceAll(/\s+/g, ' ').trim(),
++      values,
++    }))
++
++  it('locks the accounts first, in id order, then the organization', async () => {
++    const $queryRaw = jest.fn().mockResolvedValue([])
++
++    await lockOrganizationMemberships({ $queryRaw } as never, 'org-1', [
++      'user-b',
++      'user-a',
++      'user-b',
++    ])
++
++    const [accounts, organization] = statements($queryRaw)
++    expect($queryRaw).toHaveBeenCalledTimes(2)
++    expect(accounts.sql).toBe('SELECT id FROM "User" WHERE id IN (?) ORDER BY id FOR NO KEY UPDATE')
++    // One Prisma.join of the distinct ids.
++    expect((accounts.values[0] as { values: string[] }).values).toEqual(['user-b', 'user-a'])
++    expect(organization.sql).toBe('SELECT id FROM "Organization" WHERE id = ? FOR NO KEY UPDATE')
++    expect(organization.values).toEqual(['org-1'])
++  })
++
++  it('locks only the organization when no account is named', async () => {
++    const $queryRaw = jest.fn().mockResolvedValue([])
++    await lockOrganizationMemberships({ $queryRaw } as never, 'org-1', [])
++    expect(statements($queryRaw).map(statement => statement.sql)).toEqual([
++      'SELECT id FROM "Organization" WHERE id = ? FOR NO KEY UPDATE',
++    ])
++  })
++})
+diff --git a/libs/api/custom/src/lib/shared/organization-role.ts b/libs/api/custom/src/lib/shared/organization-role.ts
+new file mode 100644
+index 0000000..918fbb0
+--- /dev/null
++++ b/libs/api/custom/src/lib/shared/organization-role.ts
+@@ -0,0 +1,128 @@
++import { randomInt } from 'node:crypto'
++import { Prisma } from '@nestled-template/api/prisma'
++
++/** The name of the role every organization's owners hold. */
++export const OWNER_ROLE_NAME = 'Owner'
++
++type RoleReader = {
++  role: {
++    findFirst(args: {
++      where: { id: string; organizationId: string }
++      select: typeof ORGANIZATION_ROLE_SELECT
++    }): Promise<OrganizationRole | null>
++  }
++}
++
++const ORGANIZATION_ROLE_SELECT = {
++  id: true,
++  name: true,
++  organizationId: true,
++  permissions: { select: { subject: true, action: true } },
++} satisfies Prisma.RoleSelect
++
++export type OrganizationRole = {
++  id: string
++  name: string
++  organizationId: string | null
++  permissions: { subject: string; action: string }[]
++}
++
++/**
++ * The role, only when it belongs to the organization. Roles are per organization: an id from
++ * another organization, or one that does not exist, is null here and must be refused by the
++ * caller, never treated as "some ordinary role".
++ */
++export async function findOrganizationRole(
++  data: RoleReader,
++  organizationId: string,
++  roleId: string,
++): Promise<OrganizationRole | null> {
++  return data.role.findFirst({
++    where: { id: roleId, organizationId },
++    select: ORGANIZATION_ROLE_SELECT,
++  })
++}
++
++/**
++ * Whether the role is the organization's own Owner role. The name alone is not enough: every
++ * organization has a role called Owner, and only this organization's one makes an owner here.
++ */
++export function isOrganizationOwnerRole(
++  role: { name: string; organizationId?: string | null } | null | undefined,
++  organizationId: string,
++): boolean {
++  return role?.name === OWNER_ROLE_NAME && role.organizationId === organizationId
++}
++
++/**
++ * What one organization member may see of another: who they are, nothing about how their account
++ * is secured (second factor, verification, sign-in history, lockout) or what else they belong to.
++ */
++export const ORGANIZATION_MEMBER_USER_SELECT = {
++  id: true,
++  firstName: true,
++  lastName: true,
++  displayName: true,
++  avatar: {
++    select: {
++      id: true,
++      url: true,
++      publicUrl: true,
++      filename: true,
++      mimeType: true,
++      createdAt: true,
++    },
++  },
++  emails: {
++    where: { primary: true },
++    select: { id: true, email: true, primary: true },
++  },
++} satisfies Prisma.UserSelect
++
++/**
++ * Serializes every change to who belongs to an organization and with which role. Call it first
++ * in the transaction that adds, removes or re-roles a member or moves ownership, then read the
++ * memberships again inside that transaction: what was checked before the lock may be stale.
++ *
++ * Accounts first, in id order, then the organization: the order account maintenance and the
++ * membership triggers use, so two of these transactions never wait on each other in a cycle.
++ * NO KEY UPDATE, so inserts that only reference the rows are not held up.
++ */
++export async function lockOrganizationMemberships(
++  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
++  organizationId: string,
++  userIds: readonly string[],
++): Promise<void> {
++  const ids = [...new Set(userIds)]
++  if (ids.length > 0) {
++    await tx.$queryRaw`
++      SELECT id FROM "User" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR NO KEY UPDATE
++    `
++  }
++  await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR NO KEY UPDATE`
++}
++
++/**
++ * Run a membership transaction, starting it again (at most five more times, backing off) when the
++ * database reports a write conflict or a deadlock (P2034). Prisma rolled everything back by then,
++ * so each attempt reads the memberships afresh.
++ */
++export async function retryMembershipTransaction<T>(
++  data: { $transaction<R>(work: (tx: Prisma.TransactionClient) => Promise<R>): Promise<R> },
++  work: (tx: Prisma.TransactionClient) => Promise<T>,
++  attempt = 0,
++): Promise<T> {
++  try {
++    return await data.$transaction(work)
++  } catch (error) {
++    if (
++      attempt >= 5 ||
++      !(error instanceof Prisma.PrismaClientKnownRequestError) ||
++      error.code !== 'P2034'
++    ) {
++      throw error
++    }
++    await new Promise(resolve => setTimeout(resolve, 50 * 2 ** attempt + randomInt(50)))
++    return retryMembershipTransaction(data, work, attempt + 1)
++  }
++}
+diff --git a/libs/api/prisma/src/lib/migrations/20261209120000_organization_role_binding/migration.sql b/libs/api/prisma/src/lib/migrations/20261209120000_organization_role_binding/migration.sql
+new file mode 100644
+index 0000000..7b31f44
+--- /dev/null
++++ b/libs/api/prisma/src/lib/migrations/20261209120000_organization_role_binding/migration.sql
+@@ -0,0 +1,110 @@
++-- A membership's role, an invitation's role and a team membership's role belong to the same
++-- organization as the membership, the invitation or the team, by any path (application code,
++-- generated CRUD, raw SQL). The application checks this before it writes; the triggers keep the
++-- invariant when a path forgets to.
++--
++-- Only new and changed rows are checked. Existing rows are left as they are: list any that break
++-- the rule with the queries in the upgrade note and correct them by hand. Nothing here rewrites,
++-- expires or deletes a row. Safe to run again: every statement replaces what it created.
++CREATE OR REPLACE FUNCTION "organization_role_binding"() RETURNS trigger AS $$
++BEGIN
++  IF NEW."roleId" IS NULL THEN
++    RETURN NEW;
++  END IF;
++  -- The role row is share-locked until this transaction ends, so the role cannot move to another
++  -- organization between this check and the write it guards.
++  PERFORM 1 FROM "Role"
++  WHERE "id" = NEW."roleId" AND "organizationId" = NEW."organizationId"
++  FOR SHARE;
++  IF NOT FOUND THEN
++    RAISE EXCEPTION 'The role does not belong to this organization' USING ERRCODE = 'check_violation';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++
++DROP TRIGGER IF EXISTS "OrganizationMember_role_binding" ON "OrganizationMember";
++CREATE TRIGGER "OrganizationMember_role_binding"
++BEFORE INSERT OR UPDATE OF "roleId", "organizationId" ON "OrganizationMember"
++FOR EACH ROW
++EXECUTE FUNCTION "organization_role_binding"();
++
++DROP TRIGGER IF EXISTS "Invite_role_binding" ON "Invite";
++CREATE TRIGGER "Invite_role_binding"
++BEFORE INSERT OR UPDATE OF "roleId", "organizationId" ON "Invite"
++FOR EACH ROW
++EXECUTE FUNCTION "organization_role_binding"();
++
++-- A team member's role is a role of the team's organization.
++CREATE OR REPLACE FUNCTION "team_member_role_binding"() RETURNS trigger AS $$
++BEGIN
++  -- Share-locks the role and the team for the same reason as above.
++  PERFORM 1 FROM "Role" r
++  JOIN "Team" t ON t."organizationId" = r."organizationId"
++  WHERE r."id" = NEW."roleId" AND t."id" = NEW."teamId"
++  FOR SHARE;
++  IF NOT FOUND THEN
++    RAISE EXCEPTION 'The role does not belong to the organization of this team' USING ERRCODE = 'check_violation';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++
++DROP TRIGGER IF EXISTS "TeamMember_role_binding" ON "TeamMember";
++CREATE TRIGGER "TeamMember_role_binding"
++BEFORE INSERT OR UPDATE OF "roleId", "teamId" ON "TeamMember"
++FOR EACH ROW
++EXECUTE FUNCTION "team_member_role_binding"();
++
++-- The other side of the same rule: a role that is in use stays in its organization, and a team
++-- that has members stays in its organization. Without this, moving the role (or the team) would
++-- carry every membership, invitation and team membership that uses it across organizations.
++-- Detaching is not moving: a role whose organization is cleared (which is what deleting the
++-- organization does to its roles, ON DELETE SET NULL) is let through.
++CREATE OR REPLACE FUNCTION "role_in_use_keeps_organization"() RETURNS trigger AS $$
++BEGIN
++  IF NEW."organizationId" IS NULL OR NEW."organizationId" IS NOT DISTINCT FROM OLD."organizationId" THEN
++    RETURN NEW;
++  END IF;
++  IF EXISTS (SELECT 1 FROM "OrganizationMember" WHERE "roleId" = OLD."id")
++     OR EXISTS (SELECT 1 FROM "Invite" WHERE "roleId" = OLD."id")
++     OR EXISTS (SELECT 1 FROM "TeamMember" WHERE "roleId" = OLD."id") THEN
++    RAISE EXCEPTION 'A role that members, invitations or team members use cannot move to another organization'
++      USING ERRCODE = 'check_violation';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++
++DROP TRIGGER IF EXISTS "Role_in_use_keeps_organization" ON "Role";
++CREATE TRIGGER "Role_in_use_keeps_organization"
++BEFORE UPDATE OF "organizationId" ON "Role"
++FOR EACH ROW
++EXECUTE FUNCTION "role_in_use_keeps_organization"();
++
++CREATE OR REPLACE FUNCTION "team_with_members_keeps_organization"() RETURNS trigger AS $$
++BEGIN
++  IF NEW."organizationId" IS NULL OR NEW."organizationId" IS NOT DISTINCT FROM OLD."organizationId" THEN
++    RETURN NEW;
++  END IF;
++  IF EXISTS (SELECT 1 FROM "TeamMember" WHERE "teamId" = OLD."id") THEN
++    RAISE EXCEPTION 'A team that has members cannot move to another organization'
++      USING ERRCODE = 'check_violation';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++
++DROP TRIGGER IF EXISTS "Team_with_members_keeps_organization" ON "Team";
++CREATE TRIGGER "Team_with_members_keeps_organization"
++BEFORE UPDATE OF "organizationId" ON "Team"
++FOR EACH ROW
++EXECUTE FUNCTION "team_with_members_keeps_organization"();
++
++-- An invitation gets a random token from the database when the writer supplies none. The
++-- application always supplies its own; this is for writers that cannot (the token is not a field of
++-- any API input), so that such a row is created with a secret nobody was shown, not refused. Two
++-- random UUIDs: 244 random bits from the server's strong random source, 64 hex characters like the
++-- application's tokens.
++ALTER TABLE "Invite"
++  ALTER COLUMN "token" SET DEFAULT replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+diff --git a/libs/shared/sdk/src/__admin/invite/invite-fragments.graphql b/libs/shared/sdk/src/__admin/invite/invite-fragments.graphql
+index c07de4f..caea7b9 100644
+--- a/libs/shared/sdk/src/__admin/invite/invite-fragments.graphql
++++ b/libs/shared/sdk/src/__admin/invite/invite-fragments.graphql
+@@ -4,7 +4,6 @@ fragment __AdminInviteSummary on Invite {
+   updatedAt
+   expiresAt
+   email
+-  token
+   inviterId
+   organizationId
+   status
+diff --git a/libs/shared/sdk/src/graphql/organization-member/organization-member-fragments.graphql b/libs/shared/sdk/src/graphql/organization-member/organization-member-fragments.graphql
+index 982af40..9e939d1 100644
+--- a/libs/shared/sdk/src/graphql/organization-member/organization-member-fragments.graphql
++++ b/libs/shared/sdk/src/graphql/organization-member/organization-member-fragments.graphql
+@@ -12,7 +12,6 @@ fragment OrganizationMemberList on OrganizationMember {
+       id
+       email
+       primary
+-      verified
+     }
+   }
+   role {
