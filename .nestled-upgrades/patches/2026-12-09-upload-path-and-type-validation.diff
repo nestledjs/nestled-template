@@ -1,0 +1,4795 @@
+diff --git a/api-schema.graphql b/api-schema.graphql
+index bc546af..9958cb6 100644
+--- a/api-schema.graphql
++++ b/api-schema.graphql
+@@ -6,6 +6,16 @@ input AcceptInvitationInput {
+   token: String!
+ }
+ 
++input AccountConfirmationInput {
++  """The current password. Required for an account that has one."""
++  currentPassword: String
++
++  """
++  The code from requestAccountConfirmationCode. Required for an account with no password.
++  """
++  emailCode: String
++}
++
+ input AddOrganizationMemberInput {
+   organizationId: String!
+   roleId: String!
+@@ -234,10 +244,11 @@ type AdminUserDetails {
+   deactivatedAt: DateTime
+   displayName: String
+   emailValidated: Boolean!
+-  emailVerificationPending: Boolean!
++  emailVerificationPending: Boolean
+   emails: [Email!]
+   failedLoginCount: Int!
+   firstName: String
++  hasPassword: Boolean
+   id: String!
+   images: [StoredFile!]
+   invitesSent: [Invite!]
+@@ -406,6 +417,13 @@ input CancelInvitationInput {
+ }
+ 
+ input ChangeEmailInput {
++  """The current password. Required for an account that has one."""
++  currentPassword: String
++
++  """
++  The code from requestAccountConfirmationCode. Required for an account with no password.
++  """
++  emailCode: String
+   newEmail: String!
+ }
+ 
+@@ -617,7 +635,6 @@ input CreateInviteInput {
+   organizationId: String!
+   roleId: String
+   status: InviteStatus
+-  token: String!
+   updatedAt: DateTime
+ }
+ 
+@@ -764,12 +781,8 @@ input CreateStoredFileInput {
+   organizationId: String
+   organizationLogoId: String
+   originalName: String!
+-  provider: StorageProvider!
+-  providerFileId: String!
+-  publicUrl: String
+   size: Int!
+   updatedAt: DateTime
+-  url: String!
+   userAvatarId: String
+   userId: String
+   width: Int
+@@ -878,7 +891,13 @@ input DeleteOrganizationRoleInput {
+ }
+ 
+ input Disable2FAInput {
+-  password: String!
++  """
++  The code from requestAccountConfirmationCode. Required for an account with no password.
++  """
++  emailCode: String
++
++  """The current password. Required for an account that has one."""
++  password: String
+ }
+ 
+ type Email {
+@@ -1062,7 +1081,6 @@ type Invite {
+   role: Role
+   roleId: String
+   status: InviteStatus!
+-  token: String!
+   updatedAt: DateTime!
+ }
+ 
+@@ -1081,7 +1099,6 @@ input InviteFilterInput {
+   role: RoleRelationFilterInput
+   roleId: StringFilterInput
+   status: InviteStatusFilterInput
+-  token: StringFilterInput
+   updatedAt: DateTimeFilterInput
+ }
+ 
+@@ -1100,7 +1117,6 @@ input InviteFilterInput2 {
+   role: RoleRelationFilterInput2
+   roleId: StringFilterInput
+   status: InviteStatusFilterInput
+-  token: StringFilterInput
+   updatedAt: DateTimeFilterInput
+ }
+ 
+@@ -1113,7 +1129,6 @@ input InviteFilterInput3 {
+   organizationId: StringFilterInput
+   roleId: StringFilterInput
+   status: InviteStatusFilterInput
+-  token: StringFilterInput
+   updatedAt: DateTimeFilterInput
+ }
+ 
+@@ -1327,7 +1342,6 @@ input ListInviteInput {
+   skip: Float = 0
+   status: InviteStatus
+   take: Float = 20
+-  token: String
+   updatedAt: DateTime
+ }
+ 
+@@ -1756,7 +1770,7 @@ input MintAdminDataTokenInput {
+ 
+ type Mutation {
+   acceptOrganizationInvitation(input: AcceptInvitationInput!): Organization!
+-  addOrganizationMember(input: AddOrganizationMemberInput!): Boolean!
++  addOrganizationMember(confirmation: AccountConfirmationInput, input: AddOrganizationMemberInput!): Boolean!
+   adminActivateUser(userId: String!): User!
+   adminDeactivateUser(userId: String!): User!
+   adminForcePasswordReset(userId: String!): User!
+@@ -1778,7 +1792,11 @@ type Mutation {
+   createLoginAttempt(input: CreateLoginAttemptInput!): LoginAttempt
+   createOAuthAccount(input: CreateOAuthAccountInput!): OAuthAccount
+   createOrganization(input: CreateOrganizationInput!): Organization
+-  createOrganizationInvitation(input: CreateInvitationInput!): String!
++
++  """
++  Creates the invitation and mails its link. Returns the invitation id, never the token.
++  """
++  createOrganizationInvitation(confirmation: AccountConfirmationInput, input: CreateInvitationInput!): String!
+   createOrganizationMember(input: CreateOrganizationMemberInput!): OrganizationMember
+   createPermission(input: CreatePermissionInput!): Permission
+   createPhoneNumber(input: CreatePhoneNumberInput!): PhoneNumber
+@@ -1815,34 +1833,35 @@ type Mutation {
+   deleteTeam(teamId: String!): Team
+   deleteTeamMember(teamMemberId: String!): TeamMember
+   deleteUser(userId: String!): User
+-  deleteUserAccount: Boolean!
++  deleteUserAccount(confirmation: AccountConfirmationInput): Boolean!
+   deleteUserPreference(userPreferenceId: String!): UserPreference
+   disable2FA(input: Disable2FAInput!): Boolean!
+   emulateUser(input: EmulateUserInput!): UserToken
+   enable2FA(input: Verify2FAInput!): Enable2FAOutput!
+   endEmulation: UserToken
+   forgotPassword(input: ForgotPasswordInput!): Boolean
+-  generateApiToken(input: GenerateApiTokenInput!): GenerateApiTokenOutput!
++  generateApiToken(confirmation: AccountConfirmationInput, input: GenerateApiTokenInput!): GenerateApiTokenOutput!
+   invalidateAllSessions: Float!
+   invalidateSession(sessionId: String!): Boolean!
+   keepAccount(token: String!): Boolean!
+-  linkOAuthAccount(input: LinkOAuthInput!): Boolean!
++  linkOAuthAccount(confirmation: AccountConfirmationInput, input: LinkOAuthInput!): Boolean!
+   login(input: LoginInput!): UserToken
+   logout: Boolean
+-  mintAdminDataToken(input: MintAdminDataTokenInput!): GenerateApiTokenOutput!
++  mintAdminDataToken(confirmation: AccountConfirmationInput, input: MintAdminDataTokenInput!): GenerateApiTokenOutput!
+   register(input: RegisterInput!): UserToken
+   registerWithInvitation(input: RegisterWithInvitationInput!): UserToken
+   rejectOrganizationInvitation(input: RejectInvitationInput!): Boolean!
+   removeOrganizationLogo: Boolean!
+   removeOrganizationMember(input: RemoveOrganizationMemberInput!): Boolean!
+   removeUserAvatar: Boolean!
++  requestAccountConfirmationCode: Boolean!
+   resendMyVerificationEmail: Boolean!
+-  resendOrganizationInvitation(input: ResendInvitationInput!): Boolean!
++  resendOrganizationInvitation(confirmation: AccountConfirmationInput, input: ResendInvitationInput!): Boolean!
+   resendVerificationEmail(captchaToken: String, email: String!): Boolean!
+   resetPassword(input: ResetPasswordInput!): User
+   revokeApiToken(tokenId: String!): ApiToken!
+   revokePlatformAccessRole(input: PlatformAccessRoleAssignmentInput!): PlatformAccessRole!
+-  rotateApiToken(input: RotateApiTokenInput!): GenerateApiTokenOutput!
++  rotateApiToken(confirmation: AccountConfirmationInput, input: RotateApiTokenInput!): GenerateApiTokenOutput!
+   setup2FA: Setup2FAOutput!
+   staffDeleteEmail(emailId: String!): Email
+   staffUpdateEmail(emailId: String!, input: StaffUpdateEmailInput!): Email
+@@ -1852,8 +1871,8 @@ type Mutation {
+   syncStripeProduct(productId: String!): Boolean!
+   syncStripeProducts: Boolean!
+   syncStripeSubscription(subscriptionId: String!): Boolean!
+-  transferOrganizationOwnership(input: TransferOwnershipInput!): Boolean!
+-  unlinkOAuthAccount(input: UnlinkOAuthInput!): Boolean!
++  transferOrganizationOwnership(confirmation: AccountConfirmationInput, input: TransferOwnershipInput!): Boolean!
++  unlinkOAuthAccount(confirmation: AccountConfirmationInput, input: UnlinkOAuthInput!): Boolean!
+   unlockAccount(userId: String!): User!
+   updateAddress(addressId: String!, input: UpdateAddressInput!): Address
+   updateAuditLog(auditLogId: String!, input: UpdateAuditLogInput!): AuditLog
+@@ -1866,7 +1885,7 @@ type Mutation {
+   updateOAuthAccount(input: UpdateOAuthAccountInput!, oAuthAccountId: String!): OAuthAccount
+   updateOrganization(input: UpdateOrganizationInput!, organizationId: String!): Organization
+   updateOrganizationMember(input: UpdateOrganizationMemberInput!, organizationMemberId: String!): OrganizationMember
+-  updateOrganizationMemberRole(input: UpdateMemberRoleInput!): Boolean!
++  updateOrganizationMemberRole(confirmation: AccountConfirmationInput, input: UpdateMemberRoleInput!): Boolean!
+   updatePermission(input: UpdatePermissionInput!, permissionId: String!): Permission
+   updatePhoneNumber(input: UpdatePhoneNumberInput!, phoneNumberId: String!): PhoneNumber
+   updatePlan(input: UpdatePlanInput!, planId: String!): Plan
+@@ -3400,7 +3419,6 @@ input UpdateInviteInput {
+   organizationId: String
+   roleId: String
+   status: InviteStatus
+-  token: String
+   updatedAt: DateTime
+ }
+ 
+@@ -3561,12 +3579,8 @@ input UpdateStoredFileInput {
+   organizationId: String
+   organizationLogoId: String
+   originalName: String
+-  provider: StorageProvider
+-  providerFileId: String
+-  publicUrl: String
+   size: Int
+   updatedAt: DateTime
+-  url: String
+   userAvatarId: String
+   userId: String
+   width: Int
+@@ -3689,10 +3703,11 @@ type User {
+   deactivatedAt: DateTime
+   displayName: String
+   emailValidated: Boolean!
+-  emailVerificationPending: Boolean!
++  emailVerificationPending: Boolean
+   emails: [Email!]
+   failedLoginCount: Int!
+   firstName: String
++  hasPassword: Boolean
+   id: String!
+   images: [StoredFile!]
+   invitesSent: [Invite!]
+@@ -4002,6 +4017,14 @@ input UserUpdateOrganizationInput {
+ 
+ input Verify2FAInput {
+   code: String!
++
++  """enable2FA: the current password. Required for an account that has one."""
++  currentPassword: String
++
++  """
++  enable2FA: the code from requestAccountConfirmationCode. Required for an account with no password.
++  """
++  emailCode: String
+ }
+ 
+ input VerifyEmailCodeInput {
+diff --git a/apps/api-e2e/src/security/uploads.spec.ts b/apps/api-e2e/src/security/uploads.spec.ts
+new file mode 100644
+index 0000000..cd62b97
+--- /dev/null
++++ b/apps/api-e2e/src/security/uploads.spec.ts
+@@ -0,0 +1,145 @@
++import { describe, it, expect, beforeAll } from 'vitest'
++import axios, { AxiosResponse } from 'axios'
++import { TestHelpers, TestUser } from '../support/test-helpers'
++
++/**
++ * Uploads against the running API (local storage, the default): the server decides where a file
++ * lands and what type it is, and the /uploads route serves stored bytes so they cannot run.
++ */
++type Stored = { id: string; url: string; filename: string; mimeType: string; folder: string | null }
++type UploadResponse = AxiosResponse<{
++  data: Record<string, Stored> | null
++  errors?: Array<{ message: string }>
++}>
++
++const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
++const HTML = new TextEncoder().encode('<!doctype html><script>document.title = 1</script>')
++const FIELDS = 'id url filename mimeType folder'
++
++describe('Uploads', () => {
++  let user: TestUser
++
++  const upload = (
++    query: string,
++    variables: Record<string, unknown>,
++    file: { name: string; type: string; bytes: Uint8Array<ArrayBuffer> },
++  ): Promise<UploadResponse> => {
++    const form = new FormData()
++    form.append('operations', JSON.stringify({ query, variables: { ...variables, file: null } }))
++    form.append('map', JSON.stringify({ '0': ['variables.file'] }))
++    form.append('0', new Blob([file.bytes], { type: file.type }), file.name)
++    return axios.post('/graphql', form, {
++      headers: {
++        Authorization: `Bearer ${user.tokens?.accessToken}`,
++        'apollo-require-preflight': 'true',
++      },
++      validateStatus: () => true,
++    })
++  }
++
++  const uploadAvatar = (file: { name: string; type: string; bytes: Uint8Array<ArrayBuffer> }) =>
++    upload(`mutation ($file: Upload!) { uploadUserAvatar(file: $file) { ${FIELDS} } }`, {}, file)
++
++  const uploadFile = (
++    folder: string | null,
++    file: { name: string; type: string; bytes: Uint8Array<ArrayBuffer> },
++  ) =>
++    upload(
++      `mutation ($file: Upload!, $folder: String) { uploadFile(file: $file, folder: $folder) { ${FIELDS} } }`,
++      { folder },
++      file,
++    )
++
++  beforeAll(async () => {
++    user = await TestHelpers.registerUser({
++      email: TestHelpers.generateTestEmail('uploads'),
++      password: 'SecurePass123!',
++      firstName: 'Upload',
++      lastName: 'Tester',
++    })
++  })
++
++  it('stores an avatar by its content and serves it inline with the upload headers', async () => {
++    // The name and declared type say HTML; the bytes say PNG.
++    const response = await uploadAvatar({ name: 'me.html', type: 'text/html', bytes: PNG })
++    expect(response.data.errors).toBeUndefined()
++    const stored = response.data.data?.['uploadUserAvatar'] as Stored
++    expect(stored.mimeType).toBe('image/png')
++    expect(stored.filename).toMatch(/^me-[0-9a-f-]{36}\.png$/)
++    expect(stored.folder).toBe(`user_avatars/${user.id}`)
++
++    const pathname = new URL(stored.url).pathname
++    expect(pathname).toBe(`/uploads/user_avatars/${user.id}/${stored.filename}`)
++
++    const served = await axios.get(pathname, { responseType: 'arraybuffer' })
++    expect(served.status).toBe(200)
++    expect(served.headers['content-type']).toBe('image/png')
++    expect(served.headers['content-disposition']).toBeUndefined()
++    expect(served.headers['x-content-type-options']).toBe('nosniff')
++    expect(served.headers['content-security-policy']).toBe("default-src 'none'; sandbox")
++    expect(served.headers['cross-origin-resource-policy']).toBe('cross-origin')
++    expect(new Uint8Array(served.data)).toEqual(PNG)
++
++    const head = await axios.head(pathname)
++    expect(head.headers['content-security-policy']).toBe("default-src 'none'; sandbox")
++  })
++
++  it('refuses markup as an avatar, whatever it is named', async () => {
++    for (const file of [
++      { name: 'me.png', type: 'image/png', bytes: HTML },
++      { name: 'me.svg', type: 'image/svg+xml', bytes: HTML },
++    ]) {
++      const response = await uploadAvatar(file)
++      expect(response.data.errors?.[0]?.message).toMatch(/file type is not allowed/i)
++      expect(response.data.data?.['uploadUserAvatar'] ?? null).toBeNull()
++    }
++  })
++
++  it("stores a general upload under the caller's own folder", async () => {
++    const response = await uploadFile('reports', { name: 'r.png', type: 'image/png', bytes: PNG })
++    expect(response.data.errors).toBeUndefined()
++    const stored = response.data.data?.['uploadFile'] as Stored
++    expect(stored.folder).toBe(`user_files/${user.id}/reports`)
++    expect(new URL(stored.url).pathname).toBe(
++      `/uploads/user_files/${user.id}/reports/${stored.filename}`,
++    )
++  })
++
++  it.each(['../../outside', '/tmp', 'a/../b', 'a.b', 'a b'])(
++    'refuses the upload folder %j',
++    async folder => {
++      const response = await uploadFile(folder, { name: 'r.png', type: 'image/png', bytes: PNG })
++      expect(response.data.errors?.[0]?.message).toMatch(/folder/i)
++      expect(response.data.data?.['uploadFile'] ?? null).toBeNull()
++    },
++  )
++
++  it('answers a path that leaves /uploads like any missing upload, whether or not it exists', async () => {
++    const fetchRaw = (url: string) =>
++      axios.get(url, { validateStatus: () => true, maxRedirects: 0, responseType: 'text' })
++    const missing = await fetchRaw('/uploads/user_avatars/missing.png')
++    expect(missing.status).toBe(404)
++
++    // package.json exists beside or above the uploads directory; no-such-file.json does not.
++    for (const prefix of ['..%2f', '..%2f..%2f', '..%2f..%2f..%2f']) {
++      const existing = await fetchRaw(`/uploads/${prefix}package.json`)
++      const absent = await fetchRaw(`/uploads/${prefix}no-such-file.json`)
++      for (const response of [existing, absent]) {
++        expect(response.status).toBe(missing.status)
++        expect(response.headers['content-type']).toBe(missing.headers['content-type'])
++        expect(response.headers['content-security-policy']).toBe(
++          missing.headers['content-security-policy'],
++        )
++        expect(String(response.data)).not.toContain('"dependencies"')
++      }
++    }
++  })
++
++  it('does not serve a directory listing or index under /uploads', async () => {
++    const response = await axios.get(`/uploads/user_avatars/${user.id}/`, {
++      validateStatus: () => true,
++      maxRedirects: 0,
++    })
++    expect(response.status).toBe(404)
++  })
++})
+diff --git a/docs/storage.md b/docs/storage.md
+index c307933..3418d57 100644
+--- a/docs/storage.md
++++ b/docs/storage.md
+@@ -15,6 +15,65 @@ provider's required variables are missing.
+ 
+ `.env.example` sets `STORAGE_PROVIDER=local` and lists the other variables, commented out.
+ 
++## What an upload may be, and where it lands
++
++These rules hold for every provider. They are enforced in `StorageService`
++(`libs/api/custom/src/lib/plugins/storage/storage.service.ts`), before a provider is called.
++
++**Type.** A file's type is decided from its content (its leading bytes), never from the file name
++or the MIME type the client declares. The stored extension and MIME type come from the detected
++type. A file whose content is not on the allowlist is refused with a 400.
++
++- Avatars and organization logos: PNG, JPEG, GIF, WebP or AVIF, always.
++- The `uploadFile` mutation: the types in `STORAGE_ALLOWED_UPLOAD_TYPES`, a comma-separated list
++  of `png`, `jpeg`, `gif`, `webp`, `avif`, `pdf`, `zip`, `docx`, `xlsx`, `pptx`, `mp3`, `wav`,
++  `mp4`, `txt`, `csv`, `json`. Unset means images only (`png,jpeg,gif,webp,avif`). The API
++  refuses to start on a name that is not in that list.
++- `docx`, `xlsx` and `pptx` are told apart from a plain `zip` by the entry names in the archive's
++  central directory. No entry is decompressed, so this identifies the container, not what is
++  inside it. The scan is bounded: an Office file that is zip64, or whose marker entries come
++  after the first 2000 entries, is treated as `zip`.
++- `txt` means any valid UTF-8 text in a file named `.txt`, and `csv` and `json` likewise for
++  their extensions (`json` must also parse). Text has no signature, so allowing `txt` allows
++  markup saved as `.txt` too; it is stored and served as `text/plain`, never as HTML.
++- SVG, HTML and XML are not types the plugin knows, so they cannot be allowed. To accept another
++  type, add its signature to `libs/api/integrations/src/lib/storage/file-types.ts`.
++- Server-side code that calls `StorageService.uploadFile` directly can pass its own
++  `allowedTypes` for that call.
++
++**Location.** The client never chooses where a file lands.
++
++- A folder is a relative path of segments separated by `/`. Each segment is 1 to 64 letters,
++  digits, underscores or hyphens. Anything else (`..`, a leading or trailing slash, a backslash,
++  a dot, a space) is refused with a 400.
++- `uploadFile(file, folder)` stores under `user_files/<the caller's user id>`. The optional
++  `folder` argument only names a sub-folder below that: at most four segments and 128 characters
++  in all.
++- Server-side callers of `StorageService.uploadFile` pass a folder built from server-side values:
++  at most eight segments and 255 characters in all.
++- User and organization ids are folder segments (`user_files/<id>`, `user_avatars/<id>`,
++  `org_avatars/<id>`), so an id must itself be 1 to 64 letters, digits, underscores or hyphens.
++  The template's ids are UUIDs, which are. An app that changes its id format to something else
++  gets a 400 on upload until it maps the id to a safe segment.
++- The stored file name is rebuilt: the original name's stem reduced to letters, digits,
++  underscores and hyphens, a random suffix, and the detected type's extension. The original name
++  is kept only as the `originalName` label. On `local` the suffix is a full random UUID, because
++  `/uploads` has no access check and the name is all that keeps a file's URL from being guessed.
++- Every provider applies the folder rule and the name rebuild itself when it builds an object
++  key, so they hold for code that calls a provider directly.
++- The `local` provider also resolves every path it writes, reads, deletes or links and refuses
++  one that is outside `LOCAL_STORAGE_PATH`, including through a symbolic link inside it: before it
++  creates a folder, and on the parent folder of a file it deletes, probes or links.
++  `LOCAL_STORAGE_PATH` itself may be a link.
++
++Files stored before these rules existed are not touched and stay readable: reading, linking and
++deleting check only that the file is inside the storage root, not the upload rules.
++
++**Admin data browser.** A stored file's `provider`, `providerFileId`, `url` and `publicUrl` are
++read-only in generated CRUD (`/// @crudReadOnly`): they are written only by an upload. Because
++three of them are required, a `StoredFile` cannot be created from the data browser, which says so
++on its create page; the other fields stay editable.
++
+ ## `local` is for development only
+ 
+ `local` writes files to the API container's own disk and serves them from `/uploads`. On Railway
+@@ -23,6 +82,17 @@ restart, so every uploaded file is lost, while the database still points at it.
+ warning at startup when `local` is active. Pick one of the other providers for any deployed
+ environment.
+ 
++Files under `/uploads` are served with `X-Content-Type-Options: nosniff` and their own
++`Content-Security-Policy` (`default-src 'none'; sandbox`). PNG, JPEG, GIF, WebP and AVIF files are
++served inline, so an `<img>` shows them; every other file is a download
++(`Content-Disposition: attachment`). A request that names a path outside the directory (`..`, encoded or
++not) is refused without the filesystem being touched, and one that a symbolic link places outside
++it, or whose link cannot be resolved, is refused too. Both get the API's ordinary not-found
++response, the same as a missing file, so the route says nothing about what exists elsewhere.
++Dotfiles and directory indexes are not served. The route has no
++access check: anyone with a file's URL can fetch it, including a file that was not uploaded as
++public.
++
+ ## S3 and S3-compatible storage
+ 
+ `s3` works with AWS S3 and with S3-compatible services (MinIO, Cloudflare R2, DigitalOcean Spaces,
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.resolver.spec.ts b/libs/api/custom/src/lib/plugins/storage/storage.resolver.spec.ts
+new file mode 100644
+index 0000000..32b9819
+--- /dev/null
++++ b/libs/api/custom/src/lib/plugins/storage/storage.resolver.spec.ts
+@@ -0,0 +1,20 @@
++import { StorageResolver } from './storage.resolver'
++import { StorageService } from './storage.service'
++
++describe('StorageResolver.uploadFile', () => {
++  it('hands the client folder to uploadUserFile, never to uploadFile as a storage folder', async () => {
++    const storageService = {
++      uploadUserFile: jest.fn().mockResolvedValue({ id: 'stored-1' }),
++      uploadFile: jest.fn(),
++    }
++    const resolver = new StorageResolver(storageService as unknown as StorageService)
++    const file = { filename: 'a.png' } as any
++
++    await expect(resolver.uploadFile(file, 'reports', { id: 'user-123' } as any)).resolves.toEqual({
++      id: 'stored-1',
++    })
++
++    expect(storageService.uploadUserFile).toHaveBeenCalledWith(file, 'user-123', 'reports')
++    expect(storageService.uploadFile).not.toHaveBeenCalled()
++  })
++})
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.resolver.ts b/libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
+index 716f1b9..7c32658 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.resolver.ts
+@@ -23,7 +23,8 @@ export class StorageResolver {
+   constructor(private readonly storageService: StorageService) {}
+ 
+   /**
+-   * Upload a file
++   * Upload a file. It is stored under the caller's own folder; `folder` only names an optional
++   * sub-folder there (see StorageService.uploadUserFile).
+    */
+   @Mutation(() => UploadedFile)
+   async uploadFile(
+@@ -31,7 +32,7 @@ export class StorageResolver {
+     @Args('folder', { type: () => String, nullable: true }) folder: string | undefined,
+     @CtxUser() user: User,
+   ): Promise<StoredFile> {
+-    return this.storageService.uploadFile(file, user.id, { folder })
++    return this.storageService.uploadUserFile(file, user.id, folder)
+   }
+ 
+   /**
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts b/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+index a4730ee..cb3ccd9 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+@@ -1,15 +1,32 @@
+ import { Test, TestingModule } from '@nestjs/testing'
+-import { ForbiddenException, NotFoundException } from '@nestjs/common'
++import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common'
+ import { clampSignedUrlExpiry, StorageService } from './storage.service'
+ import { StorageProvider } from '@nestled-template/api/prisma'
+ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+ import { StorageFactory } from './storage.factory'
+ import { Readable } from 'node:stream'
++import { ConfigService } from '@nestjs/config'
++import { UnsafeStoragePathError } from '@nestled-template/api/integrations'
++
++// Real file signatures: the service decides a file's type from its bytes.
++const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
++const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46])
++const PDF_BYTES = Buffer.from('%PDF-1.7\n')
++
++function upload(filename: string, content: Buffer | string, mimetype = 'application/octet-stream') {
++  return {
++    filename,
++    mimetype,
++    createReadStream: () => Readable.from([Buffer.from(content)]),
++  } as any
++}
+ describe('StorageService', () => {
+   let service: StorageService
+   let mockPrisma: any
+   let mockStorageFactory: any
+   let mockStorageProvider: any
++  let configValues: Record<string, string>
++  let compile: () => Promise<StorageService>
+   beforeEach(async () => {
+     mockStorageProvider = {
+       upload: jest.fn(),
+@@ -39,20 +56,28 @@ describe('StorageService', () => {
+         findFirst: jest.fn(),
+       },
+     }
+-    const module: TestingModule = await Test.createTestingModule({
+-      providers: [
+-        StorageService,
+-        {
+-          provide: ApiCoreDataAccessService,
+-          useValue: mockPrisma,
+-        },
+-        {
+-          provide: StorageFactory,
+-          useValue: mockStorageFactory,
+-        },
+-      ],
+-    }).compile()
+-    service = module.get<StorageService>(StorageService)
++    configValues = {}
++    compile = async () => {
++      const module: TestingModule = await Test.createTestingModule({
++        providers: [
++          StorageService,
++          {
++            provide: ApiCoreDataAccessService,
++            useValue: mockPrisma,
++          },
++          {
++            provide: StorageFactory,
++            useValue: mockStorageFactory,
++          },
++          {
++            provide: ConfigService,
++            useValue: new ConfigService(configValues),
++          },
++        ],
++      }).compile()
++      return module.get<StorageService>(StorageService)
++    }
++    service = await compile()
+   })
+   describe('uploadFile', () => {
+     it('should upload a file and persist metadata', async () => {
+@@ -61,7 +86,7 @@ describe('StorageService', () => {
+         mimetype: 'image/jpeg',
+         createReadStream: () => {
+           const stream = new Readable()
+-          stream.push(Buffer.from('test content'))
++          stream.push(JPEG_BYTES)
+           stream.push(null)
+           return stream
+         },
+@@ -111,7 +136,7 @@ describe('StorageService', () => {
+         mimetype: 'image/png',
+         createReadStream: () => {
+           const stream = new Readable()
+-          stream.push(Buffer.from('avatar'))
++          stream.push(PNG_BYTES)
+           stream.push(null)
+           return stream
+         },
+@@ -145,7 +170,7 @@ describe('StorageService', () => {
+         mimetype: 'image/png',
+         createReadStream: () => {
+           const stream = new Readable()
+-          stream.push(Buffer.from('logo'))
++          stream.push(PNG_BYTES)
+           stream.push(null)
+           return stream
+         },
+@@ -180,7 +205,7 @@ describe('StorageService', () => {
+         mimetype: 'application/pdf',
+         createReadStream: () => {
+           const stream = new Readable()
+-          stream.push(Buffer.from('pdf content'))
++          stream.push(PDF_BYTES)
+           stream.push(null)
+           return stream
+         },
+@@ -200,6 +225,7 @@ describe('StorageService', () => {
+       } as any)
+       await service.uploadFile(mockFileUpload as any, 'user-123', {
+         metadata: { type: 'document', category: 'legal' },
++        allowedTypes: ['pdf'],
+       })
+       expect(mockStorageProvider.upload).toHaveBeenCalledWith(
+         expect.any(Buffer),
+@@ -209,6 +235,281 @@ describe('StorageService', () => {
+       )
+     })
+   })
++  describe('upload folder and file name', () => {
++    const stored = { id: 'stored-1' }
++    beforeEach(() => {
++      mockStorageProvider.upload.mockImplementation(async (_buffer: Buffer, options: any) => ({
++        provider: 'local',
++        providerFileId: `${options.folder}/${options.filename}`,
++        folder: options.folder,
++        filename: options.filename,
++        mimeType: options.mimeType,
++        size: 12,
++        url: 'http://localhost/uploads/x',
++      }))
++      mockPrisma.storedFile.create.mockResolvedValue(stored)
++    })
++
++    it('stores a client upload under the caller own folder when no folder is given', async () => {
++      await service.uploadUserFile(upload('photo.png', PNG_BYTES), 'user-123')
++      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
++        expect.any(Buffer),
++        expect.objectContaining({ folder: 'user_files/user-123' }),
++      )
++    })
++
++    it('nests a client folder below the caller own folder', async () => {
++      await service.uploadUserFile(upload('photo.png', PNG_BYTES), 'user-123', 'reports/2026')
++      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
++        expect.any(Buffer),
++        expect.objectContaining({ folder: 'user_files/user-123/reports/2026' }),
++      )
++      expect(mockPrisma.storedFile.create).toHaveBeenCalledWith(
++        expect.objectContaining({
++          data: expect.objectContaining({ folder: 'user_files/user-123/reports/2026' }),
++        }),
++      )
++    })
++
++    it.each([
++      '../../web/build/client',
++      '..',
++      'a/../b',
++      '/etc',
++      'a//b',
++      'a/',
++      String.raw`a\b`,
++      'a\0b',
++      'a b',
++      'a.b',
++      '%2e%2e',
++      'a/b/c/d/e',
++      'x'.repeat(65),
++      `${'a'.repeat(64)}/${'b'.repeat(64)}`,
++    ])('refuses the client folder %j and stores nothing', async folder => {
++      await expect(
++        service.uploadUserFile(upload('photo.png', PNG_BYTES), 'user-123', folder),
++      ).rejects.toThrow(BadRequestException)
++      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++      expect(mockPrisma.storedFile.create).not.toHaveBeenCalled()
++    })
++
++    it('accepts a client folder at the limits: four segments, 128 characters', async () => {
++      const folder = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32), 'd'.repeat(29)].join('/')
++      expect(folder).toHaveLength(128)
++      await service.uploadUserFile(
++        upload('photo.png', PNG_BYTES),
++        '3f2b1c9e-8a7d-4e6f-9b1a-2c3d4e5f6a7b',
++        folder,
++      )
++      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
++        expect.any(Buffer),
++        expect.objectContaining({
++          folder: `user_files/3f2b1c9e-8a7d-4e6f-9b1a-2c3d4e5f6a7b/${folder}`,
++        }),
++      )
++    })
++
++    it.each(['../other-user', 'a/b', 'has space', '', ''.padEnd(65, 'x')])(
++      'refuses an upload for the user id %j, which is not a safe path segment',
++      async userId => {
++        await expect(
++          service.uploadUserFile(upload('photo.png', PNG_BYTES), userId),
++        ).rejects.toThrow(BadRequestException)
++        expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++      },
++    )
++
++    it('refuses a logo for an organization id that is not a safe path segment', async () => {
++      mockPrisma.organizationMember.findFirst.mockResolvedValue({ role: { name: 'Owner' } })
++      mockPrisma.organization.findUnique.mockResolvedValue({ logoId: null })
++      await expect(
++        service.uploadOrganizationLogo(upload('logo.png', PNG_BYTES), 'user-123', 'org/other'),
++      ).rejects.toThrow(BadRequestException)
++      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++    })
++
++    it('refuses an avatar for a user id that is not a single safe path segment', async () => {
++      mockPrisma.user.findUnique.mockResolvedValue({ avatarId: null })
++      await expect(
++        service.uploadUserAvatar(upload('a.png', PNG_BYTES), 'user/other'),
++      ).rejects.toThrow(BadRequestException)
++      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++    })
++
++    it('answers a path the provider refuses with a plain 400', async () => {
++      mockStorageProvider.upload.mockRejectedValue(
++        new UnsafeStoragePathError('Storage path leaves the storage root through a link'),
++      )
++      const attempt = service.uploadFile(upload('photo.png', PNG_BYTES), 'user-123', {
++        folder: 'reports',
++      })
++      await expect(attempt).rejects.toThrow(BadRequestException)
++      await expect(attempt).rejects.toThrow('Invalid folder')
++      expect(mockPrisma.storedFile.create).not.toHaveBeenCalled()
++    })
++
++    it('passes any other provider failure through unchanged', async () => {
++      const failure = new Error('bucket unavailable')
++      mockStorageProvider.upload.mockRejectedValue(failure)
++      await expect(service.uploadFile(upload('photo.png', PNG_BYTES), 'user-123')).rejects.toBe(
++        failure,
++      )
++    })
++
++    it('holds a server-side folder to the same allowlist', async () => {
++      await expect(
++        service.uploadFile(upload('photo.png', PNG_BYTES), 'user-123', { folder: '../outside' }),
++      ).rejects.toThrow(BadRequestException)
++      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++    })
++
++    it('rebuilds the stored name: no directory part, and the extension of the detected type', async () => {
++      await service.uploadFile(upload('../../evil dir/my photo.html', PNG_BYTES), 'user-123')
++      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
++        expect.any(Buffer),
++        expect.objectContaining({ filename: 'my_photo.png', mimeType: 'image/png' }),
++      )
++      expect(mockPrisma.storedFile.create).toHaveBeenCalledWith(
++        expect.objectContaining({
++          data: expect.objectContaining({ originalName: 'my photo.html' }),
++        }),
++      )
++    })
++
++    it('keeps the original name as a bounded label without control characters', async () => {
++      await service.uploadFile(upload(`a\u0000b\n${'x'.repeat(400)}.png`, PNG_BYTES), 'user-123')
++      const { originalName } = mockPrisma.storedFile.create.mock.calls[0][0].data
++      expect(originalName.startsWith('abxxx')).toBe(true)
++      expect(originalName).toHaveLength(255)
++    })
++
++    it('names a file with no usable name "file"', async () => {
++      await service.uploadFile(upload('', PNG_BYTES), 'user-123')
++      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
++        expect.any(Buffer),
++        expect.objectContaining({ filename: 'file.png' }),
++      )
++      expect(mockPrisma.storedFile.create.mock.calls[0][0].data.originalName).toBe('file')
++    })
++  })
++
++  describe('upload type validation', () => {
++    const html = '<!doctype html><script>alert(1)</script>'
++    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
++
++    beforeEach(() => {
++      mockStorageProvider.upload.mockResolvedValue({
++        provider: 'local',
++        providerFileId: 'x',
++        filename: 'x',
++        mimeType: 'x',
++        size: 1,
++        url: 'x',
++      })
++      mockPrisma.storedFile.create.mockResolvedValue({ id: 'stored-1' })
++      mockPrisma.user.findUnique.mockResolvedValue({ avatarId: null })
++      mockPrisma.user.update.mockResolvedValue({})
++      mockPrisma.organization.findUnique.mockResolvedValue({ logoId: null })
++      mockPrisma.organization.update.mockResolvedValue({})
++      mockPrisma.organizationMember.findFirst.mockResolvedValue({ role: { name: 'Owner' } })
++    })
++
++    it.each([
++      ['an HTML file declared as an image', 'a.png', html, 'image/png'],
++      ['an HTML file', 'a.html', html, 'text/html'],
++      ['an SVG file', 'a.svg', svg, 'image/svg+xml'],
++      ['an empty file', 'a.png', '', 'image/png'],
++    ])('refuses %s as a general upload', async (_label, filename, content, mimetype) => {
++      await expect(
++        service.uploadFile(upload(filename, content, mimetype), 'user-123'),
++      ).rejects.toThrow(BadRequestException)
++      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++      expect(mockPrisma.storedFile.create).not.toHaveBeenCalled()
++    })
++
++    it('refuses a non-image avatar and leaves the current avatar alone', async () => {
++      await expect(
++        service.uploadUserAvatar(upload('a.html', html, 'image/png'), 'user-123'),
++      ).rejects.toThrow(BadRequestException)
++      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++      expect(mockPrisma.user.update).not.toHaveBeenCalled()
++    })
++
++    it('refuses a non-image organization logo', async () => {
++      await expect(
++        service.uploadOrganizationLogo(upload('a.svg', svg, 'image/png'), 'user-123', 'org-123'),
++      ).rejects.toThrow(BadRequestException)
++      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++      expect(mockPrisma.organization.update).not.toHaveBeenCalled()
++    })
++
++    it('ignores the declared MIME type: the stored type is the detected one', async () => {
++      await service.uploadFile(upload('a.gif', JPEG_BYTES, 'text/html'), 'user-123')
++      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
++        expect.any(Buffer),
++        expect.objectContaining({ filename: 'a.jpg', mimeType: 'image/jpeg' }),
++      )
++    })
++
++    it('allows only images by default', async () => {
++      await expect(service.uploadFile(upload('a.pdf', PDF_BYTES), 'user-123')).rejects.toThrow(
++        /Allowed types: png, jpeg, gif, webp, avif/,
++      )
++    })
++
++    it('STORAGE_ALLOWED_UPLOAD_TYPES widens general uploads but never avatars', async () => {
++      configValues['STORAGE_ALLOWED_UPLOAD_TYPES'] = 'png, JPG ,pdf'
++      service = await compile()
++
++      await service.uploadFile(upload('a.pdf', PDF_BYTES), 'user-123')
++      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
++        expect.any(Buffer),
++        expect.objectContaining({ filename: 'a.pdf', mimeType: 'application/pdf' }),
++      )
++
++      await expect(
++        service.uploadUserAvatar(upload('a.pdf', PDF_BYTES), 'user-123'),
++      ).rejects.toThrow(BadRequestException)
++    })
++
++    it('stores markup named .txt as plain text when txt is allowed, and never as HTML', async () => {
++      configValues['STORAGE_ALLOWED_UPLOAD_TYPES'] = 'txt'
++      service = await compile()
++
++      await service.uploadFile(upload('page.txt', html, 'text/html'), 'user-123')
++      expect(mockStorageProvider.upload).toHaveBeenCalledWith(
++        expect.any(Buffer),
++        expect.objectContaining({ filename: 'page.txt', mimeType: 'text/plain; charset=utf-8' }),
++      )
++
++      mockStorageProvider.upload.mockClear()
++      await expect(
++        service.uploadFile(upload('page.html', html, 'text/plain'), 'user-123'),
++      ).rejects.toThrow(BadRequestException)
++      expect(mockStorageProvider.upload).not.toHaveBeenCalled()
++    })
++
++    it('a blank STORAGE_ALLOWED_UPLOAD_TYPES means the default', async () => {
++      configValues['STORAGE_ALLOWED_UPLOAD_TYPES'] = '  '
++      service = await compile()
++      await expect(service.uploadFile(upload('a.pdf', PDF_BYTES), 'user-123')).rejects.toThrow(
++        BadRequestException,
++      )
++      await expect(
++        service.uploadFile(upload('a.png', PNG_BYTES), 'user-123'),
++      ).resolves.toBeDefined()
++    })
++
++    it.each(['svg', 'html', 'png,exe'])(
++      'refuses to start with STORAGE_ALLOWED_UPLOAD_TYPES=%s',
++      async value => {
++        configValues['STORAGE_ALLOWED_UPLOAD_TYPES'] = value
++        await expect(compile()).rejects.toThrow(/Unknown upload type/)
++      },
++    )
++  })
++
+   describe('uploadUserAvatar', () => {
+     it('should upload user avatar to avatars folder', async () => {
+       const mockFileUpload = {
+@@ -216,7 +517,7 @@ describe('StorageService', () => {
+         mimetype: 'image/jpeg',
+         createReadStream: () => {
+           const stream = new Readable()
+-          stream.push(Buffer.from('avatar'))
++          stream.push(JPEG_BYTES)
+           stream.push(null)
+           return stream
+         },
+@@ -259,7 +560,7 @@ describe('StorageService', () => {
+         mimetype: 'image/png',
+         createReadStream: () => {
+           const stream = new Readable()
+-          stream.push(Buffer.from('logo'))
++          stream.push(PNG_BYTES)
+           stream.push(null)
+           return stream
+         },
+@@ -563,7 +864,7 @@ describe('StorageService', () => {
+         mimetype: 'image/jpeg',
+         createReadStream: () => {
+           const stream = new Readable()
+-          stream.push(Buffer.from('test'))
++          stream.push(JPEG_BYTES)
+           stream.push(null)
+           return stream
+         },
+@@ -589,7 +890,7 @@ describe('StorageService', () => {
+         mimetype: 'image/jpeg',
+         createReadStream: () => {
+           const stream = new Readable()
+-          stream.push(Buffer.from('test'))
++          stream.push(JPEG_BYTES)
+           stream.push(null)
+           return stream
+         },
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.service.ts b/libs/api/custom/src/lib/plugins/storage/storage.service.ts
+index 96140b8..c423acc 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.service.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.service.ts
+@@ -1,4 +1,20 @@
+-import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common'
++import {
++  BadRequestException,
++  ForbiddenException,
++  Injectable,
++  Logger,
++  NotFoundException,
++} from '@nestjs/common'
++import { ConfigService } from '@nestjs/config'
++import {
++  assertSafeStorageFolder,
++  detectStorageFileType,
++  parseStorageFileTypeList,
++  safeStorageFilenameStem,
++  STORAGE_IMAGE_TYPE_IDS,
++  StorageFolderLimits,
++  UnsafeStoragePathError,
++} from '@nestled-template/api/integrations'
+ import { StoredFile, StorageProvider } from '@nestled-template/api/prisma'
+ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+ import { StorageFactory } from './storage.factory'
+@@ -32,17 +48,77 @@ export function clampSignedUrlExpiry(expiresIn: number | null | undefined): numb
+   )
+ }
+ 
++/** The folder every file sent through the uploadFile mutation is stored under, per user. */
++export const USER_FILES_FOLDER = 'user_files'
++
++// How much of a path the client may add below its own folder, and how long a stored original
++// name may be.
++const CLIENT_FOLDER_LIMITS = { maxSegments: 4, maxLength: 128 }
++const ORIGINAL_NAME_MAX_LENGTH = 255
++
++/** The client's file name as a display label: no directory part, no control characters. */
++function displayName(filename: string | null | undefined): string {
++  const lastSegment =
++    String(filename ?? '')
++      .split(/[/\\]/)
++      .pop() ?? ''
++  const printable = [...lastSegment]
++    .filter(char => {
++      const code = char.codePointAt(0) ?? 0
++      return code >= 0x20 && code !== 0x7f
++    })
++    .join('')
++    .slice(0, ORIGINAL_NAME_MAX_LENGTH)
++
++  return printable || 'file'
++}
++
+ @Injectable()
+ export class StorageService {
+   private readonly logger = new Logger(StorageService.name)
++  private readonly allowedUploadTypes: readonly string[]
+ 
+   constructor(
+     private readonly prisma: ApiCoreDataAccessService,
+     private readonly storageFactory: StorageFactory,
+-  ) {}
++    configService: ConfigService,
++  ) {
++    // Unset or blank means the default: raster images, which is all the template itself uploads.
++    // An unknown name throws here, at startup, instead of quietly allowing less or more.
++    const configured = configService.get<string>('STORAGE_ALLOWED_UPLOAD_TYPES')
++    this.allowedUploadTypes = configured?.trim()
++      ? parseStorageFileTypeList(configured)
++      : STORAGE_IMAGE_TYPE_IDS
++  }
++
++  /**
++   * Upload a file a client sent through the uploadFile mutation.
++   *
++   * The client never chooses where the file lands. It is stored under `user_files/<userId>`, and
++   * the optional client folder is only a sub-folder below that: a relative path of up to four
++   * segments of letters, digits, underscores and hyphens, 128 characters in all. The user id is a
++   * path segment too, so it must itself be 1 to 64 of those characters (a UUID is).
++   */
++  async uploadUserFile(
++    fileUpload: FileUpload,
++    userId: string,
++    clientFolder?: string | null,
++  ): Promise<StoredFile> {
++    const subFolder = this.checkedFolder(clientFolder, CLIENT_FOLDER_LIMITS)
++    const base = `${USER_FILES_FOLDER}/${this.idSegment(userId)}`
++
++    return this.uploadFile(fileUpload, userId, {
++      folder: subFolder ? `${base}/${subFolder}` : base,
++    })
++  }
+ 
+   /**
+-   * Upload a file and persist metadata to database
++   * Upload a file and persist metadata to database.
++   *
++   * `options.folder` is for server-side callers and must come from server-side values. It is
++   * still held to the storage folder allowlist, for every provider. The file's type is decided
++   * from its content and must be in `options.allowedTypes` (default: STORAGE_ALLOWED_UPLOAD_TYPES);
++   * the stored name, extension and MIME type are built here, never taken from the client.
+    */
+   async uploadFile(
+     fileUpload: FileUpload,
+@@ -52,25 +128,43 @@ export class StorageService {
+       organizationId?: string
+       metadata?: Record<string, unknown>
+       isPublic?: boolean
++      allowedTypes?: readonly string[]
+     },
+   ): Promise<StoredFile> {
+-    const { createReadStream, filename, mimetype } = fileUpload
++    const { createReadStream, filename } = fileUpload
++    const folder = this.checkedFolder(options?.folder)
+ 
+     // Convert stream to buffer
+     const buffer = await this.streamToBuffer(createReadStream())
+ 
++    const allowedTypes = options?.allowedTypes ?? this.allowedUploadTypes
++    const fileType = detectStorageFileType(buffer, filename)
++    if (!fileType || !allowedTypes.includes(fileType.id)) {
++      throw new BadRequestException(
++        `This file type is not allowed. Allowed types: ${allowedTypes.join(', ')}`,
++      )
++    }
++
+     const storageProvider = this.storageFactory.getStorageProvider()
+ 
+-    // Upload to storage provider
+-    const uploadResult = await storageProvider.upload(buffer, {
+-      filename,
+-      mimeType: mimetype,
+-      folder: options?.folder,
+-      isPublic: options?.isPublic ?? false,
+-      userId,
+-      organizationId: options?.organizationId,
+-      metadata: options?.metadata,
+-    })
++    // Upload to storage provider. A provider refuses a path it cannot use safely (a folder that
++    // leaves the storage root through a link, for one): that is the caller's 400, with no detail.
++    const uploadResult = await storageProvider
++      .upload(buffer, {
++        filename: `${safeStorageFilenameStem(filename)}.${fileType.extension}`,
++        mimeType: fileType.mimeType,
++        folder,
++        isPublic: options?.isPublic ?? false,
++        userId,
++        organizationId: options?.organizationId,
++        metadata: options?.metadata,
++      })
++      .catch((error: unknown) => {
++        if (error instanceof UnsafeStoragePathError) {
++          throw new BadRequestException('Invalid folder')
++        }
++        throw error
++      })
+ 
+     // Persist to database
+     const upload = await this.prisma.storedFile.create({
+@@ -79,7 +173,7 @@ export class StorageService {
+         providerFileId: uploadResult.providerFileId,
+         folder: uploadResult.folder,
+         filename: uploadResult.filename,
+-        originalName: filename,
++        originalName: displayName(filename),
+         mimeType: uploadResult.mimeType,
+         size: uploadResult.size,
+         url: uploadResult.url,
+@@ -111,8 +205,9 @@ export class StorageService {
+ 
+     // Upload new avatar first to prevent data loss if upload fails
+     const newAvatar = await this.uploadFile(fileUpload, userId, {
+-      folder: `user_avatars/${userId}`,
++      folder: `user_avatars/${this.idSegment(userId)}`,
+       isPublic: true,
++      allowedTypes: STORAGE_IMAGE_TYPE_IDS,
+     })
+ 
+     // Point the FK to the new file
+@@ -158,9 +253,10 @@ export class StorageService {
+ 
+     // Upload new logo first to prevent data loss if upload fails
+     const newLogo = await this.uploadFile(fileUpload, userId, {
+-      folder: `org_avatars/${organizationId}`,
++      folder: `org_avatars/${this.idSegment(organizationId)}`,
+       organizationId,
+       isPublic: true,
++      allowedTypes: STORAGE_IMAGE_TYPE_IDS,
+     })
+ 
+     // Point the FK to the new file
+@@ -396,6 +492,28 @@ export class StorageService {
+     return storageProvider.getSignedUrl(upload.providerFileId, clampSignedUrlExpiry(expiresIn))
+   }
+ 
++  /**
++   * A user or organization id as one folder segment. Ids are UUIDs, which qualify; an id that is
++   * empty or is not a single allowlisted segment is refused rather than allowed to shape a path.
++   */
++  private idSegment(id: string): string {
++    const segment = this.checkedFolder(id, { maxSegments: 1 })
++    if (!segment) throw new BadRequestException('Invalid id for a storage folder')
++    return segment
++  }
++
++  /** The folder when it passes the storage folder allowlist; a 400 otherwise. */
++  private checkedFolder(
++    folder: string | null | undefined,
++    limits?: StorageFolderLimits,
++  ): string | undefined {
++    try {
++      return assertSafeStorageFolder(folder, limits)
++    } catch (error) {
++      throw new BadRequestException(error instanceof Error ? error.message : 'Invalid folder')
++    }
++  }
++
+   /**
+    * Helper: Convert ReadStream to Buffer
+    */
+diff --git a/libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts b/libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts
+new file mode 100644
+index 0000000..8950954
+--- /dev/null
++++ b/libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts
+@@ -0,0 +1,39 @@
++import { readFileSync } from 'node:fs'
++import { join } from 'node:path'
++import { DATABASE_MODELS } from '@nestled-template/api/generated-crud/data-access'
++
++/**
++ * Where a stored file lives (provider, key, URLs) is written only by the storage plugin's upload.
++ * Generic admin CRUD must not be able to point a row at another object: the plugin's delete and
++ * signed-URL paths act on whatever the row names.
++ */
++const LOCATION_FIELDS = ['provider', 'providerFileId', 'url', 'publicUrl']
++
++describe('StoredFile generated CRUD', () => {
++  it('marks the location fields read-only for the data browser', () => {
++    const model = DATABASE_MODELS.find(candidate => candidate.name === 'StoredFile')
++    expect(model).toBeDefined()
++    for (const name of LOCATION_FIELDS) {
++      const field = model?.fields.find(candidate => candidate.name === name)
++      expect({ name, isReadOnly: field?.isReadOnly }).toEqual({ name, isReadOnly: true })
++    }
++  })
++
++  it.each(['CreateStoredFileInput', 'UpdateStoredFileInput'])(
++    'leaves the location fields out of %s',
++    inputName => {
++      const schema = readFileSync(
++        join(__dirname, '../../../../../../../api-schema.graphql'),
++        'utf8',
++      )
++      const match = new RegExp(`input ${inputName} \\{([^}]*)\\}`).exec(schema)
++      expect(match).not.toBeNull()
++      const fields = (match?.[1] ?? '')
++        .split('\n')
++        .map(line => line.trim().split(':')[0])
++        .filter(Boolean)
++      expect(fields).toEqual(expect.arrayContaining(['filename', 'mimeType']))
++      for (const name of LOCATION_FIELDS) expect(fields).not.toContain(name)
++    },
++  )
++})
+diff --git a/libs/api/generated-crud/data-access/src/lib/database-models.ts b/libs/api/generated-crud/data-access/src/lib/database-models.ts
+index 9f9a069..828a31b 100644
+--- a/libs/api/generated-crud/data-access/src/lib/database-models.ts
++++ b/libs/api/generated-crud/data-access/src/lib/database-models.ts
+@@ -945,19 +945,6 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isGenerated: false,
+         isUpdatedAt: false,
+       },
+-      {
+-        name: 'token',
+-        kind: 'scalar',
+-        type: 'String',
+-        isOptional: false,
+-        isId: false,
+-        isUnique: true,
+-        isList: false,
+-        isReadOnly: false,
+-        hasDefaultValue: false,
+-        isGenerated: false,
+-        isUpdatedAt: false,
+-      },
+       {
+         name: 'inviterId',
+         kind: 'scalar',
+@@ -3249,10 +3236,12 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isId: false,
+         isUnique: false,
+         isList: false,
+-        isReadOnly: false,
++        isReadOnly: true,
+         hasDefaultValue: false,
+         isGenerated: false,
+         isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
+       },
+       {
+         name: 'providerFileId',
+@@ -3262,10 +3251,12 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isId: false,
+         isUnique: false,
+         isList: false,
+-        isReadOnly: false,
++        isReadOnly: true,
+         hasDefaultValue: false,
+         isGenerated: false,
+         isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
+       },
+       {
+         name: 'folder',
+@@ -3340,10 +3331,12 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isId: false,
+         isUnique: false,
+         isList: false,
+-        isReadOnly: false,
++        isReadOnly: true,
+         hasDefaultValue: false,
+         isGenerated: false,
+         isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
+       },
+       {
+         name: 'publicUrl',
+@@ -3353,10 +3346,12 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isId: false,
+         isUnique: false,
+         isList: false,
+-        isReadOnly: false,
++        isReadOnly: true,
+         hasDefaultValue: false,
+         isGenerated: false,
+         isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
+       },
+       {
+         name: 'width',
+diff --git a/libs/api/generated-crud/data-access/src/lib/dto/index.ts b/libs/api/generated-crud/data-access/src/lib/dto/index.ts
+index a79ab74..4fb9600 100644
+--- a/libs/api/generated-crud/data-access/src/lib/dto/index.ts
++++ b/libs/api/generated-crud/data-access/src/lib/dto/index.ts
+@@ -394,9 +394,6 @@ export class InviteFilterInput3 {
+   @Field(() => StringFilterInput, { nullable: true })
+   email?: StringFilterInput
+ 
+-  @Field(() => StringFilterInput, { nullable: true })
+-  token?: StringFilterInput
+-
+   @Field(() => StringFilterInput, { nullable: true })
+   inviterId?: StringFilterInput
+ 
+@@ -1669,9 +1666,6 @@ export class InviteFilterInput2 {
+   @Field(() => StringFilterInput, { nullable: true })
+   email?: StringFilterInput
+ 
+-  @Field(() => StringFilterInput, { nullable: true })
+-  token?: StringFilterInput
+-
+   @Field(() => StringFilterInput, { nullable: true })
+   inviterId?: StringFilterInput
+ 
+@@ -3476,9 +3470,6 @@ export class InviteFilterInput {
+   @Field(() => StringFilterInput, { nullable: true })
+   email?: StringFilterInput
+ 
+-  @Field(() => StringFilterInput, { nullable: true })
+-  token?: StringFilterInput
+-
+   @Field(() => StringFilterInput, { nullable: true })
+   inviterId?: StringFilterInput
+ 
+@@ -4801,9 +4792,6 @@ export class CreateInviteInput {
+   @Field({ nullable: false })
+   email!: string
+ 
+-  @Field({ nullable: false })
+-  token!: string
+-
+   @Field({ nullable: false })
+   inviterId!: string
+ 
+@@ -4834,9 +4822,6 @@ export class UpdateInviteInput {
+   @Field({ nullable: true })
+   email?: string
+ 
+-  @Field({ nullable: true })
+-  token?: string
+-
+   @Field({ nullable: true })
+   inviterId?: string
+ 
+@@ -4870,9 +4855,6 @@ export class ListInviteInput extends CorePagingInput {
+   @Field({ nullable: true })
+   email?: string
+ 
+-  @Field({ nullable: true })
+-  token?: string
+-
+   @Field({ nullable: true })
+   inviterId?: string
+ 
+@@ -6106,12 +6088,6 @@ export class CreateStoredFileInput {
+   @Field(() => GraphQLISODateTime, { nullable: true })
+   updatedAt?: Date
+ 
+-  @Field(() => StorageProvider, { nullable: false })
+-  provider!: StorageProvider
+-
+-  @Field({ nullable: false })
+-  providerFileId!: string
+-
+   @Field({ nullable: true })
+   folder?: string
+ 
+@@ -6127,12 +6103,6 @@ export class CreateStoredFileInput {
+   @Field(() => Int, { nullable: false })
+   size!: number
+ 
+-  @Field({ nullable: false })
+-  url!: string
+-
+-  @Field({ nullable: true })
+-  publicUrl?: string
+-
+   @Field(() => Int, { nullable: true })
+   width?: number
+ 
+@@ -6166,12 +6136,6 @@ export class UpdateStoredFileInput {
+   @Field(() => GraphQLISODateTime, { nullable: true })
+   updatedAt?: Date
+ 
+-  @Field(() => StorageProvider, { nullable: true })
+-  provider?: StorageProvider
+-
+-  @Field({ nullable: true })
+-  providerFileId?: string
+-
+   @Field({ nullable: true })
+   folder?: string
+ 
+@@ -6187,12 +6151,6 @@ export class UpdateStoredFileInput {
+   @Field(() => Int, { nullable: true })
+   size?: number
+ 
+-  @Field({ nullable: true })
+-  url?: string
+-
+-  @Field({ nullable: true })
+-  publicUrl?: string
+-
+   @Field(() => Int, { nullable: true })
+   width?: number
+ 
+diff --git a/libs/api/integrations/src/lib/storage/file-types.spec.ts b/libs/api/integrations/src/lib/storage/file-types.spec.ts
+new file mode 100644
+index 0000000..24a4f16
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/file-types.spec.ts
+@@ -0,0 +1,196 @@
++import {
++  detectStorageFileType,
++  parseStorageFileTypeList,
++  STORAGE_FILE_TYPES,
++  STORAGE_IMAGE_TYPE_IDS,
++  STORAGE_INLINE_IMAGE_EXTENSIONS,
++} from './file-types'
++
++const bytes = (...values: number[]) => Buffer.from(values)
++const withBrand = (brand: string) =>
++  Buffer.concat([bytes(0, 0, 0, 0x20), Buffer.from(`ftyp${brand}`, 'latin1'), bytes(0, 0, 0, 0)])
++const riff = (kind: string) =>
++  Buffer.concat([Buffer.from('RIFF'), bytes(1, 2, 3, 4), Buffer.from(kind)])
++const u16 = (value: number) => {
++  const out = Buffer.alloc(2)
++  out.writeUInt16LE(value)
++  return out
++}
++const u32 = (value: number) => {
++  const out = Buffer.alloc(4)
++  out.writeUInt32LE(value)
++  return out
++}
++
++/** A real (stored, uncompressed) zip archive: local entries, central directory, end record. */
++function zipWith(
++  entries: Array<string | [name: string, content: string]>,
++  options: { comment?: string; declaredEntries?: number; directorySize?: number } = {},
++): Buffer {
++  const locals: Buffer[] = []
++  const central: Buffer[] = []
++  let offset = 0
++  for (const entry of entries) {
++    const [name, content] = typeof entry === 'string' ? [entry, 'x'] : entry
++    const nameBytes = Buffer.from(name, 'latin1')
++    const data = Buffer.from(content, 'latin1')
++    const sizes = Buffer.concat([u32(0), u32(data.length), u32(data.length)]) // crc, sizes
++    const local = Buffer.concat([
++      u32(0x04034b50),
++      u16(20),
++      u16(0),
++      u16(0),
++      u32(0), // time, date
++      sizes,
++      u16(nameBytes.length),
++      u16(0),
++      nameBytes,
++      data,
++    ])
++    central.push(
++      Buffer.concat([
++        u32(0x02014b50),
++        u16(20),
++        u16(20),
++        u16(0),
++        u16(0),
++        u32(0),
++        sizes,
++        u16(nameBytes.length),
++        u16(0), // extra
++        u16(0), // comment
++        u16(0),
++        u16(0),
++        u32(0),
++        u32(offset),
++        nameBytes,
++      ]),
++    )
++    locals.push(local)
++    offset += local.length
++  }
++  const directory = Buffer.concat(central)
++  const comment = Buffer.from(options.comment ?? '', 'latin1')
++  const count = options.declaredEntries ?? entries.length
++  return Buffer.concat([
++    ...locals,
++    directory,
++    u32(0x06054b50),
++    u16(0),
++    u16(0),
++    u16(count),
++    u16(count),
++    u32(options.directorySize ?? directory.length),
++    u32(offset),
++    u16(comment.length),
++    comment,
++  ])
++}
++
++const OFFICE_NAMES = '[Content_Types].xml word/document.xml xl/workbook.xml ppt/presentation.xml'
++const zip = zipWith(['notes.txt'])
++const docx = zipWith(['[Content_Types].xml', '_rels/.rels', 'word/document.xml'])
++const xlsx = zipWith(['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml'])
++const pptx = zipWith(['[Content_Types].xml', '_rels/.rels', 'ppt/presentation.xml'])
++const manyEntries = (count: number) => Array.from({ length: count }, (_, index) => `f${index}`)
++
++describe('detectStorageFileType', () => {
++  it.each([
++    ['png', bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0), 'x.bin'],
++    ['jpeg', bytes(0xff, 0xd8, 0xff, 0xe0), 'x.png'],
++    ['gif', Buffer.from('GIF89a...'), 'x'],
++    ['gif', Buffer.from('GIF87a...'), 'x'],
++    ['webp', riff('WEBP'), 'x'],
++    ['wav', riff('WAVE'), 'x'],
++    ['avif', withBrand('avif'), 'x'],
++    ['avif', withBrand('avis'), 'x'],
++    ['mp4', withBrand('isom'), 'x'],
++    ['mp4', withBrand('mp42'), 'x'],
++    ['pdf', Buffer.from('%PDF-1.7\n'), 'x.html'],
++    ['zip', zip, 'x.zip'],
++    ['zip', zip, 'x.html'],
++    ['zip', zip, 'x.docx'],
++    ['zip', zip, 'x.xlsx'],
++    ['zip', zipWith(['word/document.xml']), 'x.docx'],
++    ['zip', zipWith(['[Content_Types].xml', 'other/part.xml']), 'x.docx'],
++    // The marker names as bytes that are not entry names: in the archive comment, in a stored
++    // entry's content, and after a truncated or over-declared directory.
++    ['zip', zipWith(['notes.txt'], { comment: OFFICE_NAMES }), 'x.docx'],
++    ['zip', zipWith([['notes.txt', OFFICE_NAMES]]), 'x.docx'],
++    ['zip', zipWith([['[Content_Types].xml', 'word/document.xml']]), 'x.docx'],
++    ['zip', zipWith(['[Content_Types].xml', 'word/document.xml'], { directorySize: 10 }), 'x.docx'],
++    ['zip', zipWith(['a.txt'], { declaredEntries: 5, comment: OFFICE_NAMES }), 'x.docx'],
++    ['zip', zipWith([...manyEntries(2000), '[Content_Types].xml', 'word/document.xml']), 'x.docx'],
++    ['zip', Buffer.concat([bytes(0x50, 0x4b, 0x03, 0x04), Buffer.from(OFFICE_NAMES)]), 'x.docx'],
++    ['zip', bytes(0x50, 0x4b, 0x03, 0x04, 0x14, 0), 'x.docx'],
++    ['docx', zipWith([...manyEntries(50), '[Content_Types].xml', 'word/document.xml']), 'x'],
++    ['docx', zipWith(['[Content_Types].xml', 'word/document.xml'], { comment: 'hello' }), 'x'],
++    ['docx', docx, 'x.DOCX'],
++    ['docx', docx, 'x.zip'],
++    ['xlsx', xlsx, 'x.docx'],
++    ['pptx', pptx, 'x'],
++    ['mp3', Buffer.from('ID3\u0003'), 'x'],
++    ['mp3', bytes(0xff, 0xfb, 0x90, 0), 'x'],
++    ['txt', Buffer.from('hello\n\tworld\r\n'), 'notes.txt'],
++    ['csv', Buffer.from('a,b\n1,2\n'), 'data.CSV'],
++    ['json', Buffer.from('{"a":"é"}'), 'data.json'],
++    // txt is any UTF-8 text, markup included: it is stored and served as text/plain.
++    ['txt', Buffer.from('<!doctype html><script>alert(1)</script>'), 'page.txt'],
++  ])('detects %s', (id, buffer, filename) => {
++    expect(detectStorageFileType(buffer, filename)).toBe(STORAGE_FILE_TYPES[id])
++  })
++
++  it.each([
++    ['HTML named .png', Buffer.from('<!doctype html><script>1</script>'), 'x.png'],
++    ['HTML named .html', Buffer.from('<html></html>'), 'x.html'],
++    ['SVG', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'x.svg'],
++    ['XML', Buffer.from('<?xml version="1.0"?><a/>'), 'x.xml'],
++    ['text with no extension', Buffer.from('hello'), 'x'],
++    ['HTML named .htm', Buffer.from('<html></html>'), 'x.htm'],
++    ['binary named .txt', bytes(0x68, 0x00, 0x69), 'x.txt'],
++    ['control characters named .txt', bytes(0x68, 0x1b, 0x5b), 'x.txt'],
++    ['invalid UTF-8 named .txt', bytes(0xc3, 0x28), 'x.txt'],
++    ['prose named .json', Buffer.from('just some words'), 'x.json'],
++    ['truncated JSON', Buffer.from('{"a":'), 'x.json'],
++    ['an unknown RIFF container', riff('AVI '), 'x.avi'],
++    ['an unknown ISO brand', withBrand('heic'), 'x.heic'],
++    ['an executable', bytes(0x4d, 0x5a, 0x90, 0), 'x.exe'],
++    ['an empty file', Buffer.alloc(0), 'x.png'],
++    ['a truncated signature', bytes(0x89, 0x50), 'x.png'],
++  ])('returns null for %s', (_label, buffer, filename) => {
++    expect(detectStorageFileType(buffer, filename)).toBeNull()
++  })
++
++  it('works without a file name', () => {
++    expect(detectStorageFileType(bytes(0xff, 0xd8, 0xff))?.id).toBe('jpeg')
++    expect(detectStorageFileType(Buffer.from('hello'), null)).toBeNull()
++  })
++
++  it('has no markup type at all', () => {
++    const ids = Object.keys(STORAGE_FILE_TYPES)
++    expect(ids).not.toEqual(expect.arrayContaining(['svg']))
++    expect(ids).not.toEqual(expect.arrayContaining(['html']))
++    expect(Object.values(STORAGE_FILE_TYPES).map(t => t.mimeType)).not.toEqual(
++      expect.arrayContaining([expect.stringMatching(/svg|html|xml$/)]),
++    )
++  })
++})
++
++describe('image types', () => {
++  it('are the raster images, and their extensions are the ones served inline', () => {
++    expect(STORAGE_IMAGE_TYPE_IDS).toEqual(['png', 'jpeg', 'gif', 'webp', 'avif'])
++    expect([...STORAGE_INLINE_IMAGE_EXTENSIONS].sort()).toEqual(
++      ['avif', 'gif', 'jpeg', 'jpg', 'png', 'webp'].sort(),
++    )
++  })
++})
++
++describe('parseStorageFileTypeList', () => {
++  it('parses, trims, lower-cases, de-duplicates and reads jpg as jpeg', () => {
++    expect(parseStorageFileTypeList(' PNG, jpg,jpeg ,pdf,,')).toEqual(['png', 'jpeg', 'pdf'])
++  })
++
++  it.each(['svg', 'html', 'png,exe', 'image/png', 'constructor'])('throws on %j', value => {
++    expect(() => parseStorageFileTypeList(value)).toThrow(/Unknown upload type/)
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/file-types.ts b/libs/api/integrations/src/lib/storage/file-types.ts
+new file mode 100644
+index 0000000..72cd386
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/file-types.ts
+@@ -0,0 +1,277 @@
++/**
++ * File types the storage plugin can recognise from a file's own bytes.
++ *
++ * The type a client declares (the multipart MIME type, the file name's extension) is whatever the
++ * client chose to send, so it decides nothing. An upload is identified from its content, and the
++ * stored extension and MIME type come from this table. Markup that a browser would run (HTML, SVG,
++ * XML) is deliberately not a type here, so it can never be allowed.
++ */
++export interface StorageFileType {
++  /** The name used in allowlists (STORAGE_ALLOWED_UPLOAD_TYPES). */
++  id: string
++  mimeType: string
++  /** Canonical extension, without the dot. */
++  extension: string
++  /** A raster image a browser can show inline without running anything. */
++  inlineImage: boolean
++}
++
++function type(
++  id: string,
++  mimeType: string,
++  extension = id,
++  inlineImage = false,
++): Readonly<StorageFileType> {
++  return Object.freeze({ id, mimeType, extension, inlineImage })
++}
++
++export const STORAGE_FILE_TYPES: Readonly<Record<string, Readonly<StorageFileType>>> =
++  Object.freeze({
++    png: type('png', 'image/png', 'png', true),
++    jpeg: type('jpeg', 'image/jpeg', 'jpg', true),
++    gif: type('gif', 'image/gif', 'gif', true),
++    webp: type('webp', 'image/webp', 'webp', true),
++    avif: type('avif', 'image/avif', 'avif', true),
++    pdf: type('pdf', 'application/pdf'),
++    zip: type('zip', 'application/zip'),
++    docx: type('docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
++    xlsx: type('xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
++    pptx: type('pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'),
++    mp3: type('mp3', 'audio/mpeg'),
++    wav: type('wav', 'audio/wav'),
++    mp4: type('mp4', 'video/mp4'),
++    txt: type('txt', 'text/plain; charset=utf-8'),
++    csv: type('csv', 'text/csv; charset=utf-8'),
++    json: type('json', 'application/json'),
++  })
++
++const KNOWN_TYPE_IDS: ReadonlySet<string> = new Set(Object.keys(STORAGE_FILE_TYPES))
++
++/** Raster images: what an avatar or a logo may be. */
++export const STORAGE_IMAGE_TYPE_IDS: readonly string[] = Object.freeze(
++  Object.values(STORAGE_FILE_TYPES)
++    .filter(fileType => fileType.inlineImage)
++    .map(fileType => fileType.id),
++)
++
++/** File extensions (lower case, no dot) that the local uploads route serves inline. */
++export const STORAGE_INLINE_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
++  ...STORAGE_IMAGE_TYPE_IDS.map(id => STORAGE_FILE_TYPES[id].extension),
++  'jpeg',
++])
++
++// Office Open XML documents are zip archives. Which kind one is comes from the entry names in the
++// archive's central directory (its table of contents): the content-types part every such document
++// has, and the main part of each kind. Entry data and the archive comment are never searched, so
++// an archive that merely contains those names as bytes somewhere is a plain zip.
++const OFFICE_CONTENT_TYPES_ENTRY = '[Content_Types].xml'
++const OFFICE_MAIN_PARTS: ReadonlyArray<readonly [entry: string, id: string]> = [
++  ['word/document.xml', 'docx'],
++  ['xl/workbook.xml', 'xlsx'],
++  ['ppt/presentation.xml', 'pptx'],
++]
++const ZIP_END_RECORD_SIGNATURE = 0x06054b50
++const ZIP_END_RECORD_LENGTH = 22
++const ZIP_COMMENT_MAX_LENGTH = 0xffff
++const ZIP_ENTRY_SIGNATURE = 0x02014b50
++const ZIP_ENTRY_HEADER_LENGTH = 46
++// Bounds on the scan: an Office document has a few dozen entries.
++const ZIP_MAX_ENTRIES_SCANNED = 2000
++const ZIP_MAX_DIRECTORY_BYTES = 1024 * 1024
++const TEXT_EXTENSIONS = new Set(['txt', 'csv', 'json'])
++const MP4_BRANDS = new Set([
++  'isom',
++  'iso2',
++  'iso4',
++  'iso5',
++  'iso6',
++  'mp41',
++  'mp42',
++  'avc1',
++  'dash',
++  'mmp4',
++  'M4V ',
++])
++const AVIF_BRANDS = new Set(['avif', 'avis'])
++const MP3_FRAME_SECOND_BYTES = new Set([0xfb, 0xfa, 0xf3, 0xf2])
++
++function startsWith(buffer: Buffer, bytes: readonly number[], offset = 0): boolean {
++  if (buffer.length < offset + bytes.length) return false
++  return bytes.every((byte, index) => buffer[offset + index] === byte)
++}
++
++function ascii(buffer: Buffer, start: number, end: number): string {
++  return buffer.length >= end ? buffer.toString('latin1', start, end) : ''
++}
++
++function extensionOf(filename: string | null | undefined): string {
++  const name = String(filename ?? '')
++  const dot = name.lastIndexOf('.')
++  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase()
++}
++
++/** Valid UTF-8 with no NUL and no control characters other than tab, line feed, carriage return. */
++function isPlainText(buffer: Buffer): boolean {
++  let text: string
++  try {
++    text = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
++  } catch {
++    return false
++  }
++  for (const char of text) {
++    const code = char.codePointAt(0) ?? 0
++    if (code === 0x7f || (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)) {
++      return false
++    }
++  }
++  return true
++}
++
++/**
++ * Where the central directory is, from the end-of-central-directory record: the last one whose
++ * comment runs exactly to the end of the file. Null when there is none, or for a zip64 archive.
++ */
++function zipCentralDirectory(
++  buffer: Buffer,
++): { offset: number; end: number; entries: number } | null {
++  const lowest = Math.max(0, buffer.length - ZIP_END_RECORD_LENGTH - ZIP_COMMENT_MAX_LENGTH)
++  for (let at = buffer.length - ZIP_END_RECORD_LENGTH; at >= lowest; at--) {
++    if (buffer.readUInt32LE(at) !== ZIP_END_RECORD_SIGNATURE) continue
++    if (at + ZIP_END_RECORD_LENGTH + buffer.readUInt16LE(at + 20) !== buffer.length) continue
++
++    const entries = buffer.readUInt16LE(at + 10)
++    const size = buffer.readUInt32LE(at + 12)
++    const offset = buffer.readUInt32LE(at + 16)
++    if (entries === 0xffff || offset === 0xffffffff || offset + size > at) return null
++    return { offset, end: offset + Math.min(size, ZIP_MAX_DIRECTORY_BYTES), entries }
++  }
++  return null
++}
++
++/** The entry names in a zip's central directory, up to the scan bounds. No data is decompressed. */
++function zipEntryNames(buffer: Buffer): Set<string> {
++  const names = new Set<string>()
++  const directory = zipCentralDirectory(buffer)
++  if (!directory) return names
++
++  let at = directory.offset
++  const count = Math.min(directory.entries, ZIP_MAX_ENTRIES_SCANNED)
++  for (let index = 0; index < count; index++) {
++    if (at + ZIP_ENTRY_HEADER_LENGTH > directory.end) break
++    if (buffer.readUInt32LE(at) !== ZIP_ENTRY_SIGNATURE) break
++
++    const nameLength = buffer.readUInt16LE(at + 28)
++    const nameEnd = at + ZIP_ENTRY_HEADER_LENGTH + nameLength
++    if (nameEnd > directory.end) break
++    names.add(buffer.toString('latin1', at + ZIP_ENTRY_HEADER_LENGTH, nameEnd))
++
++    at = nameEnd + buffer.readUInt16LE(at + 30) + buffer.readUInt16LE(at + 32)
++  }
++  return names
++}
++
++function detectZipType(buffer: Buffer): string {
++  const names = zipEntryNames(buffer)
++  if (!names.has(OFFICE_CONTENT_TYPES_ENTRY)) return 'zip'
++  const office = OFFICE_MAIN_PARTS.find(([entry]) => names.has(entry))
++  return office ? office[1] : 'zip'
++}
++
++function isJson(buffer: Buffer): boolean {
++  try {
++    JSON.parse(buffer.toString('utf8'))
++    return true
++  } catch {
++    return false
++  }
++}
++
++function detectImageType(buffer: Buffer): string | null {
++  if (startsWith(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png'
++  if (startsWith(buffer, [0xff, 0xd8, 0xff])) return 'jpeg'
++
++  const head6 = ascii(buffer, 0, 6)
++  if (head6 === 'GIF87a' || head6 === 'GIF89a') return 'gif'
++
++  return null
++}
++
++/** RIFF (webp, wav) and ISO base media (avif, mp4) containers: the kind is named inside. */
++function detectContainerType(buffer: Buffer): string | null {
++  const kind = ascii(buffer, 8, 12)
++
++  if (ascii(buffer, 0, 4) === 'RIFF') {
++    if (kind === 'WEBP') return 'webp'
++    return kind === 'WAVE' ? 'wav' : null
++  }
++  if (ascii(buffer, 4, 8) === 'ftyp') {
++    if (AVIF_BRANDS.has(kind)) return 'avif'
++    return MP4_BRANDS.has(kind) ? 'mp4' : null
++  }
++
++  return null
++}
++
++function detectDocumentOrAudioType(buffer: Buffer): string | null {
++  if (ascii(buffer, 0, 5) === '%PDF-') return 'pdf'
++  if (startsWith(buffer, [0x50, 0x4b, 0x03, 0x04])) return detectZipType(buffer)
++  if (ascii(buffer, 0, 3) === 'ID3') return 'mp3'
++  // An MPEG audio frame header: eleven sync bits, then MPEG-1/2 layer III.
++  if (buffer.length >= 2 && buffer[0] === 0xff && MP3_FRAME_SECOND_BYTES.has(buffer[1])) {
++    return 'mp3'
++  }
++
++  return null
++}
++
++function detectBinaryType(buffer: Buffer): string | null {
++  return detectImageType(buffer) ?? detectContainerType(buffer) ?? detectDocumentOrAudioType(buffer)
++}
++
++/**
++ * Identifies a file from its content. Returns null for anything that is not one of
++ * STORAGE_FILE_TYPES, including an empty file.
++ *
++ * Binary types are decided by the bytes alone. Plain text has no signature, so `filename` is used
++ * for one thing only: content that is verifiably plain UTF-8 text is txt, csv or json when the
++ * name says so (and, for json, when it parses). The name can never turn one kind of content into
++ * another.
++ */
++export function detectStorageFileType(
++  buffer: Buffer,
++  filename?: string | null,
++): Readonly<StorageFileType> | null {
++  if (!buffer || buffer.length === 0) return null
++
++  const extension = extensionOf(filename)
++  const binary = detectBinaryType(buffer)
++  if (binary) return STORAGE_FILE_TYPES[binary]
++
++  if (!TEXT_EXTENSIONS.has(extension) || !isPlainText(buffer)) return null
++  if (extension === 'json' && !isJson(buffer)) return null
++
++  return STORAGE_FILE_TYPES[extension]
++}
++
++/**
++ * Parses a comma-separated allowlist of type ids (the STORAGE_ALLOWED_UPLOAD_TYPES format).
++ * Throws on a name that is not in STORAGE_FILE_TYPES, so a typo, or an attempt to allow a type the
++ * plugin refuses to store (svg, html), stops the API at startup instead of silently allowing less
++ * or more than intended.
++ */
++export function parseStorageFileTypeList(value: string): string[] {
++  const ids = value
++    .split(',')
++    .map(entry => entry.trim().toLowerCase())
++    .filter(entry => entry !== '')
++    .map(entry => (entry === 'jpg' ? 'jpeg' : entry))
++
++  const unknown = ids.filter(id => !KNOWN_TYPE_IDS.has(id))
++  if (unknown.length > 0) {
++    throw new Error(
++      `Unknown upload type(s): ${unknown.join(', ')}. Supported: ${Object.keys(STORAGE_FILE_TYPES).join(', ')}`,
++    )
++  }
++
++  return [...new Set(ids)]
++}
+diff --git a/libs/api/integrations/src/lib/storage/index.ts b/libs/api/integrations/src/lib/storage/index.ts
+index ed5c4a2..c9c51ed 100644
+--- a/libs/api/integrations/src/lib/storage/index.ts
++++ b/libs/api/integrations/src/lib/storage/index.ts
+@@ -1,3 +1,6 @@
++export * from './file-types'
+ export * from './interfaces'
++export * from './local-uploads-static'
+ export * from './providers'
++export * from './storage-path'
+ export * from './storage.module'
+diff --git a/libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts b/libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts
+new file mode 100644
+index 0000000..a0f8b11
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts
+@@ -0,0 +1,313 @@
++import express from 'express'
++import helmet from 'helmet'
++import * as fs from 'node:fs/promises'
++import type { AddressInfo } from 'node:net'
++import { request as httpRequest, type Server } from 'node:http'
++import * as os from 'node:os'
++import * as path from 'node:path'
++import {
++  LOCAL_UPLOADS_CONTENT_SECURITY_POLICY,
++  isServableUpload,
++  mountLocalUploads,
++  setLocalUploadHeaders,
++} from './local-uploads-static'
++
++describe('setLocalUploadHeaders', () => {
++  const headersFor = (filePath: string) => {
++    const headers: Record<string, string> = {}
++    setLocalUploadHeaders({ setHeader: (name, value) => (headers[name] = value) }, filePath)
++    return headers
++  }
++
++  it.each(['a.png', 'a.jpg', 'a.JPEG', 'a.gif', 'a.webp', '/x/y/a.avif'])(
++    'serves %s inline, with nosniff and the sandbox policy',
++    filePath => {
++      expect(headersFor(filePath)).toEqual({
++        'X-Content-Type-Options': 'nosniff',
++        'Content-Security-Policy': "default-src 'none'; sandbox",
++      })
++    },
++  )
++
++  it.each([
++    'a.html',
++    'a.htm',
++    'a.svg',
++    'a.SVG',
++    'a.xml',
++    'a.pdf',
++    'a.js',
++    'a.txt',
++    'noext',
++    'a.png.html',
++  ])('serves %s as a download', filePath => {
++    expect(headersFor(filePath)).toEqual({
++      'X-Content-Type-Options': 'nosniff',
++      'Content-Security-Policy': "default-src 'none'; sandbox",
++      'Content-Disposition': 'attachment',
++    })
++  })
++})
++
++describe('the local uploads route', () => {
++  let sandbox: string
++  let directory: string
++  let server: Server
++  let origin: string
++
++  const get = (url: string, init?: RequestInit) =>
++    fetch(`${origin}${url}`, { redirect: 'manual', ...init })
++
++  /** A request with the path sent exactly as written: fetch would resolve `..` itself. */
++  const raw = (requestPath: string) =>
++    new Promise<{ status?: number; headers: Record<string, unknown>; body: string }>(
++      (resolve, reject) => {
++        const { hostname, port } = new URL(origin)
++        const req = httpRequest({ hostname, port, path: requestPath, method: 'GET' }, res => {
++          let body = ''
++          res.setEncoding('utf8')
++          res.on('data', chunk => (body += chunk))
++          res.on('end', () => {
++            const { date: _date, ...headers } = res.headers
++            resolve({ status: res.statusCode, headers, body })
++          })
++        })
++        req.on('error', reject)
++        req.end()
++      },
++    )
++
++  beforeAll(async () => {
++    sandbox = await fs.mkdtemp(path.join(os.tmpdir(), 'uploads-static-'))
++    directory = path.join(sandbox, 'uploads')
++    const avatars = path.join(directory, 'user_avatars', 'u1')
++    await fs.mkdir(avatars, { recursive: true })
++    await fs.writeFile(path.join(avatars, 'a.png'), 'png-bytes')
++    await fs.writeFile(path.join(avatars, 'old.html'), '<script>1</script>')
++    await fs.writeFile(path.join(avatars, 'old.svg'), '<svg/>')
++    await fs.writeFile(path.join(avatars, 'index.html'), '<p>index</p>')
++    await fs.writeFile(path.join(avatars, '.secret.png'), 'dotfile')
++    await fs.writeFile(path.join(avatars, 'my file.png'), 'spaced')
++
++    // Links: two that leave the directory (a file and a folder) and one that stays inside.
++    const outside = path.join(sandbox, 'outside')
++    await fs.mkdir(outside)
++    await fs.writeFile(path.join(outside, 'private.png'), 'outside-bytes')
++    await fs.symlink(path.join(outside, 'private.png'), path.join(avatars, 'link-out.png'))
++    await fs.symlink(outside, path.join(directory, 'dir-out'))
++    await fs.symlink(path.join(avatars, 'a.png'), path.join(avatars, 'link-in.png'))
++    await fs.mkdir(path.join(outside, 'folder'))
++    // Links that cannot be resolved: a loop and one whose target is gone.
++    await fs.symlink(path.join(directory, 'loop-b'), path.join(directory, 'loop-a'))
++    await fs.symlink(path.join(directory, 'loop-a'), path.join(directory, 'loop-b'))
++    await fs.symlink(path.join(sandbox, 'gone'), path.join(directory, 'dangling'))
++
++    const app = express()
++    // The API's own application-wide headers, as apps/api/src/main.ts sets them: the route must
++    // replace the policy, which allows inline script.
++    app.use(
++      helmet({
++        contentSecurityPolicy: {
++          directives: {
++            defaultSrc: ["'self'"],
++            scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
++          },
++        },
++        crossOriginEmbedderPolicy: false,
++        crossOriginResourcePolicy: { policy: 'cross-origin' },
++      }),
++    )
++    mountLocalUploads(app, express.static, directory)
++    app.get('/other', (_req, res) => res.send('ok'))
++    // The application's ordinary not-found answer, the same for every path (as the API's is).
++    app.use((_req, res) => {
++      res.status(404).json({ statusCode: 404, message: 'Not Found' })
++    })
++    server = await new Promise<Server>(resolve => {
++      const listening = app.listen(0, '127.0.0.1', () => resolve(listening))
++    })
++    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
++  })
++
++  afterAll(async () => {
++    await new Promise(resolve => server.close(resolve))
++    await fs.rm(sandbox, { recursive: true, force: true })
++  })
++
++  it('leaves the application-wide policy on other routes', async () => {
++    const response = await get('/other')
++    expect(response.headers.get('content-security-policy')).toContain("'unsafe-inline'")
++  })
++
++  it('serves an image inline so an <img> on another origin can show it', async () => {
++    const response = await get('/uploads/user_avatars/u1/a.png')
++    expect(response.status).toBe(200)
++    expect(response.headers.get('content-type')).toBe('image/png')
++    expect(response.headers.get('content-disposition')).toBeNull()
++    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
++    expect(response.headers.get('content-security-policy')).toBe(
++      LOCAL_UPLOADS_CONTENT_SECURITY_POLICY,
++    )
++    expect(response.headers.get('cross-origin-resource-policy')).toBe('cross-origin')
++    expect(await response.text()).toBe('png-bytes')
++  })
++
++  it('serves a file whose stored name needs URL encoding', async () => {
++    const response = await get('/uploads/user_avatars/u1/my%20file.png')
++    expect(response.status).toBe(200)
++    expect(await response.text()).toBe('spaced')
++  })
++
++  it.each(['old.html', 'old.svg'])(
++    'still serves the stored file %s, as a sandboxed download',
++    async name => {
++      const response = await get(`/uploads/user_avatars/u1/${name}`)
++      expect(response.status).toBe(200)
++      expect(response.headers.get('content-disposition')).toBe('attachment')
++      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
++      expect(response.headers.get('content-security-policy')).toBe(
++        LOCAL_UPLOADS_CONTENT_SECURITY_POLICY,
++      )
++    },
++  )
++
++  it('answers HEAD with the same headers', async () => {
++    const response = await get('/uploads/user_avatars/u1/old.html', { method: 'HEAD' })
++    expect(response.status).toBe(200)
++    expect(response.headers.get('content-disposition')).toBe('attachment')
++    expect(response.headers.get('content-security-policy')).toBe(
++      LOCAL_UPLOADS_CONTENT_SECURITY_POLICY,
++    )
++  })
++
++  it('answers a Range request with the same headers', async () => {
++    const response = await get('/uploads/user_avatars/u1/old.html', {
++      headers: { Range: 'bytes=0-7' },
++    })
++    expect(response.status).toBe(206)
++    expect(await response.text()).toBe('<script>')
++    expect(response.headers.get('content-disposition')).toBe('attachment')
++    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
++    expect(response.headers.get('content-security-policy')).toBe(
++      LOCAL_UPLOADS_CONTENT_SECURITY_POLICY,
++    )
++  })
++
++  it('serves no directory index and does not redirect a directory', async () => {
++    for (const url of ['/uploads/user_avatars/u1/', '/uploads/user_avatars/u1']) {
++      expect((await get(url)).status).toBe(404)
++    }
++  })
++
++  it('does not serve a dotfile', async () => {
++    expect((await get('/uploads/user_avatars/u1/.secret.png')).status).toBe(404)
++  })
++
++  it.each([
++    '/uploads/user_avatars/u1/link-out.png',
++    '/uploads/dir-out/private.png',
++    '/uploads/dir-out/',
++    '/uploads/dir-out',
++    '/uploads/loop-a',
++    '/uploads/loop-a/x.png',
++    '/uploads/dangling',
++    '/uploads/dangling/x.png',
++    '/uploads/user_avatars/u1/a.png/x.png',
++    '/uploads/%E0%A4%A',
++    '/uploads/a%00.png',
++    '/uploads/',
++  ])('answers %s exactly as it answers a missing upload', async url => {
++    const missing = await raw('/uploads/user_avatars/u1/missing.png')
++    expect(missing.status).toBe(404)
++    expect(missing.body).toBe('{"statusCode":404,"message":"Not Found"}')
++    expect(await raw(url)).toEqual(missing)
++  })
++
++  it('follows a link that stays inside the directory', async () => {
++    const response = await get('/uploads/user_avatars/u1/link-in.png')
++    expect(response.status).toBe(200)
++    expect(await response.text()).toBe('png-bytes')
++  })
++
++  describe('a path that leaves the directory', () => {
++    // Each pair: a target that exists outside the uploads directory, and one that does not.
++    it.each([
++      ['/uploads/../outside/private.png', '/uploads/../outside/missing.png'],
++      ['/uploads/..%2foutside%2fprivate.png', '/uploads/..%2foutside%2fmissing.png'],
++      ['/uploads/%2e%2e/outside/private.png', '/uploads/%2e%2e/outside/missing.png'],
++      ['/uploads/%2E%2E%2Foutside%2Fprivate.png', '/uploads/%2E%2E%2Foutside%2Fmissing.png'],
++      ['/uploads/x/..%2f..%2foutside/private.png', '/uploads/x/..%2f..%2foutside/missing.png'],
++      ['/uploads/..%5coutside%5cprivate.png', '/uploads/..%5coutside%5cmissing.png'],
++      ['/uploads/../outside/folder/', '/uploads/../outside/no-folder/'],
++      ['/uploads/..%2foutside%2ffolder', '/uploads/..%2foutside%2fno-folder'],
++      ['/uploads/..%2foutside', '/uploads/..%2fnowhere'],
++      ['/uploads/..', '/uploads/..%2f..%2f..%2fnowhere'],
++    ])('answers %s and %s identically, as a missing upload', async (existing, absent) => {
++      const missing = await raw('/uploads/user_avatars/u1/missing.png')
++      const forExisting = await raw(existing)
++      const forAbsent = await raw(absent)
++
++      expect(forExisting).toEqual(forAbsent)
++      expect(forExisting).toEqual(missing)
++      expect(forExisting.body).not.toContain('outside-bytes')
++    })
++  })
++})
++
++describe('isServableUpload', () => {
++  let sandbox: string
++  let root: string
++
++  beforeAll(async () => {
++    sandbox = await fs.mkdtemp(path.join(os.tmpdir(), 'uploads-servable-'))
++    root = path.join(sandbox, 'uploads')
++    await fs.mkdir(path.join(root, 'f'), { recursive: true })
++    await fs.writeFile(path.join(root, 'f', 'a.png'), 'x')
++    await fs.writeFile(path.join(sandbox, 'secret.txt'), 'x')
++  })
++
++  afterAll(async () => {
++    await fs.rm(sandbox, { recursive: true, force: true })
++  })
++
++  it('accepts a file inside the directory', async () => {
++    expect(await isServableUpload(root, '/f/a.png')).toBe(true)
++    expect(await isServableUpload(root, '/f/../f/a.png')).toBe(true)
++  })
++
++  it('refuses a missing file, having looked only inside the directory', async () => {
++    const realpath = jest.fn((target: string) => fs.realpath(target))
++    expect(await isServableUpload(root, '/f/missing.png', realpath)).toBe(false)
++    expect(realpath.mock.calls.map(([target]) => target).sort()).toEqual(
++      [root, path.join(root, 'f', 'missing.png')].sort(),
++    )
++  })
++
++  it.each([
++    '/../secret.txt',
++    '/..%2fsecret.txt',
++    '/%2e%2e/secret.txt',
++    '/f/../../secret.txt',
++    '/..',
++    '/',
++    '',
++    '/a%00b',
++    '/%E0%A4%A',
++  ])('refuses %j without touching the filesystem', async requestPath => {
++    const realpath = jest.fn((target: string) => fs.realpath(target))
++    expect(await isServableUpload(root, requestPath, realpath)).toBe(false)
++    expect(realpath).not.toHaveBeenCalled()
++  })
++})
++
++describe('apps/api/src/main.ts', () => {
++  it('serves local uploads only through mountLocalUploads', async () => {
++    const source = await fs.readFile(
++      path.join(__dirname, '../../../../../../apps/api/src/main.ts'),
++      'utf8',
++    )
++    expect(source).toContain('mountLocalUploads(app, express.static, uploadsPath)')
++    // No second, unguarded static mount.
++    expect(source.match(/express\.static/g)).toHaveLength(1)
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/local-uploads-static.ts b/libs/api/integrations/src/lib/storage/local-uploads-static.ts
+new file mode 100644
+index 0000000..26a899a
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/local-uploads-static.ts
+@@ -0,0 +1,115 @@
++import * as fs from 'node:fs/promises'
++import * as path from 'node:path'
++import { STORAGE_INLINE_IMAGE_EXTENSIONS } from './file-types'
++import { isInsideOrEqual } from './storage-path'
++
++/**
++ * Response headers for a file served from local storage.
++ *
++ * Uploaded bytes are served from the API's own origin, so nothing in them may ever run there:
++ * - `X-Content-Type-Options: nosniff` keeps the browser to the declared type.
++ * - The route's own Content-Security-Policy replaces the API-wide one. `sandbox` gives the
++ *   response a unique origin with scripts off, and `default-src 'none'` stops it loading anything.
++ * - Everything except a known raster image is a download (`Content-Disposition: attachment`), so
++ *   an HTML or SVG file that is already on disk is saved, never rendered.
++ */
++export const LOCAL_UPLOADS_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox"
++
++interface HeaderSink {
++  setHeader(name: string, value: string): unknown
++}
++
++export function setLocalUploadHeaders(res: HeaderSink, filePath: string): void {
++  res.setHeader('X-Content-Type-Options', 'nosniff')
++  res.setHeader('Content-Security-Policy', LOCAL_UPLOADS_CONTENT_SECURITY_POLICY)
++
++  const extension = path.extname(filePath).slice(1).toLowerCase()
++  if (!STORAGE_INLINE_IMAGE_EXTENSIONS.has(extension)) {
++    res.setHeader('Content-Disposition', 'attachment')
++  }
++}
++
++/**
++ * Options for the `express.static` (serve-static) route that serves local uploads. No directory
++ * index and no directory redirect: the route serves stored files and nothing else.
++ */
++export function localUploadsStaticOptions() {
++  return {
++    index: false as const,
++    redirect: false,
++    dotfiles: 'ignore' as const,
++    setHeaders: setLocalUploadHeaders,
++  }
++}
++
++// The request and response belong to whichever express instance the server uses; this module only
++// reads `req.path` and hands both on unchanged, so it does not pin their types.
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type UploadsHandler = (req: any, res: any, next: (error?: unknown) => void) => unknown
++
++/**
++ * Whether the request names a file that may be served: one whose path is strictly inside the
++ * uploads directory as written, and still inside it once symbolic links are resolved.
++ *
++ * The lexical check comes first and decides alone for anything outside the directory, so a path
++ * with `..` in it (encoded or not) never reaches the filesystem. Only a path inside the directory
++ * is resolved, and any failure to resolve it (missing, a dangling link, a link loop) means no.
++ */
++export async function isServableUpload(
++  root: string,
++  requestPath: string,
++  realpath: (target: string) => Promise<string> = target => fs.realpath(target),
++): Promise<boolean> {
++  let decoded: string
++  try {
++    decoded = decodeURIComponent(requestPath)
++  } catch {
++    return false
++  }
++  if (decoded.includes('\0')) return false
++
++  const resolvedRoot = path.resolve(root)
++  const requested = path.resolve(resolvedRoot, `.${path.sep}${decoded}`)
++  if (requested === resolvedRoot || !isInsideOrEqual(resolvedRoot, requested)) return false
++
++  try {
++    const [realRoot, realFile] = await Promise.all([realpath(resolvedRoot), realpath(requested)])
++    return isInsideOrEqual(realRoot, realFile)
++  } catch {
++    return false
++  }
++}
++
++/**
++ * The handler for the local uploads route. A request that isServableUpload refuses is passed
++ * straight on (`next()`), which is exactly what serve-static does for a file that is not there:
++ * the client gets the application's ordinary not-found response either way, so a refusal says
++ * nothing about what exists outside the directory or behind a link.
++ */
++export function localUploadsHandler(root: string, serve: UploadsHandler): UploadsHandler {
++  return async (req: { path: string }, res: unknown, next: (error?: unknown) => void) => {
++    if (await isServableUpload(root, req.path)) {
++      serve(req, res, next)
++    } else {
++      next()
++    }
++  }
++}
++
++/**
++ * Mounts the route that serves local uploads: serve-static with localUploadsStaticOptions, behind
++ * localUploadsHandler. `serveStatic` is `express.static`, passed in so this library does not
++ * choose the server's express instance.
++ */
++export function mountLocalUploads(
++  app: { use(path: string, handler: UploadsHandler): unknown },
++  serveStatic: (
++    root: string,
++    options: ReturnType<typeof localUploadsStaticOptions>,
++  ) => UploadsHandler,
++  uploadsPath: string,
++  route = '/uploads',
++): void {
++  const root = path.resolve(uploadsPath)
++  app.use(route, localUploadsHandler(root, serveStatic(root, localUploadsStaticOptions())))
++}
+diff --git a/libs/api/integrations/src/lib/storage/providers/cloud-storage-keys.spec.ts b/libs/api/integrations/src/lib/storage/providers/cloud-storage-keys.spec.ts
+new file mode 100644
+index 0000000..8686ac0
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/providers/cloud-storage-keys.spec.ts
+@@ -0,0 +1,150 @@
++import { ConfigService } from '@nestjs/config'
++import { v2 as cloudinary } from 'cloudinary'
++import { UnsafeStoragePathError } from '../storage-path'
++import { CloudinaryStorageService } from './cloudinary-storage.service'
++import { GcsStorageService } from './gcs-storage.service'
++import { ImageKitStorageService } from './imagekit-storage.service'
++import { S3StorageService } from './s3-storage.service'
++
++/**
++ * Each cloud provider builds its object key from the folder and file name it is given. These
++ * tests call the providers directly, without StorageService in front, with hostile values.
++ */
++const HOSTILE_FOLDERS = ['../other-tenant', 'org_avatars/../../x', '/abs', String.raw`a\b`, 'a b']
++const HOSTILE_FILENAME = String.raw`../../a/..\evil name?.#%.PNG`
++const SAFE_NAME = /^evil_name-[0-9a-f]{8}$/
++const body = Buffer.from('bytes')
++
++interface Harness {
++  name: string
++  /** Uploads and returns the key the provider sent to its SDK. */
++  upload(options: { folder?: string; filename: string }): Promise<string>
++  sdkCalls(): number
++}
++
++function s3(): Harness {
++  const service = new S3StorageService(
++    new ConfigService({
++      STORAGE_PROVIDER: 's3',
++      AWS_ACCESS_KEY_ID: 'test-access-key-id',
++      AWS_SECRET_ACCESS_KEY: 'test-secret-access-key',
++      AWS_S3_BUCKET: 'test-bucket',
++    }),
++  )
++  const send = jest.fn().mockResolvedValue({})
++  ;(service as any).s3Client.send = send
++  return {
++    name: 's3',
++    sdkCalls: () => send.mock.calls.length,
++    async upload(options) {
++      const result = await service.upload(body, { ...options, mimeType: 'image/png' })
++      expect(send.mock.calls[0][0].input.Key).toBe(result.providerFileId)
++      return result.providerFileId
++    },
++  }
++}
++
++function gcs(): Harness {
++  const service = new GcsStorageService(
++    new ConfigService({ STORAGE_PROVIDER: 'gcs', GCS_PROJECT_ID: 'p', GCS_BUCKET: 'b' }),
++  )
++  const save = jest.fn().mockResolvedValue(undefined)
++  const file = jest.fn().mockReturnValue({ save })
++  ;(service as any).bucket = { file }
++  return {
++    name: 'gcs',
++    sdkCalls: () => file.mock.calls.length,
++    async upload(options) {
++      const result = await service.upload(body, { ...options, mimeType: 'image/png' })
++      expect(file.mock.calls[0][0]).toBe(result.providerFileId)
++      return result.providerFileId
++    },
++  }
++}
++
++function imagekit(): Harness {
++  const service = new ImageKitStorageService(
++    new ConfigService({
++      STORAGE_PROVIDER: 'imagekit',
++      IMAGEKIT_PUBLIC_KEY: 'public',
++      IMAGEKIT_PRIVATE_KEY: 'private',
++      IMAGEKIT_URL_ENDPOINT: 'https://ik.example.test/id',
++    }),
++  )
++  const upload = jest.fn().mockResolvedValue({ fileId: 'id', url: 'u', size: 5 })
++  ;(service as any).imagekit.upload = upload
++  return {
++    name: 'imagekit',
++    sdkCalls: () => upload.mock.calls.length,
++    async upload(options) {
++      await service.upload(body, { ...options, mimeType: 'image/png' })
++      const sent = upload.mock.calls[0][0]
++      return sent.folder ? `${sent.folder}/${sent.fileName}` : sent.fileName
++    },
++  }
++}
++
++function cloudinaryHarness(): Harness {
++  const service = new CloudinaryStorageService(
++    new ConfigService({
++      STORAGE_PROVIDER: 'cloudinary',
++      CLOUDINARY_CLOUD_NAME: 'cloud',
++      CLOUDINARY_API_KEY: 'key',
++      CLOUDINARY_API_SECRET: 'secret',
++    }),
++  )
++  const uploadStream = jest.spyOn(cloudinary.uploader, 'upload_stream').mockImplementation(((
++    options: { public_id: string },
++    callback: any,
++  ) => ({
++    end: () =>
++      callback(undefined, {
++        public_id: options.public_id,
++        secure_url: 'https://res.example.test/x',
++        bytes: 5,
++      }),
++  })) as any)
++  return {
++    name: 'cloudinary',
++    sdkCalls: () => uploadStream.mock.calls.length,
++    async upload(options) {
++      const result = await service.upload(body, { ...options, mimeType: 'image/png' })
++      const sent = uploadStream.mock.calls[0][0] as unknown as { public_id: string }
++      expect(sent.public_id).toBe(result.providerFileId)
++      // Cloudinary keeps the extension out of the public id.
++      return `${result.providerFileId}.png`
++    },
++  }
++}
++
++describe.each([
++  ['s3', s3],
++  ['gcs', gcs],
++  ['imagekit', imagekit],
++  ['cloudinary', cloudinaryHarness],
++])('%s object keys', (_name, create) => {
++  afterEach(() => jest.restoreAllMocks())
++
++  it.each(HOSTILE_FOLDERS)('refuses the folder %j before calling the SDK', async folder => {
++    const harness = create()
++    await expect(harness.upload({ folder, filename: 'a.png' })).rejects.toThrow(
++      UnsafeStoragePathError,
++    )
++    expect(harness.sdkCalls()).toBe(0)
++  })
++
++  it('builds the key from the checked folder and a rebuilt file name', async () => {
++    const key = await create().upload({ folder: 'user_files/u1', filename: HOSTILE_FILENAME })
++    const [folderA, folderB, filename, ...rest] = key.split('/')
++    expect(rest).toEqual([])
++    expect([folderA, folderB]).toEqual(['user_files', 'u1'])
++    expect(filename.endsWith('.png')).toBe(true)
++    expect(filename.slice(0, -4)).toMatch(SAFE_NAME)
++  })
++
++  it('builds a key with no folder from the rebuilt file name alone', async () => {
++    const key = await create().upload({ filename: HOSTILE_FILENAME })
++    expect(key.endsWith('.png')).toBe(true)
++    expect(key.slice(0, -4)).toMatch(SAFE_NAME)
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts
+index 9784672..e91db80 100644
+--- a/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts
+@@ -2,8 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+ import { ConfigService } from '@nestjs/config'
+ import { v2 as cloudinary } from 'cloudinary'
+ import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
++import { safeStorageObjectParts } from '../storage-path'
+ import { v4 as uuidv4 } from 'uuid'
+-import * as path from 'node:path'
+ 
+ function toError(value: unknown, fallbackMessage: string): Error {
+   if (value instanceof Error) return value
+@@ -77,18 +77,18 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
+   }
+ 
+   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+-    const ext = path.extname(options.filename)
+-    const name = path.basename(options.filename, ext)
++    // The folder and file name become part of the object key, so neither is taken as given.
++    const { folder, stem: name, extension: ext } = safeStorageObjectParts(options)
+     const uniqueFilename = `${name}-${uuidv4().split('-')[0]}`
+ 
+     // Build public_id (path in Cloudinary)
+-    const publicId = options.folder ? `${options.folder}/${uniqueFilename}` : uniqueFilename
++    const publicId = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
+ 
+     return new Promise((resolve, reject) => {
+       const uploadStream = cloudinary.uploader.upload_stream(
+         {
+           public_id: publicId,
+-          folder: options.folder,
++          folder,
+           resource_type: this.getResourceType(options.mimeType),
+           type: options.isPublic ? 'upload' : 'authenticated',
+           context: {
+@@ -122,7 +122,7 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
+             filename: `${uniqueFilename}${ext}`,
+             mimeType: options.mimeType,
+             size: result.bytes,
+-            folder: options.folder,
++            folder,
+             width: result.width,
+             height: result.height,
+             metadata: {
+diff --git a/libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts
+index db74ec7..7c4c687 100644
+--- a/libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts
+@@ -2,8 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+ import { ConfigService } from '@nestjs/config'
+ import { Storage, Bucket } from '@google-cloud/storage'
+ import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
++import { safeStorageObjectParts } from '../storage-path'
+ import { v4 as uuidv4 } from 'uuid'
+-import * as path from 'node:path'
+ 
+ /**
+  * Google Cloud Storage Provider
+@@ -69,12 +69,12 @@ export class GcsStorageService implements IStorageService, OnModuleInit {
+   }
+ 
+   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+-    const ext = path.extname(options.filename)
+-    const name = path.basename(options.filename, ext)
++    // The folder and file name become part of the object key, so neither is taken as given.
++    const { folder, stem: name, extension: ext } = safeStorageObjectParts(options)
+     const uniqueFilename = `${name}-${uuidv4().split('-')[0]}${ext}`
+ 
+     // Build the GCS blob name (path in bucket)
+-    const blobName = options.folder ? `${options.folder}/${uniqueFilename}` : uniqueFilename
++    const blobName = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
+ 
+     const blob = this.bucket.file(blobName)
+ 
+@@ -107,7 +107,7 @@ export class GcsStorageService implements IStorageService, OnModuleInit {
+         filename: uniqueFilename,
+         mimeType: options.mimeType,
+         size: buffer.length,
+-        folder: options.folder,
++        folder,
+         width: options.width,
+         height: options.height,
+         metadata: options.metadata,
+diff --git a/libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts
+index d228653..0a1c7ea 100644
+--- a/libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts
+@@ -2,8 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+ import { ConfigService } from '@nestjs/config'
+ import ImageKit from 'imagekit'
+ import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
++import { safeStorageObjectParts } from '../storage-path'
+ import { v4 as uuidv4 } from 'uuid'
+-import * as path from 'node:path'
+ 
+ /**
+  * ImageKit Storage Provider
+@@ -68,15 +68,15 @@ export class ImageKitStorageService implements IStorageService, OnModuleInit {
+   }
+ 
+   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+-    const ext = path.extname(options.filename)
+-    const name = path.basename(options.filename, ext)
++    // The folder and file name become part of the object key, so neither is taken as given.
++    const { folder, stem: name, extension: ext } = safeStorageObjectParts(options)
+     const uniqueFilename = `${name}-${uuidv4().split('-')[0]}${ext}`
+ 
+     try {
+       const result = await this.imagekit.upload({
+         file: buffer,
+         fileName: uniqueFilename,
+-        folder: options.folder,
++        folder,
+         useUniqueFileName: false, // We already made it unique
+         isPrivateFile: !options.isPublic,
+         // Note: customMetadata and transformation are omitted
+@@ -94,7 +94,7 @@ export class ImageKitStorageService implements IStorageService, OnModuleInit {
+         filename: uniqueFilename,
+         mimeType: options.mimeType,
+         size: result.size,
+-        folder: options.folder,
++        folder,
+         width: result.width,
+         height: result.height,
+         metadata: {
+diff --git a/libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts b/libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts
+new file mode 100644
+index 0000000..b280050
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts
+@@ -0,0 +1,265 @@
++import { ConfigService } from '@nestjs/config'
++import type { PublicUrlService } from '@nestled-template/api/config'
++import * as fs from 'node:fs/promises'
++import * as os from 'node:os'
++import * as path from 'node:path'
++import { UnsafeStoragePathError } from '../storage-path'
++import { LocalStorageService } from './local-storage.service'
++
++// New files carry a full random UUID: the route that serves them has no access check.
++const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
++
++describe('LocalStorageService', () => {
++  let sandbox: string
++  let root: string
++  let service: LocalStorageService
++
++  const filesUnder = async (directory: string): Promise<string[]> =>
++    (await fs.readdir(directory, { recursive: true, withFileTypes: true }))
++      .filter(entry => entry.isFile())
++      .map(entry => entry.name)
++
++  beforeEach(async () => {
++    sandbox = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'local-storage-')))
++    root = path.join(sandbox, 'api', 'uploads')
++    service = new LocalStorageService(
++      new ConfigService({ LOCAL_STORAGE_PATH: root, STORAGE_PROVIDER: 'local' }),
++      { origin: () => 'https://api.example.test' } as unknown as PublicUrlService,
++    )
++    await service.onModuleInit()
++  })
++
++  afterEach(async () => {
++    await fs.rm(sandbox, { recursive: true, force: true })
++  })
++
++  describe('upload', () => {
++    it('writes inside the root and returns a relative id and URL', async () => {
++      const result = await service.upload(Buffer.from('bytes'), {
++        filename: 'photo.png',
++        mimeType: 'image/png',
++        folder: 'user_avatars/u1',
++      })
++
++      expect(result.providerFileId).toMatch(new RegExp(`^user_avatars/u1/photo-${UUID}\\.png$`))
++      expect(result.url).toBe(`https://api.example.test/uploads/${result.providerFileId}`)
++      expect(result.folder).toBe('user_avatars/u1')
++      expect(result.size).toBe(5)
++      expect(await fs.readFile(path.join(root, result.providerFileId), 'utf8')).toBe('bytes')
++    })
++
++    it('writes to the root when there is no folder', async () => {
++      const result = await service.upload(Buffer.from('x'), {
++        filename: 'a.png',
++        mimeType: 'image/png',
++      })
++      expect(result.providerFileId).toMatch(new RegExp(`^a-${UUID}\\.png$`))
++      expect(result.folder).toBeUndefined()
++    })
++
++    it.each(['../../web/build/client', '..', 'a/../../b', '/tmp/x', String.raw`..\x`, 'a\0b'])(
++      'refuses the folder %j and writes nothing anywhere',
++      async folder => {
++        await expect(
++          service.upload(Buffer.from('x'), { filename: 'x.html', mimeType: 'text/html', folder }),
++        ).rejects.toThrow(UnsafeStoragePathError)
++        expect(await filesUnder(sandbox)).toEqual([])
++        expect(await fs.readdir(sandbox)).toEqual(['api'])
++      },
++    )
++
++    it('never lets the file name carry a path or unsafe characters', async () => {
++      const result = await service.upload(Buffer.from('x'), {
++        filename: '../../../evil name.p/h.PNG',
++        mimeType: 'image/png',
++        folder: 'f',
++      })
++      expect(result.providerFileId).toMatch(new RegExp(`^f/h-${UUID}\\.png$`))
++      expect(await filesUnder(sandbox)).toEqual([result.filename])
++    })
++
++    describe('with a link inside the root that points out of it', () => {
++      let outside: string
++      beforeEach(async () => {
++        outside = path.join(sandbox, 'outside')
++        await fs.mkdir(outside)
++        await fs.symlink(outside, path.join(root, 'link'))
++      })
++
++      it.each(['link', 'link/newdir', 'link/newdir/deeper'])(
++        'refuses the folder %j and creates nothing outside the root',
++        async folder => {
++          await expect(
++            service.upload(Buffer.from('x'), { filename: 'a.png', mimeType: 'image/png', folder }),
++          ).rejects.toThrow(UnsafeStoragePathError)
++          expect(await fs.readdir(outside)).toEqual([])
++        },
++      )
++
++      it('still accepts a link that stays inside the root', async () => {
++        await fs.mkdir(path.join(root, 'real'))
++        await fs.symlink(path.join(root, 'real'), path.join(root, 'alias'))
++        const result = await service.upload(Buffer.from('x'), {
++          filename: 'a.png',
++          mimeType: 'image/png',
++          folder: 'alias/sub',
++        })
++        expect(await fs.readdir(path.join(root, 'real', 'sub'))).toEqual([result.filename])
++      })
++
++      it('refuses to delete, link or probe a file through the link', async () => {
++        await fs.writeFile(path.join(outside, 'victim.txt'), 'keep me')
++
++        await expect(service.delete('link/victim.txt')).rejects.toThrow(UnsafeStoragePathError)
++        await expect(service.getUrl('link/victim.txt')).rejects.toThrow(UnsafeStoragePathError)
++        await expect(service.getSignedUrl('link/victim.txt', 60)).rejects.toThrow(
++          UnsafeStoragePathError,
++        )
++        expect(await service.exists('link/victim.txt')).toBe(false)
++        expect(await fs.readFile(path.join(outside, 'victim.txt'), 'utf8')).toBe('keep me')
++      })
++
++      it('refuses to link or probe a file that is itself a link out, and deletes only the link', async () => {
++        const victim = path.join(outside, 'victim.txt')
++        await fs.writeFile(victim, 'keep me')
++        await fs.mkdir(path.join(root, 'f'))
++        await fs.symlink(victim, path.join(root, 'f', 'a.png'))
++
++        await expect(service.getUrl('f/a.png')).rejects.toThrow(UnsafeStoragePathError)
++        expect(await service.exists('f/a.png')).toBe(false)
++
++        await service.delete('f/a.png')
++        expect(await fs.readdir(path.join(root, 'f'))).toEqual([])
++        expect(await fs.readFile(victim, 'utf8')).toBe('keep me')
++      })
++    })
++
++    it.each([
++      ['a link loop', 'loop-a'],
++      ['a folder below a link loop', 'loop-a/sub'],
++      ['a dangling link', 'dangling'],
++      ['a folder below a dangling link', 'dangling/sub'],
++      ['a file where a folder should be', 'afile/sub'],
++    ])('refuses %s as a folder with a plain error, no errno text', async (_label, folder) => {
++      await fs.symlink(path.join(root, 'loop-b'), path.join(root, 'loop-a'))
++      await fs.symlink(path.join(root, 'loop-a'), path.join(root, 'loop-b'))
++      await fs.symlink(path.join(sandbox, 'gone'), path.join(root, 'dangling'))
++      await fs.writeFile(path.join(root, 'afile'), 'x')
++
++      const attempt = service.upload(Buffer.from('x'), {
++        filename: 'a.png',
++        mimeType: 'image/png',
++        folder,
++      })
++      await expect(attempt).rejects.toThrow(UnsafeStoragePathError)
++      await expect(attempt).rejects.not.toThrow(/ELOOP|ENOTDIR|EEXIST|ENOENT|\//)
++      await expect(fs.access(path.join(sandbox, 'gone'))).rejects.toThrow()
++    })
++
++    it('refuses to delete, link or probe through a link loop, with a plain error', async () => {
++      await fs.symlink(path.join(root, 'loop-b'), path.join(root, 'loop-a'))
++      await fs.symlink(path.join(root, 'loop-a'), path.join(root, 'loop-b'))
++
++      await expect(service.delete('loop-a/x.png')).rejects.toThrow('Storage path cannot be used')
++      await expect(service.getUrl('loop-a/x.png')).rejects.toThrow('Storage path cannot be used')
++      expect(await service.exists('loop-a/x.png')).toBe(false)
++    })
++
++    it('works when the storage directory itself is reached through a link', async () => {
++      const realRoot = path.join(sandbox, 'volume')
++      await fs.mkdir(realRoot)
++      const linkedRoot = path.join(sandbox, 'linked-uploads')
++      await fs.symlink(realRoot, linkedRoot)
++      const linked = new LocalStorageService(
++        new ConfigService({ LOCAL_STORAGE_PATH: linkedRoot, STORAGE_PROVIDER: 'local' }),
++        { origin: () => 'https://api.example.test' } as unknown as PublicUrlService,
++      )
++
++      const result = await linked.upload(Buffer.from('x'), {
++        filename: 'a.png',
++        mimeType: 'image/png',
++        folder: 'f',
++      })
++      expect(await linked.exists(result.providerFileId)).toBe(true)
++      await linked.delete(result.providerFileId)
++      expect(await linked.exists(result.providerFileId)).toBe(false)
++    })
++
++    it('creates the storage directory on first upload when it does not exist yet', async () => {
++      const fresh = new LocalStorageService(
++        new ConfigService({
++          LOCAL_STORAGE_PATH: path.join(sandbox, 'not', 'yet'),
++          STORAGE_PROVIDER: 's3',
++        }),
++        { origin: () => 'https://api.example.test' } as unknown as PublicUrlService,
++      )
++      expect(await fresh.exists('f/a.png')).toBe(false)
++      await expect(fresh.delete('f/a.png')).resolves.toBeUndefined()
++      const result = await fresh.upload(Buffer.from('x'), {
++        filename: 'a.png',
++        mimeType: 'image/png',
++        folder: 'f',
++      })
++      expect(await fresh.exists(result.providerFileId)).toBe(true)
++    })
++  })
++
++  describe('stored files', () => {
++    it('still reads, links and deletes a file stored under a folder uploads now refuse', async () => {
++      const legacyId = 'old folder/sub.dir/my file (1).html'
++      await fs.mkdir(path.join(root, 'old folder', 'sub.dir'), { recursive: true })
++      await fs.writeFile(path.join(root, legacyId), 'legacy')
++
++      expect(await service.exists(legacyId)).toBe(true)
++      expect(await service.getUrl(legacyId)).toBe(`https://api.example.test/uploads/${legacyId}`)
++      expect(await service.getSignedUrl(legacyId, 60)).toBe(
++        `https://api.example.test/uploads/${legacyId}`,
++      )
++
++      await service.delete(legacyId)
++      expect(await service.exists(legacyId)).toBe(false)
++    })
++
++    it('delete ignores a file that is already gone', async () => {
++      await expect(service.delete('missing/file.png')).resolves.toBeUndefined()
++    })
++
++    it('delete reports a failure other than a missing file', async () => {
++      await fs.mkdir(path.join(root, 'a-directory'))
++      await expect(service.delete('a-directory')).rejects.toThrow()
++    })
++
++    it.each(['../../victim.txt', '../victim.txt', 'a/../../../victim.txt'])(
++      'refuses to delete, link or probe %j outside the root',
++      async id => {
++        const victim = path.resolve(root, id)
++        await fs.mkdir(path.dirname(victim), { recursive: true })
++        await fs.writeFile(victim, 'keep me')
++
++        await expect(service.delete(id)).rejects.toThrow(UnsafeStoragePathError)
++        await expect(service.getUrl(id)).rejects.toThrow(UnsafeStoragePathError)
++        await expect(service.getSignedUrl(id, 60)).rejects.toThrow(UnsafeStoragePathError)
++        expect(await service.exists(id)).toBe(false)
++        expect(await fs.readFile(victim, 'utf8')).toBe('keep me')
++      },
++    )
++
++    it('refuses an absolute id', async () => {
++      const victim = path.join(sandbox, 'victim.txt')
++      await fs.writeFile(victim, 'keep me')
++      await expect(service.delete(victim)).rejects.toThrow(UnsafeStoragePathError)
++      expect(await fs.readFile(victim, 'utf8')).toBe('keep me')
++    })
++  })
++
++  it('does not create the directory when another provider is active', async () => {
++    const other = path.join(sandbox, 'unused')
++    const inactive = new LocalStorageService(
++      new ConfigService({ LOCAL_STORAGE_PATH: other, STORAGE_PROVIDER: 's3' }),
++      { origin: () => 'https://api.example.test' } as unknown as PublicUrlService,
++    )
++    await inactive.onModuleInit()
++    await expect(fs.access(other)).rejects.toThrow()
++    expect(inactive.getProviderName()).toBe('local')
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/providers/local-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/local-storage.service.ts
+index de39558..872f06d 100644
+--- a/libs/api/integrations/src/lib/storage/providers/local-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/local-storage.service.ts
+@@ -2,10 +2,29 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+ import { ConfigService } from '@nestjs/config'
+ import { PublicUrlService } from '@nestled-template/api/config'
+ import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
++import {
++  isInsideOrEqual,
++  resolveInsideStorageRoot,
++  safeStorageObjectParts,
++  UnsafeStoragePathError,
++} from '../storage-path'
+ import * as fs from 'node:fs/promises'
+ import * as path from 'node:path'
+ import { v4 as uuidv4 } from 'uuid'
+ 
++function isMissing(error: unknown): boolean {
++  return (
++    typeof error === 'object' &&
++    error !== null &&
++    'code' in error &&
++    (error.code === 'ENOENT' || error.code === 'ENOTDIR')
++  )
++}
++
++function unusablePath(): UnsafeStoragePathError {
++  return new UnsafeStoragePathError('Storage path cannot be used')
++}
++
+ /**
+  * ⚠️ WARNING: FOR DEVELOPMENT ONLY
+  * Files will be lost on deployment restart (Heroku, Railway, Docker, etc.)
+@@ -51,20 +70,73 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
+     }
+   }
+ 
+-  async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+-    let fullPath = this.storagePath
+-    if (options.folder) {
+-      fullPath = path.join(fullPath, options.folder)
+-      await this.ensureDirectory(fullPath)
++  /**
++   * The absolute path of a stored file, refused unless it is inside the storage root. Containment
++   * only: a file stored under a folder that today's upload rules would not accept is still
++   * readable and deletable, as long as it never leaves the root.
++   */
++  private resolveStoredPath(providerFileId: string): string {
++    return resolveInsideStorageRoot(this.storagePath, providerFileId)
++  }
++
++  /**
++   * Refuses a path that leaves the storage root through a symbolic link. `target` is already
++   * inside the root as written; this resolves links in the deepest part of it that exists and
++   * checks the result is still inside the root's real path. The part that does not exist yet has
++   * no links to follow.
++   */
++  private async assertNoLinkOutOfRoot(target: string): Promise<void> {
++    const root = path.resolve(this.storagePath)
++    let realRoot: string
++    try {
++      realRoot = await fs.realpath(root)
++    } catch (error) {
++      if (isMissing(error)) return // no root yet, so nothing under it either
++      throw error
+     }
+ 
+-    const ext = path.extname(options.filename)
+-    const name = path.basename(options.filename, ext)
+-    const uniqueFilename = `${name}-${uuidv4().split('-')[0]}${ext}`
+-    const filePath = path.join(fullPath, uniqueFilename)
+-    const relativeFilePath = options.folder ? `${options.folder}/${uniqueFilename}` : uniqueFilename
++    let current = target
++    while (current !== root && isInsideOrEqual(root, current)) {
++      let real: string
++      try {
++        real = await fs.realpath(current)
++      } catch (error) {
++        // Anything but "not there yet" (a link loop, say) is a path that cannot be used.
++        if (!isMissing(error)) throw unusablePath()
++        current = path.dirname(current)
++        continue
++      }
++      if (!isInsideOrEqual(realRoot, real)) {
++        throw new UnsafeStoragePathError('Storage path leaves the storage root through a link')
++      }
++      return
++    }
++  }
++
++  async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
++    // The folder and file name become a filesystem path, so neither is taken as given, whoever
++    // the caller is: the folder must pass the allowlist and the name is rebuilt from safe parts.
++    // The files are served without an access check, so the name carries a full random UUID.
++    const { folder, stem, extension } = safeStorageObjectParts(options)
++    const uniqueFilename = `${stem}-${uuidv4()}${extension}`
++    const relativeFilePath = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
++    const filePath = this.resolveStoredPath(relativeFilePath)
+ 
+-    await fs.writeFile(filePath, buffer)
++    // Checked before anything is created (a link among the existing folders must not get a
++    // directory made outside the root) and again once the directory exists.
++    const directory = path.dirname(filePath)
++    await fs.mkdir(this.storagePath, { recursive: true })
++    await this.assertNoLinkOutOfRoot(directory)
++    try {
++      await fs.mkdir(directory, { recursive: true })
++    } catch {
++      // A dangling link or a file where a folder should be: no errno text for the caller.
++      throw unusablePath()
++    }
++    await this.assertNoLinkOutOfRoot(directory)
++
++    // `wx` never follows or replaces an existing entry at the destination.
++    await fs.writeFile(filePath, buffer, { flag: 'wx' })
+     const stats = await fs.stat(filePath)
+ 
+     return {
+@@ -76,7 +148,7 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
+       filename: uniqueFilename,
+       mimeType: options.mimeType,
+       size: stats.size,
+-      folder: options.folder,
++      folder,
+       width: options.width,
+       height: options.height,
+       metadata: options.metadata,
+@@ -84,18 +156,19 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
+   }
+ 
+   async delete(providerFileId: string): Promise<void> {
+-    const filePath = path.join(this.storagePath, providerFileId)
++    const filePath = this.resolveStoredPath(providerFileId)
++    // The parent only: unlink removes a link itself, never what it points to.
++    await this.assertNoLinkOutOfRoot(path.dirname(filePath))
+     try {
+       await fs.unlink(filePath)
+     } catch (error) {
+       // Ignore ENOENT (file not found) errors, throw others
+-      if (error && typeof error === 'object' && 'code' in error && error.code !== 'ENOENT') {
+-        throw error
+-      }
++      if (!isMissing(error)) throw error
+     }
+   }
+ 
+   async getUrl(providerFileId: string): Promise<string> {
++    await this.assertNoLinkOutOfRoot(this.resolveStoredPath(providerFileId))
+     return `${this.baseUrl}/uploads/${providerFileId}`
+   }
+ 
+@@ -105,7 +178,9 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
+ 
+   async exists(providerFileId: string): Promise<boolean> {
+     try {
+-      await fs.access(path.join(this.storagePath, providerFileId))
++      const filePath = this.resolveStoredPath(providerFileId)
++      await this.assertNoLinkOutOfRoot(filePath)
++      await fs.access(filePath)
+       return true
+     } catch {
+       return false
+diff --git a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+index 49009fc..94209a8 100644
+--- a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+@@ -9,8 +9,8 @@ import {
+ } from '@aws-sdk/client-s3'
+ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+ import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
++import { safeStorageObjectParts } from '../storage-path'
+ import { v4 as uuidv4 } from 'uuid'
+-import * as path from 'node:path'
+ 
+ /**
+  * AWS S3 Storage Provider
+@@ -83,12 +83,12 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+   }
+ 
+   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+-    const ext = path.extname(options.filename)
+-    const name = path.basename(options.filename, ext)
++    // The folder and file name become part of the object key, so neither is taken as given.
++    const { folder, stem: name, extension: ext } = safeStorageObjectParts(options)
+     const uniqueFilename = `${name}-${uuidv4().split('-')[0]}${ext}`
+ 
+     // Build the S3 key (path in bucket)
+-    const key = options.folder ? `${options.folder}/${uniqueFilename}` : uniqueFilename
++    const key = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
+ 
+     const command = new PutObjectCommand({
+       Bucket: this.bucket,
+@@ -119,7 +119,7 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+       filename: uniqueFilename,
+       mimeType: options.mimeType,
+       size: buffer.length,
+-      folder: options.folder,
++      folder,
+       width: options.width,
+       height: options.height,
+       metadata: options.metadata,
+diff --git a/libs/api/integrations/src/lib/storage/storage-path.spec.ts b/libs/api/integrations/src/lib/storage/storage-path.spec.ts
+new file mode 100644
+index 0000000..0dd408e
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/storage-path.spec.ts
+@@ -0,0 +1,169 @@
++import * as path from 'node:path'
++import {
++  assertSafeStorageFolder,
++  isInsideOrEqual,
++  safeStorageObjectParts,
++  resolveInsideStorageRoot,
++  safeStorageFileExtension,
++  safeStorageFilenameStem,
++  UnsafeStoragePathError,
++} from './storage-path'
++
++describe('assertSafeStorageFolder', () => {
++  it.each(['avatars', 'user_avatars/3f2b-1c', 'a/b/c/d/e/f/g/h', 'A-1_b'])('accepts %j', folder => {
++    expect(assertSafeStorageFolder(folder)).toBe(folder)
++  })
++
++  it.each([undefined, null, ''])('treats %j as no folder', folder => {
++    expect(assertSafeStorageFolder(folder)).toBeUndefined()
++  })
++
++  it.each([
++    '..',
++    '../x',
++    'a/../b',
++    'a/./b',
++    '.',
++    '/abs',
++    'a/',
++    'a//b',
++    String.raw`a\b`,
++    String.raw`..\..\x`,
++    'C:/x',
++    'a\0',
++    'a b',
++    'a.b',
++    '%2e%2e/x',
++    'a\n',
++    'x'.repeat(65),
++    'a/b/c/d/e/f/g/h/i',
++    `${'a/'.repeat(130)}a`,
++  ])('refuses %j', folder => {
++    expect(() => assertSafeStorageFolder(folder)).toThrow(UnsafeStoragePathError)
++  })
++
++  it('refuses a value that is not a string', () => {
++    expect(() => assertSafeStorageFolder(['a'] as unknown as string)).toThrow(
++      UnsafeStoragePathError,
++    )
++  })
++
++  it('applies a lower segment limit when given one', () => {
++    expect(assertSafeStorageFolder('a/b', { maxSegments: 2 })).toBe('a/b')
++    expect(() => assertSafeStorageFolder('a/b/c', { maxSegments: 2 })).toThrow(
++      UnsafeStoragePathError,
++    )
++  })
++
++  it('applies a lower length limit when given one', () => {
++    expect(assertSafeStorageFolder('abcd/efgh', { maxLength: 9 })).toBe('abcd/efgh')
++    expect(() => assertSafeStorageFolder('abcd/efghi', { maxLength: 9 })).toThrow(
++      UnsafeStoragePathError,
++    )
++  })
++
++  it('accepts eight full-length segments only when they fit the total length', () => {
++    const segment = 'x'.repeat(64)
++    expect(assertSafeStorageFolder([segment, segment, segment].join('/'))).toBeDefined()
++    expect(() => assertSafeStorageFolder([segment, segment, segment, segment].join('/'))).toThrow(
++      'Folder is too long',
++    )
++  })
++})
++
++describe('safeStorageFilenameStem', () => {
++  it.each([
++    ['photo.png', 'photo'],
++    ['my photo (1).final.JPG', 'my_photo_1_final'],
++    ['../../etc/passwd', 'passwd'],
++    [String.raw`C:\Users\me\x.png`, 'x'],
++    ['.htaccess', 'htaccess'],
++    ['...', 'file'],
++    ['', 'file'],
++    [null, 'file'],
++    ['a\0b.png', 'a_b'],
++  ])('%j -> %j', (filename, stem) => {
++    expect(safeStorageFilenameStem(filename)).toBe(stem)
++  })
++
++  it('bounds the length', () => {
++    expect(safeStorageFilenameStem(`${'x'.repeat(500)}.png`)).toHaveLength(80)
++  })
++})
++
++describe('safeStorageFileExtension', () => {
++  it.each([
++    ['photo.PNG', '.png'],
++    ['a.tar.gz', '.gz'],
++    ['noext', ''],
++    ['.hidden', ''],
++    ['a.p/ng', ''],
++    ['a.ph p', ''],
++    ['a.toolongextension', ''],
++    [undefined, ''],
++  ])('%j -> %j', (filename, extension) => {
++    expect(safeStorageFileExtension(filename)).toBe(extension)
++  })
++})
++
++describe('resolveInsideStorageRoot', () => {
++  const root = path.resolve('/srv/uploads')
++
++  it('resolves a path inside the root', () => {
++    expect(resolveInsideStorageRoot(root, 'a/b.png')).toBe(path.join(root, 'a', 'b.png'))
++  })
++
++  it('accepts a legacy path with characters the upload allowlist refuses', () => {
++    expect(resolveInsideStorageRoot(root, 'old folder/my.file (1).png')).toBe(
++      path.join(root, 'old folder', 'my.file (1).png'),
++    )
++  })
++
++  it('accepts dot segments that stay inside the root', () => {
++    expect(resolveInsideStorageRoot(root, 'a/../b.png')).toBe(path.join(root, 'b.png'))
++  })
++
++  it.each(['../x', '..', 'a/../../x', '/etc/passwd', '.', 'a/..', '', 'a\0b'])(
++    'refuses %j',
++    relativePath => {
++      expect(() => resolveInsideStorageRoot(root, relativePath)).toThrow(UnsafeStoragePathError)
++    },
++  )
++
++  it('refuses a sibling directory that shares the root as a name prefix', () => {
++    expect(() => resolveInsideStorageRoot(root, '../uploads-other/x')).toThrow(
++      UnsafeStoragePathError,
++    )
++  })
++})
++
++describe('safeStorageObjectParts', () => {
++  it('returns the checked folder and a name with no path syntax', () => {
++    expect(safeStorageObjectParts({ folder: 'a/b', filename: String.raw`..\../x y.PNG` })).toEqual({
++      folder: 'a/b',
++      stem: 'x_y',
++      extension: '.png',
++    })
++    expect(safeStorageObjectParts({ filename: 'a.png' }).folder).toBeUndefined()
++  })
++
++  it('refuses an unsafe folder', () => {
++    expect(() => safeStorageObjectParts({ folder: '../x', filename: 'a.png' })).toThrow(
++      UnsafeStoragePathError,
++    )
++  })
++})
++
++describe('isInsideOrEqual', () => {
++  const root = path.resolve('/srv/uploads')
++
++  it.each([
++    [root, true],
++    [path.join(root, 'a', 'b'), true],
++    [path.resolve('/srv'), false],
++    [path.resolve('/srv/uploads-other'), false],
++    [path.resolve('/etc/passwd'), false],
++  ])('%j -> %j', (candidate, expected) => {
++    expect(isInsideOrEqual(root, candidate)).toBe(expected)
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/storage-path.ts b/libs/api/integrations/src/lib/storage/storage-path.ts
+new file mode 100644
+index 0000000..27b7062
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/storage-path.ts
+@@ -0,0 +1,172 @@
++import * as path from 'node:path'
++
++/**
++ * Where an upload may land.
++ *
++ * A storage folder or file name that reaches a provider becomes part of a filesystem path (local)
++ * or an object key (S3, GCS, Cloudinary, ImageKit). Nothing a caller supplies may therefore carry
++ * path syntax: these helpers accept a strict allowlist and refuse everything else.
++ */
++export class UnsafeStoragePathError extends Error {
++  constructor(message: string) {
++    super(message)
++    this.name = 'UnsafeStoragePathError'
++  }
++}
++
++export const STORAGE_FOLDER_MAX_LENGTH = 255
++export const STORAGE_FOLDER_MAX_SEGMENTS = 8
++export const STORAGE_FOLDER_SEGMENT_MAX_LENGTH = 64
++export const STORAGE_FILENAME_STEM_MAX_LENGTH = 80
++
++// One folder segment: letters, digits, underscore and hyphen. No dot, so `.` and `..` cannot be
++// spelled; no slash, backslash, NUL, whitespace or percent sign either.
++const FOLDER_SEGMENT = /^[A-Za-z0-9_-]{1,64}$/
++const FILE_EXTENSION = /^[A-Za-z0-9]{1,10}$/
++
++function hasControlCharacter(value: string): boolean {
++  for (const char of value) {
++    const code = char.codePointAt(0) ?? 0
++    if (code < 0x20 || code === 0x7f) return true
++  }
++  return false
++}
++
++export interface StorageFolderLimits {
++  /** Most segments the folder may have. Default STORAGE_FOLDER_MAX_SEGMENTS. */
++  maxSegments?: number
++  /** Most characters the whole folder may have. Default STORAGE_FOLDER_MAX_LENGTH. */
++  maxLength?: number
++}
++
++/**
++ * Returns the folder when it is a relative path of allowlisted segments (each one to 64 letters,
++ * digits, underscores or hyphens) joined by `/`, within the limits, and undefined for an absent or
++ * empty one. Throws UnsafeStoragePathError for anything else: `..`, a leading or trailing slash, a
++ * backslash, a NUL, an over-long value.
++ */
++export function assertSafeStorageFolder(
++  folder: string | null | undefined,
++  limits: StorageFolderLimits = {},
++): string | undefined {
++  const maxSegments = limits.maxSegments ?? STORAGE_FOLDER_MAX_SEGMENTS
++  const maxLength = limits.maxLength ?? STORAGE_FOLDER_MAX_LENGTH
++
++  if (folder === null || folder === undefined || folder === '') return undefined
++  if (typeof folder !== 'string') {
++    throw new UnsafeStoragePathError('Folder must be a string')
++  }
++  if (folder.length > maxLength) {
++    throw new UnsafeStoragePathError('Folder is too long')
++  }
++
++  const segments = folder.split('/')
++  if (segments.length > maxSegments) {
++    throw new UnsafeStoragePathError('Folder is nested too deeply')
++  }
++  if (!segments.every(segment => FOLDER_SEGMENT.test(segment))) {
++    throw new UnsafeStoragePathError(
++      'Folder may only contain letters, digits, underscores and hyphens, in segments of at most 64 characters separated by "/"',
++    )
++  }
++
++  return folder
++}
++
++/**
++ * The stem (name without extension) of a client-supplied file name, reduced to letters, digits,
++ * underscores and hyphens. Directory parts (either slash) are dropped, every other character
++ * becomes an underscore, and an empty result is `file`.
++ */
++export function safeStorageFilenameStem(filename: string | null | undefined): string {
++  const lastSegment =
++    String(filename ?? '')
++      .split(/[/\\]/)
++      .pop() ?? ''
++  const dot = lastSegment.lastIndexOf('.')
++  const rawStem = dot > 0 ? lastSegment.slice(0, dot) : lastSegment
++  const replaced = rawStem
++    .replaceAll(/[^A-Za-z0-9_-]+/g, '_')
++    .slice(0, STORAGE_FILENAME_STEM_MAX_LENGTH)
++
++  let start = 0
++  let end = replaced.length
++  while (start < end && replaced[start] === '_') start++
++  while (end > start && replaced[end - 1] === '_') end--
++
++  return replaced.slice(start, end) || 'file'
++}
++
++/**
++ * The extension of a file name, lower-cased and with its dot, when it is one to ten letters or
++ * digits; an empty string otherwise.
++ */
++export function safeStorageFileExtension(filename: string | null | undefined): string {
++  const lastSegment =
++    String(filename ?? '')
++      .split(/[/\\]/)
++      .pop() ?? ''
++  const dot = lastSegment.lastIndexOf('.')
++  if (dot <= 0) return ''
++  const extension = lastSegment.slice(dot + 1)
++
++  return FILE_EXTENSION.test(extension) ? `.${extension.toLowerCase()}` : ''
++}
++
++/**
++ * The parts of an object name every provider builds its key from: the folder after the allowlist,
++ * and a stem and extension that cannot carry path syntax. Providers call this themselves, so a key
++ * is safe whoever calls the provider.
++ */
++export function safeStorageObjectParts(options: { folder?: string | null; filename: string }): {
++  folder: string | undefined
++  stem: string
++  extension: string
++} {
++  return {
++    folder: assertSafeStorageFolder(options.folder),
++    stem: safeStorageFilenameStem(options.filename),
++    extension: safeStorageFileExtension(options.filename),
++  }
++}
++
++/** True when `candidate` is `root` or a path below it. Both must already be absolute. */
++export function isInsideOrEqual(root: string, candidate: string): boolean {
++  const relative = path.relative(root, candidate)
++  return (
++    relative === '' ||
++    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
++  )
++}
++
++/**
++ * Resolves `relativePath` under `root` and returns the absolute path, or throws
++ * UnsafeStoragePathError when the result is the root itself or anywhere outside it.
++ *
++ * This is containment only, not the folder allowlist: it is what read, delete and URL lookups
++ * use, so a file stored before the allowlist existed stays reachable as long as it is inside the
++ * root.
++ */
++export function resolveInsideStorageRoot(root: string, relativePath: string): string {
++  if (typeof relativePath !== 'string' || relativePath === '') {
++    throw new UnsafeStoragePathError('Storage path is empty')
++  }
++  if (hasControlCharacter(relativePath)) {
++    throw new UnsafeStoragePathError('Storage path contains a control character')
++  }
++
++  const resolvedRoot = path.resolve(root)
++  const resolved = path.resolve(resolvedRoot, relativePath)
++  const relative = path.relative(resolvedRoot, resolved)
++
++  if (
++    relative === '' ||
++    relative === '..' ||
++    relative.startsWith(`..${path.sep}`) ||
++    path.isAbsolute(relative)
++  ) {
++    throw new UnsafeStoragePathError('Storage path is outside the storage root')
++  }
++
++  return resolved
++}
+diff --git a/libs/api/prisma/src/lib/schemas/schema.prisma b/libs/api/prisma/src/lib/schemas/schema.prisma
+index 1190058..bcd7bd0 100644
+--- a/libs/api/prisma/src/lib/schemas/schema.prisma
++++ b/libs/api/prisma/src/lib/schemas/schema.prisma
+@@ -204,7 +204,12 @@ model Invite {
+   updatedAt      DateTime     @updatedAt
+   expiresAt      DateTime
+   email          String
+-  token          String       @unique
++  // The bearer secret in the mailed invitation link. Never returned by the API, and not a field of
++  // any API input: the invitation flow sets it, and the database default gives a row written by
++  // anything else (the generic admin create) a random one nobody was shown. The default is spelled
++  // the way Postgres stores it; any other spelling makes `prisma migrate dev` see a change each time.
++  /// @graphqlOmit
++  token          String       @unique @default(dbgenerated("replace(((gen_random_uuid())::text || (gen_random_uuid())::text), '-'::text, ''::text)"))
+   inviterId      String
+   inviter        User         @relation("Invite_sentBy_User", fields: [inviterId], references: [id])
+   organizationId String
+@@ -463,8 +468,12 @@ model StoredFile {
+   createdAt DateTime @default(now())
+   updatedAt DateTime @updatedAt
+ 
+-  // Storage info
++  // Storage info. Where a file lives is written only by the storage plugin's upload: a row that
++  // names another provider or key would point the plugin's delete and signed-URL paths at an
++  // object the row's owner never uploaded.
++  /// @crudReadOnly
+   provider       StorageProvider
++  /// @crudReadOnly
+   providerFileId String // Provider-specific ID/key
+   folder         String?
+ 
+@@ -475,7 +484,9 @@ model StoredFile {
+   size         Int
+ 
+   // URLs
++  /// @crudReadOnly
+   url       String
++  /// @crudReadOnly
+   publicUrl String?
+ 
+   // Image metadata (if applicable)
+@@ -548,6 +559,10 @@ model User {
+   // The id of the one "keep my account" link that is still unused. Cleared when it is followed.
+   /// @graphqlOmit
+   keepAccountTokenId            String?
++  // When an admin last cleared the account's second-factor attempt limits (unlockAccount). The
++  // limits are keyed by it, so a new value starts clean counts.
++  /// @graphqlOmit
++  twoFactorLimitsResetAt        DateTime?
+   emails                        Email[]                  @relation("Email_belongsTo_User")
+   links                         Link[]                   @relation("Link_belongsTo_User")
+   phoneNumbers                  PhoneNumber[]            @relation("PhoneNumber_belongsTo_User")
+diff --git a/libs/shared/sdk/src/generated/graphql.ts b/libs/shared/sdk/src/generated/graphql.ts
+index 59fdbb1..c3004e7 100644
+--- a/libs/shared/sdk/src/generated/graphql.ts
++++ b/libs/shared/sdk/src/generated/graphql.ts
+@@ -32,6 +32,13 @@ export type AcceptInvitationInput = {
+   token: Scalars['String']['input']
+ }
+ 
++export type AccountConfirmationInput = {
++  /** The current password. Required for an account that has one. */
++  currentPassword?: InputMaybe<Scalars['String']['input']>
++  /** The code from requestAccountConfirmationCode. Required for an account with no password. */
++  emailCode?: InputMaybe<Scalars['String']['input']>
++}
++
+ export type AddOrganizationMemberInput = {
+   organizationId: Scalars['String']['input']
+   roleId: Scalars['String']['input']
+@@ -271,10 +278,11 @@ export type AdminUserDetails = {
+   deactivatedAt?: Maybe<Scalars['DateTime']['output']>
+   displayName?: Maybe<Scalars['String']['output']>
+   emailValidated: Scalars['Boolean']['output']
+-  emailVerificationPending: Scalars['Boolean']['output']
++  emailVerificationPending?: Maybe<Scalars['Boolean']['output']>
+   emails?: Maybe<Array<Email>>
+   failedLoginCount: Scalars['Int']['output']
+   firstName?: Maybe<Scalars['String']['output']>
++  hasPassword?: Maybe<Scalars['Boolean']['output']>
+   id: Scalars['String']['output']
+   images?: Maybe<Array<StoredFile>>
+   invitesSent?: Maybe<Array<Invite>>
+@@ -445,6 +453,10 @@ export type CancelInvitationInput = {
+ }
+ 
+ export type ChangeEmailInput = {
++  /** The current password. Required for an account that has one. */
++  currentPassword?: InputMaybe<Scalars['String']['input']>
++  /** The code from requestAccountConfirmationCode. Required for an account with no password. */
++  emailCode?: InputMaybe<Scalars['String']['input']>
+   newEmail: Scalars['String']['input']
+ }
+ 
+@@ -658,7 +670,6 @@ export type CreateInviteInput = {
+   organizationId: Scalars['String']['input']
+   roleId?: InputMaybe<Scalars['String']['input']>
+   status?: InputMaybe<InviteStatus>
+-  token: Scalars['String']['input']
+   updatedAt?: InputMaybe<Scalars['DateTime']['input']>
+ }
+ 
+@@ -805,12 +816,8 @@ export type CreateStoredFileInput = {
+   organizationId?: InputMaybe<Scalars['String']['input']>
+   organizationLogoId?: InputMaybe<Scalars['String']['input']>
+   originalName: Scalars['String']['input']
+-  provider: StorageProvider
+-  providerFileId: Scalars['String']['input']
+-  publicUrl?: InputMaybe<Scalars['String']['input']>
+   size: Scalars['Int']['input']
+   updatedAt?: InputMaybe<Scalars['DateTime']['input']>
+-  url: Scalars['String']['input']
+   userAvatarId?: InputMaybe<Scalars['String']['input']>
+   userId?: InputMaybe<Scalars['String']['input']>
+   width?: InputMaybe<Scalars['Int']['input']>
+@@ -911,7 +918,10 @@ export type DeleteOrganizationRoleInput = {
+ }
+ 
+ export type Disable2FaInput = {
+-  password: Scalars['String']['input']
++  /** The code from requestAccountConfirmationCode. Required for an account with no password. */
++  emailCode?: InputMaybe<Scalars['String']['input']>
++  /** The current password. Required for an account that has one. */
++  password?: InputMaybe<Scalars['String']['input']>
+ }
+ 
+ export type Email = {
+@@ -1101,7 +1111,6 @@ export type Invite = {
+   role?: Maybe<Role>
+   roleId?: Maybe<Scalars['String']['output']>
+   status: InviteStatus
+-  token: Scalars['String']['output']
+   updatedAt: Scalars['DateTime']['output']
+ }
+ 
+@@ -1120,7 +1129,6 @@ export type InviteFilterInput = {
+   role?: InputMaybe<RoleRelationFilterInput>
+   roleId?: InputMaybe<StringFilterInput>
+   status?: InputMaybe<InviteStatusFilterInput>
+-  token?: InputMaybe<StringFilterInput>
+   updatedAt?: InputMaybe<DateTimeFilterInput>
+ }
+ 
+@@ -1139,7 +1147,6 @@ export type InviteFilterInput2 = {
+   role?: InputMaybe<RoleRelationFilterInput2>
+   roleId?: InputMaybe<StringFilterInput>
+   status?: InputMaybe<InviteStatusFilterInput>
+-  token?: InputMaybe<StringFilterInput>
+   updatedAt?: InputMaybe<DateTimeFilterInput>
+ }
+ 
+@@ -1152,7 +1159,6 @@ export type InviteFilterInput3 = {
+   organizationId?: InputMaybe<StringFilterInput>
+   roleId?: InputMaybe<StringFilterInput>
+   status?: InputMaybe<InviteStatusFilterInput>
+-  token?: InputMaybe<StringFilterInput>
+   updatedAt?: InputMaybe<DateTimeFilterInput>
+ }
+ 
+@@ -1356,7 +1362,6 @@ export type ListInviteInput = {
+   skip?: InputMaybe<Scalars['Float']['input']>
+   status?: InputMaybe<InviteStatus>
+   take?: InputMaybe<Scalars['Float']['input']>
+-  token?: InputMaybe<Scalars['String']['input']>
+   updatedAt?: InputMaybe<Scalars['DateTime']['input']>
+ }
+ 
+@@ -1809,6 +1814,7 @@ export type Mutation = {
+   createLoginAttempt?: Maybe<LoginAttempt>
+   createOAuthAccount?: Maybe<OAuthAccount>
+   createOrganization?: Maybe<Organization>
++  /** Creates the invitation and mails its link. Returns the invitation id, never the token. */
+   createOrganizationInvitation: Scalars['String']['output']
+   createOrganizationMember?: Maybe<OrganizationMember>
+   createPermission?: Maybe<Permission>
+@@ -1867,6 +1873,7 @@ export type Mutation = {
+   removeOrganizationLogo: Scalars['Boolean']['output']
+   removeOrganizationMember: Scalars['Boolean']['output']
+   removeUserAvatar: Scalars['Boolean']['output']
++  requestAccountConfirmationCode: Scalars['Boolean']['output']
+   resendMyVerificationEmail: Scalars['Boolean']['output']
+   resendOrganizationInvitation: Scalars['Boolean']['output']
+   resendVerificationEmail: Scalars['Boolean']['output']
+@@ -1934,6 +1941,7 @@ export type MutationAcceptOrganizationInvitationArgs = {
+ }
+ 
+ export type MutationAddOrganizationMemberArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: AddOrganizationMemberInput
+ }
+ 
+@@ -2020,6 +2028,7 @@ export type MutationCreateOrganizationArgs = {
+ }
+ 
+ export type MutationCreateOrganizationInvitationArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: CreateInvitationInput
+ }
+ 
+@@ -2163,6 +2172,10 @@ export type MutationDeleteUserArgs = {
+   userId: Scalars['String']['input']
+ }
+ 
++export type MutationDeleteUserAccountArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
++}
++
+ export type MutationDeleteUserPreferenceArgs = {
+   userPreferenceId: Scalars['String']['input']
+ }
+@@ -2184,6 +2197,7 @@ export type MutationForgotPasswordArgs = {
+ }
+ 
+ export type MutationGenerateApiTokenArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: GenerateApiTokenInput
+ }
+ 
+@@ -2196,6 +2210,7 @@ export type MutationKeepAccountArgs = {
+ }
+ 
+ export type MutationLinkOAuthAccountArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: LinkOAuthInput
+ }
+ 
+@@ -2204,6 +2219,7 @@ export type MutationLoginArgs = {
+ }
+ 
+ export type MutationMintAdminDataTokenArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: MintAdminDataTokenInput
+ }
+ 
+@@ -2224,6 +2240,7 @@ export type MutationRemoveOrganizationMemberArgs = {
+ }
+ 
+ export type MutationResendOrganizationInvitationArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: ResendInvitationInput
+ }
+ 
+@@ -2245,6 +2262,7 @@ export type MutationRevokePlatformAccessRoleArgs = {
+ }
+ 
+ export type MutationRotateApiTokenArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: RotateApiTokenInput
+ }
+ 
+@@ -2274,10 +2292,12 @@ export type MutationSyncStripeSubscriptionArgs = {
+ }
+ 
+ export type MutationTransferOrganizationOwnershipArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: TransferOwnershipInput
+ }
+ 
+ export type MutationUnlinkOAuthAccountArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: UnlinkOAuthInput
+ }
+ 
+@@ -2340,6 +2360,7 @@ export type MutationUpdateOrganizationMemberArgs = {
+ }
+ 
+ export type MutationUpdateOrganizationMemberRoleArgs = {
++  confirmation?: InputMaybe<AccountConfirmationInput>
+   input: UpdateMemberRoleInput
+ }
+ 
+@@ -4315,7 +4336,6 @@ export type UpdateInviteInput = {
+   organizationId?: InputMaybe<Scalars['String']['input']>
+   roleId?: InputMaybe<Scalars['String']['input']>
+   status?: InputMaybe<InviteStatus>
+-  token?: InputMaybe<Scalars['String']['input']>
+   updatedAt?: InputMaybe<Scalars['DateTime']['input']>
+ }
+ 
+@@ -4476,12 +4496,8 @@ export type UpdateStoredFileInput = {
+   organizationId?: InputMaybe<Scalars['String']['input']>
+   organizationLogoId?: InputMaybe<Scalars['String']['input']>
+   originalName?: InputMaybe<Scalars['String']['input']>
+-  provider?: InputMaybe<StorageProvider>
+-  providerFileId?: InputMaybe<Scalars['String']['input']>
+-  publicUrl?: InputMaybe<Scalars['String']['input']>
+   size?: InputMaybe<Scalars['Int']['input']>
+   updatedAt?: InputMaybe<Scalars['DateTime']['input']>
+-  url?: InputMaybe<Scalars['String']['input']>
+   userAvatarId?: InputMaybe<Scalars['String']['input']>
+   userId?: InputMaybe<Scalars['String']['input']>
+   width?: InputMaybe<Scalars['Int']['input']>
+@@ -4603,10 +4619,11 @@ export type User = {
+   deactivatedAt?: Maybe<Scalars['DateTime']['output']>
+   displayName?: Maybe<Scalars['String']['output']>
+   emailValidated: Scalars['Boolean']['output']
+-  emailVerificationPending: Scalars['Boolean']['output']
++  emailVerificationPending?: Maybe<Scalars['Boolean']['output']>
+   emails?: Maybe<Array<Email>>
+   failedLoginCount: Scalars['Int']['output']
+   firstName?: Maybe<Scalars['String']['output']>
++  hasPassword?: Maybe<Scalars['Boolean']['output']>
+   id: Scalars['String']['output']
+   images?: Maybe<Array<StoredFile>>
+   invitesSent?: Maybe<Array<Invite>>
+@@ -4911,6 +4928,10 @@ export type UserUpdateOrganizationInput = {
+ 
+ export type Verify2FaInput = {
+   code: Scalars['String']['input']
++  /** enable2FA: the current password. Required for an account that has one. */
++  currentPassword?: InputMaybe<Scalars['String']['input']>
++  /** enable2FA: the code from requestAccountConfirmationCode. Required for an account with no password. */
++  emailCode?: InputMaybe<Scalars['String']['input']>
+ }
+ 
+ export type VerifyEmailCodeInput = {
+@@ -5629,7 +5650,6 @@ export type __AdminInviteSummaryFragment = {
+   updatedAt: any
+   expiresAt: any
+   email: string
+-  token: string
+   inviterId: string
+   organizationId: string
+   status: InviteStatus
+@@ -5646,7 +5666,6 @@ export type __AdminInviteDetailsFragment = {
+   updatedAt: any
+   expiresAt: any
+   email: string
+-  token: string
+   inviterId: string
+   organizationId: string
+   status: InviteStatus
+@@ -5669,7 +5688,6 @@ export type __AdminCreateInviteMutation = {
+     updatedAt: any
+     expiresAt: any
+     email: string
+-    token: string
+     inviterId: string
+     organizationId: string
+     status: InviteStatus
+@@ -5703,7 +5721,6 @@ export type __AdminUpdateInviteMutation = {
+     updatedAt: any
+     expiresAt: any
+     email: string
+-    token: string
+     inviterId: string
+     organizationId: string
+     status: InviteStatus
+@@ -5727,7 +5744,6 @@ export type __AdminInviteQuery = {
+     updatedAt: any
+     expiresAt: any
+     email: string
+-    token: string
+     inviterId: string
+     organizationId: string
+     status: InviteStatus
+@@ -5751,7 +5767,6 @@ export type __AdminInvitesQuery = {
+     updatedAt: any
+     expiresAt: any
+     email: string
+-    token: string
+     inviterId: string
+     organizationId: string
+     status: InviteStatus
+@@ -8937,6 +8952,7 @@ export type GeneratedApiTokenFragment = {
+ 
+ export type GenerateApiTokenMutationVariables = Exact<{
+   input: GenerateApiTokenInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type GenerateApiTokenMutation = {
+@@ -8962,6 +8978,7 @@ export type GenerateApiTokenMutation = {
+ 
+ export type RotateApiTokenMutationVariables = Exact<{
+   input: RotateApiTokenInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type RotateApiTokenMutation = {
+@@ -9008,6 +9025,7 @@ export type RevokeApiTokenMutation = {
+ 
+ export type MintAdminDataTokenMutationVariables = Exact<{
+   input: MintAdminDataTokenInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type MintAdminDataTokenMutation = {
+@@ -9104,12 +9122,15 @@ export type ExportUserDataQuery = {
+   }
+ }
+ 
+-export type DeleteUserAccountMutationVariables = Exact<{ [key: string]: never }>
++export type DeleteUserAccountMutationVariables = Exact<{
++  confirmation?: InputMaybe<AccountConfirmationInput>
++}>
+ 
+ export type DeleteUserAccountMutation = { __typename?: 'Mutation'; deleteUserAccount: boolean }
+ 
+ export type TransferOrganizationOwnershipMutationVariables = Exact<{
+   input: TransferOwnershipInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type TransferOrganizationOwnershipMutation = {
+@@ -9133,8 +9154,9 @@ export type UserTokenDetailsFragment = {
+     bio?: string | null
+     isSuperAdmin: boolean
+     emailValidated: boolean
+-    emailVerificationPending: boolean
++    emailVerificationPending?: boolean | null
+     twoFactorEnabled: boolean
++    hasPassword?: boolean | null
+     createdAt: any
+     updatedAt: any
+     isEmulating?: boolean | null
+@@ -9185,8 +9207,9 @@ export type AuthUserDetailsFragment = {
+   bio?: string | null
+   isSuperAdmin: boolean
+   emailValidated: boolean
+-  emailVerificationPending: boolean
++  emailVerificationPending?: boolean | null
+   twoFactorEnabled: boolean
++  hasPassword?: boolean | null
+   createdAt: any
+   updatedAt: any
+   isEmulating?: boolean | null
+@@ -9249,8 +9272,9 @@ export type LoginMutation = {
+       bio?: string | null
+       isSuperAdmin: boolean
+       emailValidated: boolean
+-      emailVerificationPending: boolean
++      emailVerificationPending?: boolean | null
+       twoFactorEnabled: boolean
++      hasPassword?: boolean | null
+       createdAt: any
+       updatedAt: any
+       isEmulating?: boolean | null
+@@ -9315,8 +9339,9 @@ export type RegisterMutation = {
+       bio?: string | null
+       isSuperAdmin: boolean
+       emailValidated: boolean
+-      emailVerificationPending: boolean
++      emailVerificationPending?: boolean | null
+       twoFactorEnabled: boolean
++      hasPassword?: boolean | null
+       createdAt: any
+       updatedAt: any
+       isEmulating?: boolean | null
+@@ -9381,8 +9406,9 @@ export type RegisterWithInvitationMutation = {
+       bio?: string | null
+       isSuperAdmin: boolean
+       emailValidated: boolean
+-      emailVerificationPending: boolean
++      emailVerificationPending?: boolean | null
+       twoFactorEnabled: boolean
++      hasPassword?: boolean | null
+       createdAt: any
+       updatedAt: any
+       isEmulating?: boolean | null
+@@ -9450,8 +9476,9 @@ export type ResetPasswordMutation = {
+     bio?: string | null
+     isSuperAdmin: boolean
+     emailValidated: boolean
+-    emailVerificationPending: boolean
++    emailVerificationPending?: boolean | null
+     twoFactorEnabled: boolean
++    hasPassword?: boolean | null
+     createdAt: any
+     updatedAt: any
+     isEmulating?: boolean | null
+@@ -9508,8 +9535,9 @@ export type VerifyEmailMutation = {
+     bio?: string | null
+     isSuperAdmin: boolean
+     emailValidated: boolean
+-    emailVerificationPending: boolean
++    emailVerificationPending?: boolean | null
+     twoFactorEnabled: boolean
++    hasPassword?: boolean | null
+     createdAt: any
+     updatedAt: any
+     isEmulating?: boolean | null
+@@ -9589,8 +9617,9 @@ export type VerifyMyEmailCodeMutation = {
+     bio?: string | null
+     isSuperAdmin: boolean
+     emailValidated: boolean
+-    emailVerificationPending: boolean
++    emailVerificationPending?: boolean | null
+     twoFactorEnabled: boolean
++    hasPassword?: boolean | null
+     createdAt: any
+     updatedAt: any
+     isEmulating?: boolean | null
+@@ -9660,8 +9689,9 @@ export type EmulateUserMutation = {
+       bio?: string | null
+       isSuperAdmin: boolean
+       emailValidated: boolean
+-      emailVerificationPending: boolean
++      emailVerificationPending?: boolean | null
+       twoFactorEnabled: boolean
++      hasPassword?: boolean | null
+       createdAt: any
+       updatedAt: any
+       isEmulating?: boolean | null
+@@ -9724,8 +9754,9 @@ export type EndEmulationMutation = {
+       bio?: string | null
+       isSuperAdmin: boolean
+       emailValidated: boolean
+-      emailVerificationPending: boolean
++      emailVerificationPending?: boolean | null
+       twoFactorEnabled: boolean
++      hasPassword?: boolean | null
+       createdAt: any
+       updatedAt: any
+       isEmulating?: boolean | null
+@@ -9774,6 +9805,13 @@ export type ChangeEmailMutationVariables = Exact<{
+ 
+ export type ChangeEmailMutation = { __typename?: 'Mutation'; changeEmail: boolean }
+ 
++export type RequestAccountConfirmationCodeMutationVariables = Exact<{ [key: string]: never }>
++
++export type RequestAccountConfirmationCodeMutation = {
++  __typename?: 'Mutation'
++  requestAccountConfirmationCode: boolean
++}
++
+ export type VerifyEmailChangeMutationVariables = Exact<{
+   token: Scalars['String']['input']
+ }>
+@@ -9789,8 +9827,9 @@ export type VerifyEmailChangeMutation = {
+     bio?: string | null
+     isSuperAdmin: boolean
+     emailValidated: boolean
+-    emailVerificationPending: boolean
++    emailVerificationPending?: boolean | null
+     twoFactorEnabled: boolean
++    hasPassword?: boolean | null
+     createdAt: any
+     updatedAt: any
+     isEmulating?: boolean | null
+@@ -9840,12 +9879,14 @@ export type ChangePasswordMutation = { __typename?: 'Mutation'; changePassword:
+ 
+ export type LinkOAuthAccountMutationVariables = Exact<{
+   input: LinkOAuthInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type LinkOAuthAccountMutation = { __typename?: 'Mutation'; linkOAuthAccount: boolean }
+ 
+ export type UnlinkOAuthAccountMutationVariables = Exact<{
+   input: UnlinkOAuthInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type UnlinkOAuthAccountMutation = { __typename?: 'Mutation'; unlinkOAuthAccount: boolean }
+@@ -9876,8 +9917,9 @@ export type MeQuery = {
+     bio?: string | null
+     isSuperAdmin: boolean
+     emailValidated: boolean
+-    emailVerificationPending: boolean
++    emailVerificationPending?: boolean | null
+     twoFactorEnabled: boolean
++    hasPassword?: boolean | null
+     createdAt: any
+     updatedAt: any
+     isEmulating?: boolean | null
+@@ -10025,8 +10067,9 @@ export type Complete2FaLoginMutation = {
+       bio?: string | null
+       isSuperAdmin: boolean
+       emailValidated: boolean
+-      emailVerificationPending: boolean
++      emailVerificationPending?: boolean | null
+       twoFactorEnabled: boolean
++      hasPassword?: boolean | null
+       createdAt: any
+       updatedAt: any
+       isEmulating?: boolean | null
+@@ -10159,13 +10202,7 @@ export type OrganizationMemberListFragment = {
+     id: string
+     firstName?: string | null
+     lastName?: string | null
+-    emails?: Array<{
+-      __typename?: 'Email'
+-      id: string
+-      email: string
+-      primary: boolean
+-      verified: boolean
+-    }> | null
++    emails?: Array<{ __typename?: 'Email'; id: string; email: string; primary: boolean }> | null
+   } | null
+   role?: { __typename?: 'Role'; id: string; name: string; description?: string | null } | null
+ }
+@@ -10182,13 +10219,7 @@ export type OrganizationMemberDetailsFragment = {
+     id: string
+     firstName?: string | null
+     lastName?: string | null
+-    emails?: Array<{
+-      __typename?: 'Email'
+-      id: string
+-      email: string
+-      primary: boolean
+-      verified: boolean
+-    }> | null
++    emails?: Array<{ __typename?: 'Email'; id: string; email: string; primary: boolean }> | null
+   } | null
+   role?: { __typename?: 'Role'; id: string; name: string; description?: string | null } | null
+ }
+@@ -10420,6 +10451,7 @@ export type UserUpdateOrganizationMutation = {
+ 
+ export type CreateOrganizationInvitationMutationVariables = Exact<{
+   input: CreateInvitationInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type CreateOrganizationInvitationMutation = {
+@@ -10429,6 +10461,7 @@ export type CreateOrganizationInvitationMutation = {
+ 
+ export type ResendOrganizationInvitationMutationVariables = Exact<{
+   input: ResendInvitationInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type ResendOrganizationInvitationMutation = {
+@@ -10521,6 +10554,7 @@ export type RejectOrganizationInvitationMutation = {
+ 
+ export type AddOrganizationMemberMutationVariables = Exact<{
+   input: AddOrganizationMemberInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type AddOrganizationMemberMutation = {
+@@ -10539,6 +10573,7 @@ export type RemoveOrganizationMemberMutation = {
+ 
+ export type UpdateOrganizationMemberRoleMutationVariables = Exact<{
+   input: UpdateMemberRoleInput
++  confirmation?: InputMaybe<AccountConfirmationInput>
+ }>
+ 
+ export type UpdateOrganizationMemberRoleMutation = {
+@@ -10767,13 +10802,7 @@ export type UserOrganizationMembersQuery = {
+       id: string
+       firstName?: string | null
+       lastName?: string | null
+-      emails?: Array<{
+-        __typename?: 'Email'
+-        id: string
+-        email: string
+-        primary: boolean
+-        verified: boolean
+-      }> | null
++      emails?: Array<{ __typename?: 'Email'; id: string; email: string; primary: boolean }> | null
+     } | null
+     role?: { __typename?: 'Role'; id: string; name: string; description?: string | null } | null
+   }>
+@@ -11755,7 +11784,6 @@ export const __AdminInviteSummaryFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+-          { kind: 'Field', name: { kind: 'Name', value: 'token' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'inviterId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+@@ -11815,7 +11843,6 @@ export const __AdminInviteDetailsFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+-          { kind: 'Field', name: { kind: 'Name', value: 'token' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'inviterId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+@@ -13331,6 +13358,7 @@ export const AuthUserDetailsFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -13442,6 +13470,7 @@ export const UserTokenDetailsFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -13589,7 +13618,6 @@ export const OrganizationMemberListFragmentDoc = {
+                       { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                       { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+                       { kind: 'Field', name: { kind: 'Name', value: 'primary' } },
+-                      { kind: 'Field', name: { kind: 'Name', value: 'verified' } },
+                     ],
+                   },
+                 },
+@@ -13657,7 +13685,6 @@ export const OrganizationMemberDetailsFragmentDoc = {
+                       { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                       { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+                       { kind: 'Field', name: { kind: 'Name', value: 'primary' } },
+-                      { kind: 'Field', name: { kind: 'Name', value: 'verified' } },
+                     ],
+                   },
+                 },
+@@ -16227,7 +16254,6 @@ export const __AdminCreateInvite = {
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+-          { kind: 'Field', name: { kind: 'Name', value: 'token' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'inviterId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+@@ -16377,7 +16403,6 @@ export const __AdminUpdateInvite = {
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+-          { kind: 'Field', name: { kind: 'Name', value: 'token' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'inviterId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+@@ -16474,7 +16499,6 @@ export const __AdminInvite = {
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+-          { kind: 'Field', name: { kind: 'Name', value: 'token' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'inviterId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+@@ -16586,7 +16610,6 @@ export const __AdminInvites = {
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+-          { kind: 'Field', name: { kind: 'Name', value: 'token' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'inviterId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'organizationId' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+@@ -26127,6 +26150,11 @@ export const GenerateApiToken = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'GenerateApiTokenInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -26140,6 +26168,11 @@ export const GenerateApiToken = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+             selectionSet: {
+               kind: 'SelectionSet',
+@@ -26219,6 +26252,11 @@ export const RotateApiToken = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'RotateApiTokenInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -26232,6 +26270,11 @@ export const RotateApiToken = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+             selectionSet: {
+               kind: 'SelectionSet',
+@@ -26382,6 +26425,11 @@ export const MintAdminDataToken = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'MintAdminDataTokenInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -26395,6 +26443,11 @@ export const MintAdminDataToken = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+             selectionSet: {
+               kind: 'SelectionSet',
+@@ -26670,9 +26723,28 @@ export const DeleteUserAccount = {
+       kind: 'OperationDefinition',
+       operation: 'mutation',
+       name: { kind: 'Name', value: 'DeleteUserAccount' },
++      variableDefinitions: [
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
++      ],
+       selectionSet: {
+         kind: 'SelectionSet',
+-        selections: [{ kind: 'Field', name: { kind: 'Name', value: 'deleteUserAccount' } }],
++        selections: [
++          {
++            kind: 'Field',
++            name: { kind: 'Name', value: 'deleteUserAccount' },
++            arguments: [
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
++            ],
++          },
++        ],
+       },
+     },
+   ],
+@@ -26693,6 +26765,11 @@ export const TransferOrganizationOwnership = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'TransferOwnershipInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -26706,6 +26783,11 @@ export const TransferOrganizationOwnership = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+           },
+         ],
+@@ -26797,6 +26879,7 @@ export const Login = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -26945,6 +27028,7 @@ export const Register = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -27096,6 +27180,7 @@ export const RegisterWithInvitation = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -27272,6 +27357,7 @@ export const ResetPassword = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -27395,6 +27481,7 @@ export const VerifyEmail = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -27620,6 +27707,7 @@ export const VerifyMyEmailCode = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -27804,6 +27892,7 @@ export const EmulateUser = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -27935,6 +28024,7 @@ export const EndEmulation = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -28038,6 +28128,25 @@ export const ChangeEmail = {
+     },
+   ],
+ } as unknown as DocumentNode<ChangeEmailMutation, ChangeEmailMutationVariables>
++export const RequestAccountConfirmationCode = {
++  kind: 'Document',
++  definitions: [
++    {
++      kind: 'OperationDefinition',
++      operation: 'mutation',
++      name: { kind: 'Name', value: 'RequestAccountConfirmationCode' },
++      selectionSet: {
++        kind: 'SelectionSet',
++        selections: [
++          { kind: 'Field', name: { kind: 'Name', value: 'requestAccountConfirmationCode' } },
++        ],
++      },
++    },
++  ],
++} as unknown as DocumentNode<
++  RequestAccountConfirmationCodeMutation,
++  RequestAccountConfirmationCodeMutationVariables
++>
+ export const VerifyEmailChange = {
+   kind: 'Document',
+   definitions: [
+@@ -28094,6 +28203,7 @@ export const VerifyEmailChange = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -28213,6 +28323,11 @@ export const LinkOAuthAccount = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'LinkOAuthInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -28226,6 +28341,11 @@ export const LinkOAuthAccount = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+           },
+         ],
+@@ -28249,6 +28369,11 @@ export const UnlinkOAuthAccount = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'UnlinkOAuthInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -28262,6 +28387,11 @@ export const UnlinkOAuthAccount = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+           },
+         ],
+@@ -28358,6 +28488,7 @@ export const Me = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -28760,6 +28891,7 @@ export const Complete2FaLogin = {
+           { kind: 'Field', name: { kind: 'Name', value: 'emailValidated' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'emailVerificationPending' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'twoFactorEnabled' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'hasPassword' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'isEmulating' } },
+@@ -29390,6 +29522,11 @@ export const CreateOrganizationInvitation = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'CreateInvitationInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -29403,6 +29540,11 @@ export const CreateOrganizationInvitation = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+           },
+         ],
+@@ -29429,6 +29571,11 @@ export const ResendOrganizationInvitation = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'ResendInvitationInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -29442,6 +29589,11 @@ export const ResendOrganizationInvitation = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+           },
+         ],
+@@ -29711,6 +29863,11 @@ export const AddOrganizationMember = {
+             },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -29724,6 +29881,11 @@ export const AddOrganizationMember = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+           },
+         ],
+@@ -29789,6 +29951,11 @@ export const UpdateOrganizationMemberRole = {
+             type: { kind: 'NamedType', name: { kind: 'Name', value: 'UpdateMemberRoleInput' } },
+           },
+         },
++        {
++          kind: 'VariableDefinition',
++          variable: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++          type: { kind: 'NamedType', name: { kind: 'Name', value: 'AccountConfirmationInput' } },
++        },
+       ],
+       selectionSet: {
+         kind: 'SelectionSet',
+@@ -29802,6 +29969,11 @@ export const UpdateOrganizationMemberRole = {
+                 name: { kind: 'Name', value: 'input' },
+                 value: { kind: 'Variable', name: { kind: 'Name', value: 'input' } },
+               },
++              {
++                kind: 'Argument',
++                name: { kind: 'Name', value: 'confirmation' },
++                value: { kind: 'Variable', name: { kind: 'Name', value: 'confirmation' } },
++              },
+             ],
+           },
+         ],
+@@ -30437,7 +30609,6 @@ export const UserOrganizationMembers = {
+                       { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                       { kind: 'Field', name: { kind: 'Name', value: 'email' } },
+                       { kind: 'Field', name: { kind: 'Name', value: 'primary' } },
+-                      { kind: 'Field', name: { kind: 'Name', value: 'verified' } },
+                     ],
+                   },
+                 },
+diff --git a/libs/shared/sdk/src/lib/database-models.ts b/libs/shared/sdk/src/lib/database-models.ts
+index 9f9a069..828a31b 100644
+--- a/libs/shared/sdk/src/lib/database-models.ts
++++ b/libs/shared/sdk/src/lib/database-models.ts
+@@ -945,19 +945,6 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isGenerated: false,
+         isUpdatedAt: false,
+       },
+-      {
+-        name: 'token',
+-        kind: 'scalar',
+-        type: 'String',
+-        isOptional: false,
+-        isId: false,
+-        isUnique: true,
+-        isList: false,
+-        isReadOnly: false,
+-        hasDefaultValue: false,
+-        isGenerated: false,
+-        isUpdatedAt: false,
+-      },
+       {
+         name: 'inviterId',
+         kind: 'scalar',
+@@ -3249,10 +3236,12 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isId: false,
+         isUnique: false,
+         isList: false,
+-        isReadOnly: false,
++        isReadOnly: true,
+         hasDefaultValue: false,
+         isGenerated: false,
+         isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
+       },
+       {
+         name: 'providerFileId',
+@@ -3262,10 +3251,12 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isId: false,
+         isUnique: false,
+         isList: false,
+-        isReadOnly: false,
++        isReadOnly: true,
+         hasDefaultValue: false,
+         isGenerated: false,
+         isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
+       },
+       {
+         name: 'folder',
+@@ -3340,10 +3331,12 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isId: false,
+         isUnique: false,
+         isList: false,
+-        isReadOnly: false,
++        isReadOnly: true,
+         hasDefaultValue: false,
+         isGenerated: false,
+         isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
+       },
+       {
+         name: 'publicUrl',
+@@ -3353,10 +3346,12 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         isId: false,
+         isUnique: false,
+         isList: false,
+-        isReadOnly: false,
++        isReadOnly: true,
+         hasDefaultValue: false,
+         isGenerated: false,
+         isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
+       },
+       {
+         name: 'width',
+diff --git a/libs/web-ui/src/lib/components/avatar/avatar-upload.spec.tsx b/libs/web-ui/src/lib/components/avatar/avatar-upload.spec.tsx
+new file mode 100644
+index 0000000..9a82b55
+--- /dev/null
++++ b/libs/web-ui/src/lib/components/avatar/avatar-upload.spec.tsx
+@@ -0,0 +1,45 @@
++import { fireEvent, render, waitFor } from '@testing-library/react'
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { AvatarUpload } from './avatar-upload'
++
++describe('AvatarUpload file selection', () => {
++  beforeEach(() => {
++    vi.stubGlobal('alert', vi.fn())
++  })
++
++  afterEach(() => {
++    vi.unstubAllGlobals()
++  })
++
++  const select = (file: File) => {
++    const onUpload = vi.fn().mockResolvedValue(undefined)
++    const { container } = render(<AvatarUpload fallbackText="Ada Lovelace" onUpload={onUpload} />)
++    const input = container.querySelector('input[type="file"]') as HTMLInputElement
++    fireEvent.change(input, { target: { files: [file] } })
++    return { input, onUpload }
++  }
++
++  it('offers only the image types the API accepts', () => {
++    const { input } = select(new File(['x'], 'a.png', { type: 'image/png' }))
++    expect(input.accept).toBe('image/png,image/jpeg,image/gif,image/webp,image/avif')
++  })
++
++  it('uploads a PNG', async () => {
++    const file = new File(['x'], 'a.png', { type: 'image/png' })
++    const { onUpload } = select(file)
++    await waitFor(() => expect(onUpload).toHaveBeenCalledWith(file))
++    expect(globalThis.alert).not.toHaveBeenCalled()
++  })
++
++  it.each([
++    ['a.svg', 'image/svg+xml'],
++    ['a.html', 'text/html'],
++    ['a.bmp', 'image/bmp'],
++  ])('does not upload %s', (name, type) => {
++    const { onUpload } = select(new File(['x'], name, { type }))
++    expect(onUpload).not.toHaveBeenCalled()
++    expect(globalThis.alert).toHaveBeenCalledWith(
++      'Please select a PNG, JPEG, GIF, WebP or AVIF image',
++    )
++  })
++})
+diff --git a/libs/web-ui/src/lib/components/avatar/avatar-upload.tsx b/libs/web-ui/src/lib/components/avatar/avatar-upload.tsx
+index e0f744d..0e94c7d 100644
+--- a/libs/web-ui/src/lib/components/avatar/avatar-upload.tsx
++++ b/libs/web-ui/src/lib/components/avatar/avatar-upload.tsx
+@@ -11,6 +11,16 @@ interface AvatarUploadProps {
+   readonly className?: string
+ }
+ 
++// The image types the API accepts for an avatar or a logo. The API decides from the file's content;
++// this list only saves the user a round trip.
++export const AVATAR_IMAGE_TYPES = [
++  'image/png',
++  'image/jpeg',
++  'image/gif',
++  'image/webp',
++  'image/avif',
++]
++
+ const sizeClasses = {
+   sm: 'w-12 h-12 text-sm',
+   md: 'w-16 h-16 text-lg',
+@@ -57,8 +67,8 @@ export function AvatarUpload({
+     if (!file) return
+ 
+     // Validate file type
+-    if (!file.type.startsWith('image/')) {
+-      alert('Please select an image file')
++    if (!AVATAR_IMAGE_TYPES.includes(file.type)) {
++      alert('Please select a PNG, JPEG, GIF, WebP or AVIF image')
+       return
+     }
+ 
+@@ -169,7 +179,7 @@ export function AvatarUpload({
+       <input
+         ref={fileInputRef}
+         type="file"
+-        accept="image/*"
++        accept={AVATAR_IMAGE_TYPES.join(',')}
+         onChange={handleFileSelect}
+         className="hidden"
+         disabled={disabled || isUploading}
