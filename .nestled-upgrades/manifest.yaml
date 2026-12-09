@@ -1,8 +1,8 @@
 schemaVersion: 1
-generatedAt: 2026-12-08
+generatedAt: 2026-12-09
 channels:
-  canary: 2026.12.11
-  stable: 2026.12.11
+  canary: 2026.12.12
+  stable: 2026.12.12
 releases:
   - id: 2026.08.0
     date: 2026-08-27
@@ -4172,3 +4172,24 @@ releases:
         agentHints:
           - If the project added its own code that calls `getSignedUrl` on the S3 provider to get an UPLOAD URL (a direct browser upload), give that code its own method that presigns a `PutObjectCommand`, and keep `getSignedUrl` for reads.
         patch: patches/2026-12-08-s3-signed-url-download.diff
+  - id: 2026.12.12
+    date: 2026-12-09
+    title: Redaction and TRUST_PROXY_HOPS follow-ups
+    templateCommit: b060849
+    notes:
+      - id: 2026-12-08-redaction-and-proxy-hops-followups
+        title: "Follow-ups to 2026.12.11: redactConfig masks every connection-URL password, and the web server reads TRUST_PROXY_HOPS strictly"
+        delivery: code-patch
+        intent: "Two small follow-ups to 2026-12-08-redact-secrets-in-logs and the web server's trust proxy setting. 1. libs/api/config/src/lib/redact-config.ts. The connection-URL rule missed three shapes: a password containing an unencoded `@` (`postgres://user:p@ss@word@host/db`), a user name that is an email address (`smtp://me@example.com:hunter2@host:587`), and a value with leading whitespace. The pattern is now `/^(\\s*[a-z][a-z0-9+.-]*:\\/\\/[^:/?#\\s]*):[^/?#\\s]*@/i`: the password runs to the last `@` before the path, so all three are masked as `***`. It still runs in linear time. The spec adds the three cases. 2. apps/web/trust-proxy.js `trustProxyHops(value)`. `parseInt` alone read '0.5' or '0foo' as 0, which switches proxy trust off, and behind Railway every same-origin form action then answers 400 (React Router's origin check). The whole trimmed value must now be digits (`/^\\d+$/`), and the parsed number must be a safe integer (a huge all-digit value parses as Infinity); anything else falls back to DEFAULT_TRUST_PROXY_HOPS (1). apps/web/tests/server-trust-proxy.spec.ts covers '0.5', '0foo' and a 309-digit value."
+        area: infra
+        affectedPaths:
+          - libs/api/config/src/lib/redact-config.ts
+          - libs/api/config/src/lib/redact-config.spec.ts
+          - apps/web/trust-proxy.js
+          - apps/web/tests/server-trust-proxy.spec.ts
+        verification:
+          - pnpm exec nx test config --skip-nx-cache
+          - pnpm exec nx test web --skip-nx-cache
+        skipIf:
+          - "The app already masks those three URL shapes and parses TRUST_PROXY_HOPS this strictly (many adopted both while taking 2026.12.11): record `superseded` with a note naming where."
+        patch: patches/2026-12-08-redaction-and-proxy-hops-followups.diff
