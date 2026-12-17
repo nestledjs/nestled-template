@@ -1,0 +1,1252 @@
+diff --git a/docs/security/README.md b/docs/security/README.md
+index e28b6c8..cbe834f 100644
+--- a/docs/security/README.md
++++ b/docs/security/README.md
+@@ -3,12 +3,21 @@
+ This directory describes the security model that repository checks, tests, and AI review tools
+ should verify. Treat these files as specifications, not background reading.
+ 
++## Start the security program
++
++Begin with the [Security and SOC 2 Readiness Master Plan](./security-master-plan.md). It records
++the starting evidence, open decisions, six phases and the next task. Use the
++[Control and Evidence Map](./control-and-evidence-map.md) for scope and assessment, and the
++[Security Delivery Playbook](./security-delivery-playbook.md) for releases, recovery and handoffs.
++
+ ## Core Documents
+ 
+ - [Threat Model](./threat-model.md) states the assets, adversaries, trust boundaries, and security
+   invariants the template is designed to preserve.
+ - [Auth Invariants](./auth-invariants.md) lists testable auth guarantees and the verification path
+   for each guarantee.
++- [Authorization Review and Guide](./authorization-review.md) summarizes findings and test
++  coverage for organization writes, user visibility, platform permissions, and emulation.
+ - [Scoped RBAC](./scoped-rbac.md) defines platform and organization role scopes, declarative API
+   policy, grant ceilings, and the reusable-versus-local UI boundary.
+ - [Trust Boundary Map](./trust-boundary-map.md) maps resolver guard expectations and explains how
+diff --git a/docs/security/auth-invariants.md b/docs/security/auth-invariants.md
+index 257c023..aa8bc8c 100644
+--- a/docs/security/auth-invariants.md
++++ b/docs/security/auth-invariants.md
+@@ -32,10 +32,10 @@ backlog item, not optional behavior.
+ - Add or update a focused refusal test for malformed, expired, replayed, or cross-user input.
+ - Keep generated CRUD admin-only. `@crudAuth` is forbidden; create a purpose-built resolver and DTO
+   for any user-facing workflow.
+-- NestJS registers no global guard, so a root operation with no `@UseGuards` is reachable by anyone.
+-  New resolvers must add a guard; making one public is a deliberate edit to
+-  `.nestled-updates/security/public-operations.json` with a stated reason. Note that
+-  `GqlThrottlerGuard` rate limits but does not authenticate, so it does not satisfy this invariant.
++- [GlobalAuthGuard](../../libs/api/utils/src/lib/guards/global-auth.guard.ts) rejects undeclared
++  access levels. Protected operations still need an authentication guard. Rate limiting alone
++  does not authenticate a caller. Document public operations with a reason in
++  `.nestled-updates/security/public-operations.json`.
+ - Keep scope derived from `@CtxUser()` and verified memberships rather than trusting GraphQL input
+   IDs.
+ - Use the scoped RBAC decorators for operation-level capability policy. Continue to verify the
+diff --git a/docs/security/authorization-review.md b/docs/security/authorization-review.md
+new file mode 100644
+index 0000000..d7e1440
+--- /dev/null
++++ b/docs/security/authorization-review.md
+@@ -0,0 +1,190 @@
++# Authorization review and guide
++
++## What the review found
++
++The review of `d120772` found **one audit limitation and four gaps in test evidence**. The
++reviewed cases did not demonstrate an unauthorized write, disclosure, administrative action, or
++identity change. This review covered the template and synthetic test data. It did not examine
++deployment logs or determine whether an incident occurred.
++
++**Some organization changes can succeed without an audit entry.** An organization rename
++commits before the service attempts to write its
++[audit entry](../../libs/api/custom/src/lib/default/organization/organization.service.ts#L301-L342).
++The [audit helper](../../libs/api/custom/src/lib/default/organization/organization.service.ts#L66-L93)
++logs a warning if that write fails. By comparison, an [ownership transfer](../../libs/api/custom/src/lib/default/organization/organization.service.ts#L1586-L1601)
++writes its audit entry within the transaction. A missing audit row cannot rule out a change.
++Monitor audit failures and reconcile them with stored state. Where a complete history is required,
++commit the event with the change or durably queue it in the same transaction.
++
++### Test gaps in recommended order of follow-up
++
++1. **Impersonation has unit coverage only in the reviewed API suites.** Unit tests cover session
++   ownership, expiry, and termination. The API end-to-end suite lacks an assertion that a refusal
++   leaves an ordinary user's identity, session, and cookie unchanged. Pair that check with an
++   authorized session that ends and restores only the original actor.
++2. **Delegated administration needs separate evidence.** The [session visibility case](../../apps/api-e2e/src/auth/auth-crud-invariants.spec.ts#L16-L41)
++   compares an ordinary account with root. It does not establish the boundary between delegated
++   readers and managers. Verify permitted reads, refused writes, root-only restrictions, and
++   the effect of revocation on the next request.
++3. **Some organization write tests accept an ambiguous result.** Three [isolation cases](../../apps/api-e2e/src/security/data-isolation.spec.ts#L191-L267)
++   accept an HTTP 500 in their error handling. A server error can satisfy those assertions
++   without establishing a policy decision. Require the expected validation or permission outcome
++   for each case and verify the affected records are unchanged.
++4. **Inviter privacy has less response coverage than member privacy.** The [invitation list test](../../apps/api-e2e/src/security/organization-role-binding.spec.ts#L223-L242)
++   checks that the invitation secret is absent. The service test checks the inviter selection.
++   Extend the response assertions to cover private inviter fields as thoroughly as the direct
++   and nested member lists.
++
++### What ran
++
++All 1,525 unit tests in `api-utils` and `api-custom` passed. All 76 tests in six selected API
++end-to-end suites passed against a disposable local database with mock email. The counts below
++exclude test-runner support checks. A passing test supports only the assertions it makes.
++
++| End-to-end suite                                                                               | Passed | Evidence sampled                                          |
++| ---------------------------------------------------------------------------------------------- | -----: | --------------------------------------------------------- |
++| [Organization role binding](../../apps/api-e2e/src/security/organization-role-binding.spec.ts) |     28 | Role consistency, ownership transfers, colleague profiles |
++| [Permissions](../../apps/api-e2e/src/security/permissions.spec.ts)                             |     15 | Owner, Admin, and Member decisions                        |
++| [Data isolation](../../apps/api-e2e/src/security/data-isolation.spec.ts)                       |      9 | Organization boundaries and context changes               |
++| [Account confirmation](../../apps/api-e2e/src/auth/account-confirmation.spec.ts)               |     10 | Sensitive account changes and Owner grants                |
++| [Administrative auth records](../../apps/api-e2e/src/auth/auth-crud-invariants.spec.ts)        |      9 | Session visibility and protected account fields           |
++| [Authentication generation](../../apps/api-e2e/src/auth/auth-generation.spec.ts)               |      5 | Previously issued credentials and revoked sessions        |
++
++## How to repeat the review
++
++For each operation, ask **who was allowed to do what, to which record, at that time?** Compare
++the [intended policy](./scoped-rbac.md) with the server decision and the actual result. Use
++source, existing test assertions, and authorized, read-only records. Keep case notes private.
++
++1. Record the revision, time in UTC, operation, authenticated actor, effective user, and target
++   organization or record. Reconstruct grants **at the time of the decision**. Record unknowns
++   explicitly.
++2. Compare the resolver with the [guard baseline](../../.nestled-updates/security/guard-baseline.json).
++   [GlobalAuthGuard](../../libs/api/utils/src/lib/guards/global-auth.guard.ts) checks the access
++   declaration. Authentication and [scoped policy](../../libs/api/utils/src/lib/guards/access-policy.guard.ts)
++   establish who may call the operation. Follow the service's Prisma `where`, `select`, and write
++   data to verify which records and fields that person may access.
++3. Find an allowed case and a refusal for the same policy. Record the exact assertion and layer.
++   A direct service test skips Nest guards. A validation error or generic server failure leaves
++   authorization unverified. Check GraphQL `data` alongside `errors` and check stored state after a
++   refused write. See [OWASP's authorization testing guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#create-unit-and-integration-test-cases-for-authorization-logic).
++
++Classify each claim as **supported**, **unverified** (missing evidence), or **contradicted**
++(the observed result conflicts with policy). A test gap alone establishes no incident. Escalate a
++confirmed out-of-scope result immediately, even if the test suite passes.
++
++## Organization writes
++
++**Trace the write** from the [organization resolver](../../libs/api/custom/src/lib/default/organization/organization.resolver.ts)
++to the [service](../../libs/api/custom/src/lib/default/organization/organization.service.ts).
++Creation assigns the authenticated creator as Owner. The update input allows only `name` and the
++service checks ownership in the verified organization context. Deletion checks ownership of the
++named organization. For membership changes and invitations, match the actor's grant, member, and
++role to the same organization. Check [account confirmation for Owner grants](../../apps/api-e2e/src/auth/account-confirmation.spec.ts)
++and transfers, and review the [database role constraints](../../libs/api/prisma/src/lib/migrations/20261209120000_organization_role_binding/migration.sql).
++
++**Compare the assertions** for Owner, Admin, and Member in the [permissions suite](../../apps/api-e2e/src/security/permissions.spec.ts).
++The [role-binding suite](../../apps/api-e2e/src/security/organization-role-binding.spec.ts) covers
++tenant consistency and concurrent transfers. [Context tests](../../libs/api/utils/src/lib/services/organization-context.service.spec.ts)
++cover removed membership and stale permissions. Check whether API refusals assert unchanged roles,
++invitations, ownership, and active organization. The update input validation case in
++[data isolation](../../apps/api-e2e/src/security/data-isolation.spec.ts) establishes only the input contract.
++
++**Investigate unexplained writes.** Compare `ORGANIZATION_UPDATED`, `ORGANIZATION_MEMBER_ROLE_UPDATED`,
++and `ORGANIZATION_OWNERSHIP_TRANSFERRED` with membership history and approved changes. For
++`ORGANIZATION_DELETED`, identify the organization by `entityId` because the audit row omits the
++deleted foreign key.
++
++## Cross-user data visibility
++
++**Separate self, colleague, unrelated user, and authorized staff views.** Trace self-service
++queries such as [mySecurityEvents](../../libs/api/custom/src/lib/plugins/security/security-events.resolver.ts)
++from `@CtxUser()` to the user filter. Compare `userOrganizationMembers`, `Organization.members`, and
++inviter details against [ORGANIZATION_MEMBER_USER_SELECT](../../libs/api/custom/src/lib/shared/organization-role.ts).
++Colleagues may see identity, avatar, and primary email. Account security state, sessions, and other
++memberships stay private. Include [computed fields](../../libs/api/custom/src/lib/plugins/auth/user-extension.resolver.ts)
++such as `hasPassword` in the review.
++
++**Check the returned values.** Data isolation tests cover organization boundaries. The role-binding
++suite checks direct and nested colleague results against populated private fields. [User extension tests](../../libs/api/custom/src/lib/plugins/auth/user-extension.resolver.spec.ts)
++cover self-only fields. [Organization service tests](../../libs/api/custom/src/lib/default/organization/organization.service.spec.ts)
++inspect the Prisma selection for inviters. Check whether GraphQL assertions also cover the resulting
++inviter profile, paged lists, counts, and partial responses. Empty fixtures give weak evidence of
++filtering.
++
++**Flag private data delivered outside the viewer's scope.** Compare available response evidence
++with the allowed records and fields for that viewer. A read log alone cannot establish which
++fields reached the viewer. Record the exposure as unknown if that evidence is unavailable.
++
++## Administrative permissions
++
++**Distinguish organization, platform, and root authority.** An organization Admin role applies
++only within its organization. Compare the exact platform keys on
++[admin operations](../../libs/api/custom/src/lib/plugins/admin/admin.resolver.ts) and
++[role management](../../libs/api/custom/src/lib/plugins/access-control/access-control.resolver.ts).
++Read, manage, and emulate are separate capabilities. In the [access-control service](../../libs/api/custom/src/lib/plugins/access-control/access-control.service.ts),
++check grant limits, immutable roles, and all affected assignees. A delegate must cover every target
++capability and hold additional authority. [Generated CRUD](../../libs/api/generated-crud/feature/src/lib/organization.resolver.ts)
++requires both `@AdminOnly()` and `GqlAuthAdminGuard` for root access, including operations with
++data-browser permissions.
++
++**Check each level of access.** [Policy guard tests](../../libs/api/utils/src/lib/guards/access-policy.guard.spec.ts)
++cover grant matching. [Service tests](../../libs/api/custom/src/lib/plugins/access-control/access-control.service.spec.ts)
++cover peer restrictions, role assignments, and audit writes. [Auth record tests](../../apps/api-e2e/src/auth/auth-crud-invariants.spec.ts)
++check that generated writes exclude `isSuperAdmin` and compare ordinary and root session visibility.
++Those cases leave delegated access unverified. Look for read-only and management decisions on each
++surface, including after revocation.
++
++**Reconstruct effective permissions** from `PLATFORM_ROLE_ASSIGNED`, `PLATFORM_ROLE_UPDATED`, and
++`PLATFORM_ROLE_REVOKED` plus the previous role state. For assignments, `entityId` identifies the
++role and `changes.targetUserId` identifies the recipient. Flag administrative actions outside the
++actor's grants and investigate unexpected changes to `isSuperAdmin` separately.
++
++## Non-admin identity and impersonation
++
++**Verify the acting identity.** Ordinary sessions must act as their authenticated user. Confirm
++that `me` and `updateMyProfile` use the user established by the [JWT strategy](../../libs/api/custom/src/lib/plugins/auth/strategies/jwt.strategy.ts).
++Organization ownership alone confers no impersonation right.
++[Emulation](../../libs/api/custom/src/lib/plugins/auth/auth.resolver.ts) requires the effective
++`platform.users.emulate` permission or root authority. Verify that `assertCanManagePrincipal`
++restricts delegates to less privileged targets. Nobody may emulate root. Follow the
++[session lifecycle](../../libs/api/custom/src/lib/plugins/auth/auth.service.ts) and
++[claim checks](../../libs/api/custom/src/lib/plugins/auth/auth-token-claims.ts) for the original
++actor, effective user, both authentication generations, and a valid, unexpired actor-owned session.
++
++**Separate session checks from permission checks.** [Resolver](../../libs/api/custom/src/lib/plugins/auth/auth.resolver.spec.ts),
++[service](../../libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts), and
++[claim tests](../../libs/api/custom/src/lib/plugins/auth/auth-token-claims.spec.ts) cover identity
++markers, restoration, and revocation. The [account confirmation guard tests](../../libs/api/custom/src/lib/plugins/auth/account-confirmation.guard.spec.ts)
++cover refusal during emulation. The API end-to-end suite lacks a full emulation lifecycle assertion.
++Look for ordinary-user denial with no new session, cookie, or identity change, and an authorized
++case that restores only the original actor and retires the emulation session.
++
++**Correlate `EMULATION_STARTED` and `EMULATION_ENDED`** by actor (`userId`), subject
++(`entityId`), and time with session and request evidence. Investigate an identity change without
++authority or activity after revocation. A start row precedes session issuance. Expiry or revocation
++can explain a missing end row.
++
++## Prevention and recovery
++
++- Keep application inputs and Prisma selections narrow. Pair every policy change with allowed and
++  denied assertions. Run `pnpm run nestled-doctor` for static checks and
++  `pnpm nx run-many -t test -p api-utils api-custom` for unit tests. The database-backed tests use
++  `pnpm nx e2e api-e2e` with a disposable local test database. `api-e2e:test` covers support code only.
++- Correlate [AuditLog, SecurityEvent, and UserSession](../../libs/api/prisma/src/lib/schemas/schema.prisma)
++  with request outcomes where available. Some organization audit writes are best effort. Check
++  audit-write warnings before interpreting silence. Keep tokens, cookies, raw session IDs, and
++  personal values out of review notes. Follow [OWASP logging guidance](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
++
++If unauthorized access is confirmed, follow the incident plan and
++[NIST incident response guidance](https://doi.org/10.6028/NIST.SP.800-61r3).
++
++1. Preserve timestamped evidence and its source under restricted access. Suspend affected grants,
++   revoke implicated sessions (including actor-owned emulation sessions), and rotate any exposed
++   credentials.
++2. Scope affected users, tenants, records, fields, and time window. Separate confirmed disclosures
++   from possible exposure. Involve security and privacy leads for notifications. Report suspected
++   template defects [privately](../../SECURITY.md), omitting installation details.
++3. Reconcile changes against trusted history. Restore approved roles, ownership, and records,
++   invalidate unauthorized invitations, and fix the control. Verify refusals and legitimate access
++   with regression tests before restoring service. Monitor for recurrence.
+diff --git a/docs/security/control-and-evidence-map.md b/docs/security/control-and-evidence-map.md
+new file mode 100644
+index 0000000..3e2b300
+--- /dev/null
++++ b/docs/security/control-and-evidence-map.md
+@@ -0,0 +1,227 @@
++# Control and evidence map
++
++Part of the [security master plan](./security-master-plan.md). Use this during S02, S04 and
++S17–S25. Start the private register now, then complete it with management and the examining firm.
++This is a set of proposed controls and verification questions. No row is a finding about an
++operator, an auditor's opinion or a statement that a criterion has been satisfied.
++
++## Establish the assurance boundary
++
++A SOC 2 examination concerns a described system and the service organization's controls.
++Management owns that description and its assertion. An independent CPA firm examines the system
++and issues a report with an opinion. Internal self-assessment and software checks support preparation.
++They cannot confer a SOC 2 certification. See the [AICPA illustrative report](https://www.aicpa-cima.com/resources/download/illustrative-soc-2-r-report-with-description-and-assertion)
++and [CPA explanation of attestation](https://bdemerson.cpa/insights/soc-2-certification-vs-attestation).
++
++- **Type 1** addresses the description and suitability of control design as implemented on a
++  specified date. Consider it if customers need earlier evidence and accept this form.
++- **Type 2** also examines operating effectiveness over a defined period. Plan for this when the
++  objective is to demonstrate sustained operation. Discuss a direct Type 2 route as well as a
++  Type 1 first. A readiness assessment can precede either. Agree dates, transitions and costs
++  with the firm. See [Schellman's report comparison](https://www.schellman.com/services/soc-compliance-and-attestations/soc-2/soc-2-jumpstart-guide).
++
++Use the [2017 Trust Services Criteria with 2022 updates](https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022)
++and [2018 Description Criteria with 2022 updates](https://www.aicpa-cima.com/resources/download/get-description-criteria-for-your-organizations-soc-2-r-report)
++as the planning references for this edition. As of 2026-12-15 the AICPA lists proposed 2027
++revisions as [exposure drafts](https://www.aicpa-cima.com/resources/landing/system-and-organization-controls-soc-suite-of-services).
++Confirm the applicable versions at engagement and again before the period starts. Preserve the old
++mapping, record any effective dates, identify new work and reassess before changing the baseline.
++
++### Build the system description
++
++1. **Start with promises.** For each candidate service, identify the operating entity and
++   contracting party, customers, service offered, actual commitments, contractual exclusions,
++   user responsibilities, locations and applicable requirements. Get contracts and product
++   statements reviewed. Do not infer promises from what the stack can technically support.
++2. **Draw the boundary.** Identify infrastructure, software, people, procedures and data.
++   Mark production, administrative services, support access, build and release systems, vendors,
++   logging, backups and disaster recovery. Document entry, processing, export, retention and
++   deletion for each significant data class. Identify where a service hands off responsibility.
++3. **Trace the controls.** For each common dependency identify who operates it, who can change it,
++   the review population and evidence of coverage for each service. Identify service-specific
++   configuration, forks, feature differences and manual steps. Document compensating controls.
++4. **Describe external reliance.** Inventory subservice organizations, services used, assurance
++   reports and dates, relevant exceptions, complementary controls expected of customers or
++   suppliers and operator responsibilities. Ask the CPA firm how the inclusive or carve-out
++   approach applies. Record evidence for the responsibilities retained in either case.
++5. **Draft and reconcile.** Include material changes during the period, relevant incident history,
++   applicable controls, criteria considered inapplicable with reasons, and changes to boundaries.
++   Reconcile management's description with architecture, asset inventories, support practices and
++   the actual deployed population. Have operations, engineering, privacy and management review it.
++
++| Candidate scope                                | Evidence that would support it                                                                | Reason to reconsider                                                           |
++| ---------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
++| Shared system with multiple services           | Common accountability, processes and operation, defined service variations, complete evidence | Separate operators, omitted services, incompatible commitments or control gaps |
++| Related systems with shared controls           | Some functions centralized, product controls and evidence distinguishable                     | Unclear who can assert responsibility or whether evidence can be reused        |
++| Separate examinations or a limited first scope | Different obligations, operations, contracts, buyers or readiness                             | Duplication and customer confusion if boundaries are poorly described          |
++
++Compare alternatives on customer acceptance, clarity of responsibility, evidence quality, cost,
++duration and change risk. The shared codebase is one input. An operator may be able to reuse
++engineering work even when separate reports are appropriate. Review [multi-service scoping considerations](https://www.cyberwavegrc.com/blog/soc-2-for-multiple-companies-or-products)
++with the CPA firm. Require an explicit list of inclusions, exclusions and effective dates.
++
++### Questions for the CPA firm
++
++- Which entity or entities can make the assertion, and which services, environments and systems
++  can the same report clearly describe? Which shared evidence can you evaluate once?
++- Which contracts and service promises determine category selection? What differences between
++  products need separate controls, populations, testing or reports?
++- Which criteria and description versions apply? How will planned revisions or major software,
++  staffing and supplier changes during the period be treated?
++- Which providers and customer responsibilities must be described? What if a provider report
++  ends early, excludes a region, lists exceptions or is unavailable?
++- Which report type meets the actual buyers' needs? When could a useful observation period
++  start? How are newly introduced services, controls with few occurrences and missed reviews handled?
++- Which records establish complete populations? How should automated results, approvals and
++  human reviews be retained and transferred securely? How are exceptions and retests reported?
++- What are the independence constraints, engagement deliverables, readiness options, fees,
++  rework assumptions, internal labor demands, report use restrictions and follow-up schedule?
++  Compare proposals with the same scope. Preserve management ownership of control design.
++
++## Turn the map into a working register
++
++The references below index the AICPA criteria linked above. The actions are original suggestions
++for Nestled and its operators. Confirm applicability and sufficient coverage against the authoritative
++text. Start with Security and the common criteria. Evaluate the other categories in light of service
++commitments. Even when a category is outside the examination, underlying operational or legal
++obligations may still apply.
++
++For each row, assign one or more internal control IDs. One control may address several criteria.
++One criterion may need several controls. Make a separate record for each material difference
++between services. Start all operating assessments as **unknown**. A code reference can support a
++design assessment before any operating record exists.
++
++### Governance, information and risk
++
++| Reference | Proposed owner and activity                                        | Evidence and check                                                          |
++| --------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
++| CC1.1     | Management defines conduct and confidential reporting expectations | Compare signed acknowledgments to the workforce list and review follow-up   |
++| CC1.2     | Oversight body reviews management decisions independently          | Dated minutes, challenges, conflicts and closed actions                     |
++| CC1.3     | Sponsor assigns authority and escalation responsibilities          | Check role map against real access and delegation records                   |
++| CC1.4     | People lead maintains competence for staff and contractors         | Compare role requirements to onboarding, training and completion            |
++| CC1.5     | Control owners account for missed duties                           | Inspect overdue reviews, escalation and remediation                         |
++| CC2.1     | Evidence owner validates source quality                            | Reconcile a generated report with source totals and omissions               |
++| CC2.2     | Security lead communicates changes and response duties             | Trace a policy change to affected teams and acknowledgments                 |
++| CC2.3     | Service owner communicates requirements externally                 | Review customer support routes, supplier notices and escalation records     |
++| CC3.1     | Management connects objectives to service commitments              | Map commitments to measurable operating targets                             |
++| CC3.2     | Risk owner maintains an inventory of risks by service              | Trace assets and changes to risk entries and treatments                     |
++| CC3.3     | Management reviews misuse, conflicts and fraud risks               | Inspect oversight of privileged decisions and financial changes             |
++| CC3.4     | Architecture lead revisits risk after material changes             | Compare releases, vendors and reorganizations with dated assessments        |
++| CC4.1     | Reviewer evaluates controls on a schedule and after change         | Reperform selected checks and trace failures to reviews                     |
++| CC4.2     | Security lead reports and follows deficiencies                     | Trace a gap through triage, owner, deadline, retest and closure             |
++| CC5.1     | Risk owner selects controls for each material risk                 | Verify documented treatment, residual risk and approval                     |
++| CC5.2     | Engineering owns common technology controls                        | Reconcile services with CI, identity, configuration and monitoring coverage |
++| CC5.3     | Operations converts policy into routine procedures                 | Observe execution against an approved, versioned runbook                    |
++
++### Access, operations, change and continuity
++
++| Reference | Proposed owner and activity                                     | Evidence and check                                                                              |
++| --------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
++| CC6.1     | Identity owner protects application and infrastructure accounts | S05–S08, S14–S16, privileged MFA evidence and service configuration                             |
++| CC6.2     | People and identity owners approve account creation and removal | Match starters, movers, departures and expired contractors to account records                   |
++| CC6.3     | Service owner reviews least privilege and incompatible duties   | Reconcile grants, changes, role ceilings, access reviews and removals                           |
++| CC6.4     | Operations reviews physical access and hosting responsibilities | Facilities records, provider scope and outstanding exceptions                                   |
++| CC6.5     | Asset owner retires devices and storage safely                  | Match retired inventory to sanitization or disposal evidence                                    |
++| CC6.6     | Operations maintains protected network and service boundaries   | Compare approved ingress, environmental separation and exposure to deployed configuration       |
++| CC6.7     | Data owner restricts data movement and exports                  | Check storage access, transfer protection, export approvals and destination reviews             |
++| CC6.8     | Engineering and IT manage software and endpoint protection      | Coverage inventory, build protections, alert disposition and approved exceptions                |
++| CC7.1     | Platform owner detects configuration and dependency drift       | Compare expected baselines to current services and remediation history                          |
++| CC7.2     | Operations monitors unusual activity and logging health         | S10–S13, collection coverage, delivery delays and received test alerts                          |
++| CC7.3     | Response lead assesses events for impact                        | Sample alert triage, severity decisions, response times and closures                            |
++| CC7.4     | Incident lead coordinates containment and communications        | S19, dated incident timeline, decisions and evidence handling                                   |
++| CC7.5     | Service owner verifies recovery after incidents                 | Recovery approval, integrity checks, follow-up actions and retest                               |
++| CC8.1     | Release lead manages changes from review to deployment          | Match deployed revision to PR, approval, build, upgrade and verification, including emergencies |
++| CC9.1     | Management addresses disruption risk                            | Dependency scenarios, recovery objectives, exercises and residual risk review                   |
++| CC9.2     | Vendor owner tracks material suppliers and business partners    | Contracts, assurance coverage, exceptions, reassessments and exit plans                         |
++
++### Additional category decisions
++
++For every candidate category, record the promise, affected data, applicable services, owner,
++selection or exclusion rationale and CPA feedback. Split grouped references into individually
++reviewed rows in the private crosswalk before sign-off.
++
++| Category and references          | Ask the service owner                                                                | Candidate evidence                                                                   |
++| -------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
++| Availability A1.1                | How is capacity demand anticipated and measured?                                     | Load forecasts, usage, capacity alarms and scaling decisions                         |
++| Availability A1.2–A1.3           | What protections support the agreed recovery objectives and how are they tested?     | Environmental safeguards, backups, failover and measured restore exercises           |
++| Confidentiality C1.1–C1.2        | Which information is confidential and how is it protected through disposal?          | Classification, access decisions, retention, holds and verified deletion             |
++| Processing integrity PI1.1–PI1.2 | What constitutes correct processing and valid input?                                 | Business rules, input checks and reconciliation to source totals                     |
++| Processing integrity PI1.3–PI1.5 | How are processing, delivery and stored results verified?                            | Job outcomes, corrections, duplicate prevention, output and storage reconciliation   |
++| Privacy P1.1, P2.1               | What are people told and which choices are offered?                                  | Versioned notices, preference records and change communication                       |
++| Privacy P3.1–P3.2                | Is collection limited to the documented purposes and required permissions?           | Data inventory, form reviews and consent evidence where applicable                   |
++| Privacy P4.1–P4.3                | How are purpose, retention and disposal enforced?                                    | Use restrictions, scheduled deletion results, exceptions and holds                   |
++| Privacy P5.1–P5.2                | How do verified individuals access and correct records?                              | Request workflow, identity checks, outcomes and delivery logs                        |
++| Privacy P6.1–P6.7                | Who receives data and how are disclosures, provider obligations and notices handled? | Sharing inventory, approvals, records, vendor commitments and notification decisions |
++| Privacy P7.1, P8.1               | How are accuracy, complaints and monitoring handled?                                 | Quality checks, corrections, inquiry resolution and escalations                      |
++
++## Collect evidence that can be checked
++
++Keep the following records in an access-controlled operator location. Store references to evidence.
++Keep secrets, raw credentials, tokens, cookies, session IDs, full request and response bodies,
++customer records and private URLs out of the template. Establish retention, access and deletion
++rules before exporting. Restrict the evidence of incidents and personnel matters independently.
++See [OWASP logging guidance](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
++
++### Control record
++
++| Field      | Required content for the working plan                                                                    |
++| ---------- | -------------------------------------------------------------------------------------------------------- |
++| Identity   | Stable control ID, version, criteria, service, environment, responsible owner and reviewer               |
++| Objective  | Risk, promise, expected result and applicable population                                                 |
++| Operation  | Actor, trigger or cadence, steps, tools, dependencies and failure response                               |
++| Design     | Approved policy, code or configuration reference, version and implementation check                       |
++| Evidence   | Source of truth, independent population source, capture method, integrity check and restricted reference |
++| Assessment | Design status, operating status, test performed, reviewer, dates and limitations                         |
++| Lifecycle  | Retention decision, last review, next due date, exception ID, remediation and retest                     |
++
++Keep design and operation distinct. Suggested design states are **unknown**, **proposed**,
++**implemented** and **verified for a revision**. Operating states are **unknown**, **observed for
++a period**, **exception**, **overdue** and **out of scope with rationale**. An expired exception
++reopens the issue. An absence of events needs evidence that the complete population was empty.
++
++### Evidence cycle
++
++1. Record the control version, services, UTC period, source, collection identity, timestamp,
++   filtering rules, count, exclusions and custodian. Preserve immutable references or protected
++   copies when source retention is short. Restrict and record access to exports.
++2. Reconcile against an independent inventory. For changes, start from actual deployments and
++   work back to approvals. For departures, start from personnel records and check accounts.
++   For incidents, compare alerts and support escalations with case records. For backup jobs,
++   compare the schedule to completed runs and restoration results.
++3. Have a reviewer reproduce the population and inspect selected records, including exceptions,
++   unusual changes and services with different implementations. Document the selection method.
++   The examining firm determines its own testing and samples.
++4. Record missing intervals, collection failures, count differences, unresolved findings and
++   remediation. Preserve original records alongside corrected records. Never infer success from
++   an unavailable data source or backdate approval.
++5. Verify retrieval, access restrictions, integrity and disposal. Where evidence is shared across
++   services, attach the exact coverage list and the local verification for each service.
++
++### Worked example for change approval
++
++**Illustrative only.** A release owner wants evidence that every production API change in a given
++month had an authorized review. The source population is the deployment history. The reviewer
++groups retries by deployment identifier, follows each build digest to a source revision, then
++matches that revision to an approval, CI result, migration decision and post-deploy verification.
++A manual emergency change gets its own emergency record and follow-up review. A merge with no
++deployment remains outside the deployment count. A deployed revision without a matching approval
++is an exception even when all tests passed. Store counts, exceptions, review date, next check and
++restricted evidence references. Apply the same method separately to worker and web deployments.
++
++## Decide what can be said publicly
++
++- **Today.** Describe verified features and their release, such as scoped permissions and tenant
++  isolation tests. State important operator responsibilities. Avoid broad readiness claims while
++  the inventory is incomplete.
++- **After mapping and verification.** Describe the specific controls designed to support operator
++  readiness and link to evidence and limitations. Keep self-assessment clearly labeled.
++- **After examination.** Management reviews the actual opinion, restrictions, services, criteria,
++  applicable dates and permission to share. An accurate statement may say a named service was
++  covered by a specified SOC 2 report for a stated period, if the issued report supports it.
++  Review qualifications and exceptions before wording any claim. Limit report distribution to
++  permitted users. No clone, new service or unaudited period inherits coverage automatically.
++
++Have management review marketing language against current evidence and relevant obligations.
++The [FTC's guidance on security claims](https://www.ftc.gov/business-guidance/blog/2017/09/stick-security-apply-sound-security-practices-when-developing-new-products)
++explains the importance of substantiation. Recheck claims whenever scope, ownership, service
++operation or the report changes.
+diff --git a/docs/security/future-security-plan.md b/docs/security/future-security-plan.md
+index 55479f8..0f9c8aa 100644
+--- a/docs/security/future-security-plan.md
++++ b/docs/security/future-security-plan.md
+@@ -1,5 +1,9 @@
+ # Future Security Plan
+ 
++Use the [security master plan](./security-master-plan.md) for sequencing, decisions and completion
++criteria. This page retains the engineering backlog. Check current Doctor and CI behavior before
++promoting a candidate, since some checks already block changes.
++
+ This plan captures the security-verification work that should happen after the first clone baseline.
+ The pre-clone goal is to establish the contract and prevent new drift. The post-clone goal is to use
+ the updater pipeline to improve every downstream project incrementally.
+diff --git a/docs/security/scope-attack-surface-and-rollout.md b/docs/security/scope-attack-surface-and-rollout.md
+new file mode 100644
+index 0000000..02f9038
+--- /dev/null
++++ b/docs/security/scope-attack-surface-and-rollout.md
+@@ -0,0 +1,57 @@
++# Scope, attack surface, testing and rollout
++
++Use this addendum to the [security master plan](./security-master-plan.md) to plan reviews of
++the reusable template. Each operator assesses its own extensions, infrastructure and actual
++deployment separately. Record versions, site details, exceptions, incidents, owners, commercial
++terms and adoption evidence privately. Verify the installed revision before assuming any control
++is in place.
++
++## Proposed release sequence
++
++Group related changes when they share fixtures and verification. Keep each change independently
++reviewable. Ship urgent fixes as soon as they are ready. Follow the
++[private reporting process](../../SECURITY.md) for suspected vulnerabilities.
++
++| Release | Scope                                                       | Acceptance check                                                                           |
++| ------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
++| R1      | Authorization tests S05–S09 and the applicable checks below | Verify permitted and refused actions. Test compatibility before enforcing stricter limits. |
++| R2      | Audit reliability S10–S13                                   | Check failure handling, reconciliation and latency under load.                             |
++| R3      | Identity policy S14–S16                                     | Confirm enrollment, recovery, client compatibility and rollback before enforcement.        |
++| R4      | Maintenance S21–S22                                         | Publish the verified baseline. Measure new checks before making warnings blocking.         |
++
++## Review checklist
++
++The following tasks define questions for a review. Record evidence for each answer, including
++the tested revision and the environment. A route or feature absent from the template can still
++require review in an application.
++
++| ID  | Area                                | Evidence to collect                                                                                                                                              |
++| --- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
++| S26 | Headers and content security policy | Check actual API and web responses for production CSP, HSTS, framing and referrer policy. Review development-only exceptions.                                    |
++| S27 | CORS and CSRF                       | Exercise allowed and refused origins on cookie-authenticated writes, including REST and GraphQL. Verify cookie attributes and requests without an Origin header. |
++| S28 | Rate limiting                       | Test login, signup, reset, verification, invitations, MCP and webhooks. Check for account enumeration and legitimate retry behavior.                             |
++| S29 | GraphQL                             | Verify query cost, depth and batching limits, error disclosure and production introspection policy.                                                              |
++| S30 | Uploads                             | Check size, actual type, download headers and access control for public and private objects.                                                                     |
++| S31 | Webhooks and payments               | Verify signatures, replay handling, idempotency and server-side calculation of amounts.                                                                          |
++| S32 | MCP                                 | Verify token audience, expiry, tool permissions, tenant isolation, throttling and audit events in the installed package.                                         |
++| S33 | Outbound requests                   | Check user-influenced destinations, redirects and address resolution against allowed destinations and network policy.                                            |
++| S34 | HTML rendering                      | Review untrusted input in browser views, rich text and email. Test encoding and sanitization in each rendering context.                                          |
++| S35 | Injection                           | Inventory raw queries and dynamic commands. Check parameter binding and test rejection of unsafe input.                                                          |
++| S36 | Error handling                      | Verify that production responses omit internal details and logs redact sensitive data.                                                                           |
++| S37 | Secrets                             | Test startup validation with synthetic values, secret scanning and rotation procedures.                                                                          |
++| S38 | AI integrations                     | Where present, check tool permissions, data boundaries and the treatment of untrusted instructions.                                                              |
++
++## Testing and adoption
++
++Start with Doctor, test suites, dependency audits and CI. Verify which checks actually ran.
++Assign owners and deadlines to findings. Run additional scans only against authorized, isolated
++targets with synthetic data. Agree the scope, exclusions, stop conditions and evidence handling
++before commissioning an independent assessment. Obtain current quotes for the agreed scope.
++
++Use the [delivery playbook](./security-delivery-playbook.md) to select a pilot, verify recovery,
++monitor the release and decide whether to expand it. Record feed publication, adoption, deployment
++and runtime verification separately. Include any local integrations in the operator review.
++
++Use the [control and evidence map](./control-and-evidence-map.md) with management and an
++independent CPA firm to define the system, applicable criteria and review period. This checklist
++makes no assurance claim about the template or any deployment.
+diff --git a/docs/security/security-delivery-playbook.md b/docs/security/security-delivery-playbook.md
+new file mode 100644
+index 0000000..6a6c110
+--- /dev/null
++++ b/docs/security/security-delivery-playbook.md
+@@ -0,0 +1,324 @@
++# Security delivery playbook
++
++Use this with the [master plan](./security-master-plan.md) and [control map](./control-and-evidence-map.md).
++The plan defines the work. This playbook describes how to start, verify, release, pause and resume
++one change. It does not schedule jobs, publish notes, authorize a deployment or contact anyone.
++
++## Session checkpoint
++
++Keep the active record in the appropriate private workspace. Maintain a single current checkpoint
++followed by a dated history. Put framework-wide changes to approved policy into reviewed public
++documentation. Do not put operational findings, service lists or incident details here.
++
++```text
++Date and recorder
++Program revision and task IDs
++Current phase, owner, reviewer and approval limits
++Source branch, base revision, head revision and outstanding local changes
++Last verified template release and affected package versions
++Completed work and evidence references, with dates
++Tests actually run, counts, skips, warnings and failures
++Decisions made, rationale and superseded assumptions
++Open decisions, owner, due date and work they block
++Active exceptions, expiration and compensating controls
++Promotion, adoption and recovery status by service
++Processes or temporary resources still active
++First next action and expected result
++Independent work available while blocked
++```
++
++When resuming, check the repository and operator records against this entry. If they differ,
++reconstruct the sequence from commits, release notes, run results and deployment history. Record
++the discrepancy before carrying any completion claim forward. Keep prior results as history.
++
++## Work brief
++
++For every task, answer the following before implementation. If the design is unclear, the first
++deliverable is a decision memo or limited experiment using synthetic data.
++
++1. **Outcome.** Name the master plan ID, risk, affected user, protected resource, expected
++   behavior, excluded work and the exact decision an operator will be able to verify.
++2. **Current evidence.** Link the code and tests at a revision, state what they prove and identify
++   missing observations. Determine whether code, configuration, procedure or evidence must change.
++3. **Options.** Compare at least the viable choices on security guarantees, failure behavior,
++   usability, data retention, runtime cost, engineering effort, compatibility and recovery.
++   Record who decides and what would change the decision.
++4. **Boundaries.** List affected applications, services, routes, clients, background jobs, providers,
++   database objects, packages, generated artifacts and local differences. Keep the real inventory
++   private. Define equivalence for operators with custom implementations.
++5. **Sequence.** Split work into reviewable changes. Mark prerequisites, safe intermediate states,
++   changes that must ship together, feature activation, data migration and eventual cleanup.
++6. **Proof.** Identify positive, refusal, failure, recovery and compatibility tests as applicable.
++   Specify what will be inspected in the response, database, session, audit records and telemetry.
++   State which evidence is local, which comes from CI and which requires an operator.
++7. **Delivery.** Assign the implementer, reviewer, deployment owner, support contact and person
++   able to stop rollout. Estimate implementation effort, on-call time and ongoing cost separately.
++   Choose delivery mode, upgrade note order, release cohort, monitoring window and recovery route.
++8. **Closure.** Attach results and limitations. Record the decision on each exception, unresolved
++   risk, next review, exact rollback readiness and remaining adoption work. Link the post-change
++   observation to the same task.
++
++### Suggested first work briefs
++
++| Work        | First deliverable                                                    | Keep separate                 | Acceptance                                                                                |
++| ----------- | -------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
++| S03 and S04 | Reconcile guard descriptions and inventory assertions by operation   | Changing access policy        | Reviewer can identify the current policy, enforcement layer, evidence and open gaps       |
++| S05         | Test-only emulation lifecycle coverage with typed synthetic fixtures | Changes to identity behavior  | Both ordinary refusal and permitted restoration are verified through the API              |
++| S06         | Parameterized delegated permission matrix                            | Altering default role grants  | Permission-specific positive and negative outcomes, including revocation, have assertions |
++| S07 and S08 | Separate PRs for organization state and response privacy             | Broad resolver refactors      | Refusals preserve state and every applicable view limits fields as specified              |
++| S10 and S11 | Event inventory, durability ADR and isolated pilot proposal          | Platform-wide audit migration | Accepted loss and outage behavior, transaction design, load budget and recovery proof     |
++
++Test-only PRs can share a release when each is independently understandable. If testing indicates
++an unfixed security issue, stop public discussion of that behavior. Use the [private reporting
++process](../../SECURITY.md), keep work in the advisory's private fork, and ship the fix before a
++generic note or disclosure under the [repository policy](../PUBLIC-REPOSITORY-POLICY.md).
++
++## Translate a decision into a release
++
++### Plan the smallest safe unit
++
++- **Independently releasable.** The prior and next clients work with the deployed API, the
++  migration is compatible, authorization holds and operators can verify and recover independently.
++- **Coupled.** A schema, guard, generator, client or package change needs its counterpart for a
++  safe, working state. Describe the complete set and how to validate it as one release. Separate
++  review PRs are appropriate only if intermediate versions remain safe and buildable.
++- **Breaking.** Specify the minimum compatible baseline, migration path, operator preflight,
++  communication, fallback and explicit removal condition. Prefer adding support, migrating,
++  observing and then retiring the old contract. Follow the [API lifecycle](https://github.com/nestledjs/nestled-dev-template/blob/d120772d2d5edc03a4ec7102a07f74f7a3caedce/docs/dev/api-contract-lifecycle.md).
++- **Urgent.** Use a private, expedited response. Limit collateral changes, preserve review and
++  recovery evidence, record deferred checks with deadlines and review them afterward.
++
++Use the [joint December security notes](../../.nestled-updates/upgrade-notes/2026-12-09-org-role-binding-and-invite-token.yaml)
++as a precedent for unavoidable coupling. Their patches shared files and needed verification as
++a set. Aim for independently buildable updates when practical. A note's `applyAfter` orders work.
++It does not by itself make a partial installation safe.
++
++### Choose the path
++
++| Change                                                        | Delivery                                   | Required review                                                                   |
++| ------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------- |
++| Application code, Prisma, CI, local scripts or reusable tests | `code-patch`                               | Explain the behavior and how to adapt it to local source                          |
++| Published library only                                        | `package-release`                          | Verify the actual registry version, requested range and lockfile                  |
++| Library and application integration                           | `hybrid`                                   | Resolve published dependencies first, then adapt the local source and verify both |
++| Historical or development-only record with no adoption work   | `priority: ignore` when a note is required | Give the reason, keep it non-actionable                                           |
++| Operational procedure or installation-specific change         | Restricted operator record                 | Verify separately even when no framework release is involved                      |
++
++For a package change use the [repository release process](../../AGENTS.md), confirm project-specific
++rules, scope the release, version through the prescribed tooling, tag only the landed revision
++after successful publication and verify registry and tag agreement. Account for dependency cascades.
++Published versions cannot be undone by reverting a source PR. Plan a compatible corrective version.
++
++### Prepare the change and upgrade note
++
++- [ ] Start ordinary work on a task branch from current `origin/develop`. Preserve existing
++      user changes. Land by reviewed PR to `develop`. Observe the private security procedure above.
++- [ ] Reconcile the intended control with the [threat model](./threat-model.md), operation policy
++      and existing tests. Include the minimal compatible change and the verifying assertions.
++- [ ] Specify prerequisites, affected paths present in downstream source, intent, rationale,
++      package versions, safe skip conditions, equivalents, dependencies, migration order,
++      environment changes, expected restarts, worker impact, operator steps and verification.
++      Explain how an operator recognizes a failed or partial installation.
++- [ ] Follow [note authoring](../../.nestled-updates/upgrade-notes/README.md). Share only generic,
++      template-relative instructions. Spell out package and lockfile changes explicitly. If two
++      notes edit the same file, declare order. Avoid replaying archived history. Treat a justified
++      skip as a recorded decision and verify the equivalent safeguard where applicable.
++- [ ] Review Prisma migrations for existing data, lock duration, contention, concurrent writers,
++      prior checksums, resource use and old API compatibility. Test upgrades with representative
++      synthetic history and a fresh database. Document when a maintenance window is needed.
++      The [authentication rollout](../auth-record-rollout.md) illustrates why order matters.
++- [ ] State who can authorize activation and rollback. Establish the last compatible version,
++      recovery proof, partial failure behavior, signal thresholds and communication route before
++      starting. Version configuration and evidence formats alongside behavior.
++
++## Verification menu
++
++Run appropriate checks from the repository root using pinned dependencies. The following are
++reference commands for future changes. Record the exact revision, toolchain, time, target, filters,
++cache status, output totals and exceptions for each run. A command listed here is not a run result.
++
++**Documentation, guard and upgrade checks**
++
++```bash
++git status --short --branch
++git rev-parse HEAD
++git diff --check
++pnpm format:check
++pnpm run nestled-doctor
++pnpm template:validate-upgrade-notes
++```
++
++**Focused verification and the original review selection**
++
++```bash
++pnpm nx run-many -t test -p api-utils api-custom --parallel=1 --skip-nx-cache
++pnpm nx e2e api-e2e -- src/security/permissions.spec.ts src/security/data-isolation.spec.ts src/security/organization-role-binding.spec.ts src/auth/account-confirmation.spec.ts src/auth/auth-crud-invariants.spec.ts src/auth/auth-generation.spec.ts
++```
++
++Add new suites to the selection as coverage expands. Run the full API end-to-end suite for
++release verification. Use [the test harness](../../apps/api-e2e/README.md) with local disposable
++PostgreSQL, isolated Redis, mock providers and a free test API port. It migrates and seeds data.
++Never point it at an existing service database. Check the expected port first. Stop only processes
++started by the task. Verify their shutdown. `api-e2e:test` covers test support. `pnpm test` does
++not exercise the database-backed API.
++
++**For schema or selection changes**
++
++Use `pnpm db-update` for a Prisma schema change under the [repository workflow](../../AGENTS.md).
++Inspect regenerated artifacts. Do not hand-edit generated files. The workflow includes schema
++and SDK generation. For changed selections and refreshed schema, run the applicable checks.
++
++```bash
++pnpm verify:selects
++pnpm verify:select-coverage
++pnpm verify:fragments
++pnpm verify:session-decisions
++```
++
++Schema and selection consistency cannot establish authorization. Review the viewer, organization,
++role and permitted fields independently. Check REST, SDK, external clients and generated admin
++operations against the same approved contract.
++
++**For release candidates, according to scope**
++
++```bash
++pnpm lint
++pnpm typecheck
++pnpm test
++pnpm nx e2e api-e2e
++pnpm build:api
++pnpm build:web
++pnpm audit
++```
++
++Check relevant [CI jobs](../../.github/workflows/ci.yml), including secret scanning, generated
++artifacts and the affected build matrix. Confirm the expected tests actually ran and failed
++assertions would fail CI. Record stale outputs, skipped suites, unverified dependencies and
++intermittent failures. Escalate suspect dependency findings for private review according to the
++[dependency policy](./dependency-review.md).
++
++## Promotion and adoption
++
++1. **Verify source.** Match approved revision, note set and published dependency versions. Test
++   the complete set. Check that public diffs, sample data and logs contain no private identifiers.
++2. **Verify promotion.** Follow the established promotion process. Use the
++   [bootstrap document](https://github.com/nestledjs/nestled-dev-template/blob/d120772d2d5edc03a4ec7102a07f74f7a3caedce/docs/dev/public-template-bootstrap.md) for repository roles only.
++   Routine releases do not repeat the one-time reset. Check the clone-facing documentation,
++   dependencies, generated artifacts and upgrade order. Verify an independent fresh clone and
++   a representative upgrade before treating a release as ready.
++3. **Validate privately.** Rehearse each operator's adaptation on a branch and isolated database.
++   Compare supported versions, package drift, custom code, data readiness, configuration, worker
++   activity and backup restoration proof. Account for locally implemented equivalents.
++4. **Pilot deliberately.** Choose a representative, recoverable service. Confirm approved limits
++   and on-call availability. Verify migrations, service health, core permitted workflows, documented
++   refusal outcomes using authorized checks, background jobs, audit delivery and monitoring.
++   Use production observations and approved smoke checks. Keep synthetic security tests isolated.
++5. **Observe before expanding.** Compare to the pre-change baseline over the agreed window,
++   including a normal use period and relevant scheduled jobs. Require explicit reviewer acceptance.
++   Expand in small groups that include meaningful variations. Record evidence per service.
++6. **Close the release.** Compare the installed and intended revisions, local changes, remaining
++   exceptions and operator steps. Record recovery readiness and next review. Track public feed
++   publication separately from verified adoption. Public adopters select their own timing.
++   No operator monitoring is assumed.
++
++### Stop and recover
++
++| Signal                                                               | Immediate action                                                                              | Required proof before continuing                                                   |
++| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
++| Unexpected permission, identity or cross-tenant result               | Halt expansion, contain the affected capability and open a restricted incident                | Scope, verified correction, refusal and permitted results, incident owner approval |
++| Migration failure or inconsistent records                            | Hold affected writes if needed, record applied migrations and determine a safe forward repair | Data integrity, migration state and compatible API verified                        |
++| Lost audit events or growing delivery backlog                        | Pause expansion, preserve logs and reconcile durable state                                    | Reviewed loss window, repaired delivery, bounded backlog, tested reconciliation    |
++| Excessive denials, sign-in errors, latency or job failures           | Compare baseline, pause activation and invoke the pre-approved recovery option                | User journeys, jobs, health and performance back within limits                     |
++| Missing evidence, incomplete dependency set or unavailable responder | Hold the cohort and assign an owner                                                           | Evidence restored, compatible components verified and responders available         |
++
++Use a previous build only if it remains compatible with data, credentials and the security
++requirement. Otherwise use a forward correction or contain the feature. Keep completed migrations
++and audit history intact. A database restore needs explicit authorization, a known recovery point,
++a reconciliation plan for intervening writes and proof from an isolated restoration. Never
++silently resume after a failed control or roll back into a known unsafe state.
++
++## Doctor and CI promotion
++
++Use [Doctor](https://github.com/nestledjs/nestled-dev-template/blob/d120772d2d5edc03a4ec7102a07f74f7a3caedce/docs/dev/doctor.md) and [security evaluations](https://github.com/nestledjs/nestled-dev-template/blob/d120772d2d5edc03a4ec7102a07f74f7a3caedce/docs/dev/security-evals.md) as the starting
++point. Check the installed version and existing rule behavior first. Preserve changed-line and
++guard regression checks that already block work.
++
++1. Specify the guarantee and what the rule can observe. Include a conforming fixture, a failing
++   fixture, a justified alternate implementation and an unavailable-input case.
++2. Run a new check in reporting mode on a fresh clone and representative customized code. Record
++   false positives, missed cases, runtime impact, owner feedback and a clear repair message.
++3. Review results with maintainers. Publish the minimum tool version, applicability, remediation,
++   migration window and exception policy. Confirm unsupported inputs are reported as unknown.
++   Decide D10 before enabling a required gate. Keep judgment-dependent checks with reviewers.
++4. Roll out the gate in stages. Test it on genuinely changed code with fresh outputs. Review
++   exception growth, expiry and regressions. If a new rule malfunctions, require an equivalent
++   manual review until repaired. Never weaken the protected behavior to silence a rule.
++
++A proposed **local** report includes control ID and version, applicable component, source
++revision, run time, command or review method, result, evidence age, limitation and next action.
++Use `pass`, `fail`, `warning`, `unknown`, `manual review` and `not applicable with reason`.
++A static rule can establish a declaration. A test can establish an observed outcome. The operator
++still needs evidence for the deployed period. Never output a global compliance verdict.
++
++## Incident and recovery exercise
++
++Use a synthetic scenario for rehearsal. For a real event, activate the operator's restricted
++incident process immediately. See [NIST incident response guidance](https://doi.org/10.6028/NIST.SP.800-61r3).
++
++1. The responder timestamps the report, records source and uncertainty, assigns a lead and limits
++   access to evidence. An unexplained signal warrants triage. A missing test alone is a coverage gap.
++2. Preserve records and their provenance while containing ongoing harm. Restrict implicated
++   privileges, revoke affected sessions including actor-owned emulation sessions and rotate exposed
++   credentials with service continuity in mind. Preserve a trusted recovery route.
++3. Reconstruct actor, effective identity, affected service, tenant, action, object, outcome and
++   time window. Review available audit, security, session and deployment records. Use the
++   [review guide](./authorization-review.md) to interpret incomplete evidence. Separate confirmed
++   disclosures and changes from possible exposure and unknowns.
++4. Engage privacy, legal and contractual owners for required notices and deadlines. Record who
++   decides, the basis, communication approvals and times. Use private template reporting for a
++   suspected shared defect. Keep installation details in restricted operator records.
++5. Restore approved roles, credentials and data. Reconcile ownership, unauthorized invitations
++   and other durable changes. Verify the corrective control, permitted access, refusals and
++   monitoring. Obtain recovery approval and watch for recurrence.
++6. Review the timeline, explain what was missed, update the control map and create corrective
++   actions with deadlines. Rehearse again and verify closure. Retain original evidence.
++
++## Review cadence and scorecard
++
++These are proposed operating intervals. Align them with service commitments, risk, capacity and
++the examining firm's needs. They are not prescribed SOC 2 frequencies.
++
++| Trigger                           | Proposed review                                                              | Evidence to retain privately                                   |
++| --------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
++| Every relevant change             | Scope, approvals, tests, migration, release and rollback                     | Revision, build, review, outcome and deployment reconciliation |
++| Ongoing or on alert               | Access events, audit delivery, backup completion and service health          | Signal history, response owner, disposition and gaps           |
++| Weekly                            | Rollout status, failed controls, open decisions, evidence failures           | Prioritized actions, owners and expected closure               |
++| Monthly                           | Control populations, evidence quality, exception aging and changes to scope  | Review record and sampled re-performance                       |
++| Quarterly or on material change   | Privileged access, recovery exercises, supplier changes and unresolved risks | Decisions, removals, measured recovery and retests             |
++| Before the agreed reporting cycle | Commitments, scope, control design, criteria revision and report claims      | Approval, action plan, revised description and review date     |
++
++Use denominators and show unknowns. Report verified services over applicable services, covered
++authorization decisions over documented decisions, reconciled events over expected durable events,
++reviewed changes over deployed changes, current evidence over evidence due, overdue exceptions by
++risk and recovery tests meeting both objectives over tests due. A missing expected population is
++**unknown**. A missed due date stays visible. Avoid averaging critical failures into a single score.
++
++## Private record templates
++
++Copy the following fields into a restricted tracker. Never fill them with real installation
++information in the public repository.
++
++- **Decision** — ID, question, alternatives, recommendation, evidence, approver, decision date,
++  consequence, affected work, revisit condition and superseded decision.
++- **Risk or exception** — service, control, risk, scope, reason, compensating action, residual
++  impact, accepting authority, expiration, remediation owner, retest and closure evidence.
++- **Rollout** — baseline, release, package versions, note IDs, prerequisites, adaptations,
++  tests, backups, migration, stopped or restarted services, deployment time, observation
++  window, stop conditions, approval, recovery procedure and measured result.
++- **Exercise** — scenario, participants, objective, assigned decisions, start and finish,
++  expected and observed results, integrity check, notification decisions, unresolved actions
++  and next exercise.
++- **Evidence** — control, service population, period, source, collection time, integrity reference,
++  count, exclusions, owner, reviewer, finding, disposition, retention and access rules.
++
++Finish every session by updating the [checkpoint](#session-checkpoint). The next reader should be
++able to name a single action, its prerequisites and the evidence that will let them move on.
+diff --git a/docs/security/security-master-plan.md b/docs/security/security-master-plan.md
+new file mode 100644
+index 0000000..92b4915
+--- /dev/null
++++ b/docs/security/security-master-plan.md
+@@ -0,0 +1,365 @@
++# Nestled security and SOC 2 readiness master plan
++
++**Start here · Planning baseline 2026-12-15 · Source reviewed at `d120772`**
++
++Make security a maintained feature of Nestled. A new application should start with documented,
++tested protections. An existing application should be able to identify what changed, verify its
++own implementation and show who reviewed the result. A service operator should be able to produce
++evidence for a defined period without reconstructing it from memory.
++
++**Current position.** The initial authorization review is complete. The first uncompleted task is
++**S01**. No operator assessment, readiness conclusion, downstream adoption, examination or
++release is recorded by this plan. Work IDs below are local references, not issue numbers. The
++plan proposes work and sequencing. It authorizes no production action.
++
++**Read with the [scope, attack surface and rollout addendum](./scope-attack-surface-and-rollout.md)**
++for four proposed releases, review tasks S26–S38, testing and adoption evidence.
++
++## How to use this plan across sessions
++
++1. Read the latest private handoff for operator work and this page for framework work. If there
++   is no handoff, create a private copy of the [checkpoint](./security-delivery-playbook.md#session-checkpoint)
++   and begin with S01. Keep sensitive records out of this repository.
++2. Check the current branch, revision, outstanding changes and repository guidance. Compare with
++   the last checkpoint. Preserve work in progress. Verify whether cited tests, decisions and
++   upgrade notes still describe the checked-out release before relying on them.
++3. Pick the first unfinished task whose inputs are available. If it requires a decision, prepare
++   the alternatives, owner and evidence, log the dependency, then take the next independent task.
++   Evidence collection and operational discovery start during Phase 1.
++4. Turn that task into a bounded plan with [the work brief](./security-delivery-playbook.md#work-brief).
++   Implement only within the authorized scope. Keep separate records for implementation, testing,
++   publication, installation and operation. A merged change proves only one of those steps.
++5. At the end, leave the revision, result, evidence location, open decisions, rollback status and
++   **one exact next action**. Cross out a task only after someone can reproduce its acceptance
++   check. For framework work, use a reviewed PR and update these docs when expectations change.
++
++| What you need                                              | Where to start                                                                                        |
++| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
++| What was checked and what remains uncertain                | [Authorization review and test results](./authorization-review.md)                                    |
++| First deliverables, dependencies and open decisions        | [Program decisions](#program-decisions) and [the six phases](#phase-1-establish-the-standard)         |
++| Proposed control owners, tests, evidence and SOC 2 mapping | [Control and evidence map](./control-and-evidence-map.md)                                             |
++| How to turn tasks into plans, release, recover and resume  | [Delivery playbook](./security-delivery-playbook.md)                                                  |
++| What can go into a public PR or upgrade note               | [Public repository policy](../PUBLIC-REPOSITORY-POLICY.md) and [private reporting](../../SECURITY.md) |
++
++## Program decisions
++
++### Agreed direction
++
++- Run one coordinated security program with small, verifiable releases. Use the early adoption
++  window to make necessary foundational changes. Preserve independent recovery wherever possible.
++- Build reusable safeguards and checks upstream. Require each operator to verify its deployment,
++  including local customizations. Support new clones and upgrades from older baselines.
++- Begin with the evidence gaps already identified. Improve detection and audit durability
++  alongside authorization. A confirmed security defect takes the private response path immediately.
++- Specify the guarantee, automate what is observable, then promote reliable new checks from
++  warning to blocking. Keep existing blocking controls active. Humans own business intent,
++  risk acceptance, operating evidence and publication decisions.
++- Pursue SOC 2 readiness. Seek early input from an independent CPA firm on scope and evidence.
++  Keep framework capabilities, organizational controls and service-specific evidence distinct.
++- Preserve operator privacy. Public adopters should be able to assess their own installations
++  locally. No central reporting of installation identity or customer data is part of this plan.
++
++### Decisions already made in the repository
++
++The [threat model](./threat-model.md), [auth guarantees](./auth-invariants.md),
++[scoped permissions](./scoped-rbac.md) and [trust boundaries](./trust-boundary-map.md) are the
++starting contracts. Generated CRUD stays root-only. Handwritten application operations use
++purpose-built inputs, explicit authorization and bounded Prisma data access. No local workflow
++justifies weakening the generated surface. Management roles, organization roles and root status
++remain distinct. An operator needs an independently tested recovery procedure for privileged
++access before changing how root is represented.
++
++Template changes flow from `nestled-dev-template` through promotion to `nestled-template`.
++New applications clone the promoted source. Existing applications consume upgrade intent through
++the update feed and adapt it to their own code and dependencies. The [upgrader contract](../../.nestled-updates/UPGRADER-CONTRACT.md)
++and [note authoring rules](../../.nestled-updates/upgrade-notes/README.md) govern this work.
++A published note alone cannot establish adoption.
++
++### Decisions still open
++
++Suggested defaults are planning proposals. Replace each with a dated decision, accountable person,
++evidence, alternatives considered, affected releases and a condition for reopening it. Use a public
++[architecture decision record](../decisions/README.md) for general design and a restricted register
++for actual operators, risks, contracts, exceptions and costs.
++
++| ID  | Decision and owner                                                                                           | Evidence required before deciding                                                                        | Needed before                               |
++| --- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
++| D01 | Sponsor names the accountable service organization, product owners, security lead and independent reviewer   | Responsibility and contract inventory, available time, decision authority and budget                     | Approving scope                             |
++| D02 | Management and CPA firm determine combined or separate examination boundaries                                | System descriptions, shared controls, exceptions, legal and operational ownership, customer expectations | Setting a report date                       |
++| D03 | Sponsor and CPA firm choose criteria, report type, period and users                                          | Commitments, procurement needs, applicable criteria edition, readiness evidence and cost                 | Observation or public claims                |
++| D04 | Engineering and security set the supported baseline and compatibility window                                 | Actual version distribution, local differences, clients, package versions and recovery tests             | Publishing a breaking change                |
++| D05 | Security and product confirm emulation eligibility, approval, allowed activity and session termination rules | Support needs, current behavior, account confirmation rules and target privilege model                   | Finalizing emulation assertions             |
++| D06 | Architecture and operations choose audit durability per event class                                          | Loss tolerance, atomicity, latency, outage behavior, volume and recovery tests                           | Implementing audit changes                  |
++| D07 | Privacy and operations decide collection, retention, location, access and disposal                           | Data inventory, contracts, legal review, monitoring use, storage cost and holds                          | Collecting new evidence                     |
++| D08 | Identity owner sets privileged MFA, session limits, recovery, credential rotation and enforcement schedule   | Account types, enrollment and recovery readiness, support and client compatibility                       | Enforcing stricter policy                   |
++| D09 | Operations and service owners set recovery targets and rollout limits                                        | Service promises, critical journeys, observed error rates, load, restoration times and staffing          | Pilot approval                              |
++| D10 | Engineering sets Doctor warning promotion, exception and expiry rules                                        | Representative changed and unchanged projects, false positives, remediation cost, version support        | New blocking checks                         |
++| D11 | Release owner defines pilot selection, observation window, emergency channel and stop authority              | Representative environments, rollback rehearsals, on-call capacity and downstream adoption evidence      | First rollout                               |
++| D12 | Management sets evidence storage, review cadence, access and assurance communications                        | Completeness tests, auditor requests, approved retention and permitted distribution                      | Collecting formal evidence or making claims |
++
++## Starting evidence and limits
++
++The [review](./authorization-review.md) recorded **1,525 passing unit tests** and **76 passing
++end-to-end tests** across six selected suites using synthetic data. The unit tests comprised 179
++in `api-utils` and 1,346 in `api-custom`. The end-to-end run included 28 organization role-binding,
++15 permission, 9 data isolation, 10 account confirmation, 9 administrative auth record and 5 auth
++generation cases. Support tests are excluded. Doctor passed with warnings. These counts describe
++one revision. Preserve them as historical observations and record new runs separately.
++
++That review found an audit reliability limitation and four weaknesses in verification. It did
++not establish unauthorized access. It did not examine installed systems, logs, vendors, personnel
++controls or every route. Treat those areas as **unassessed**. A high follow-up priority is a
++planning judgment, never a vulnerability rating or compliance percentage.
++
++| Area                | Evidence available                                                                                    | What still needs proof                                                             | Task    |
++| ------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------- |
++| Emulation           | Guard metadata, principal checks, actor-owned sessions, expiry, restoration and revocation unit tests | Full permitted and refused identity lifecycle through the running API              | S05     |
++| Administration      | Scoped policies, grant limits, service tests and comparisons of ordinary and root users               | Delegated readers, managers and revoked grants at runtime                          | S06     |
++| Organization writes | Owner checks, role binding, account confirmation and database constraints                             | Deterministic refusal and unchanged durable state in the three ambiguous cases     | S07     |
++| Cross-user reads    | Colleague selection and populated direct and nested member responses                                  | Equivalent inviter privacy and response-level coverage across other views          | S08     |
++| Audit reliability   | Ownership transfer writes its audit record transactionally, while some writes log afterward           | Which events must survive failure, and how to detect and reconcile missing records | S10–S12 |
++
++## Who owns what
++
++| Layer        | Responsible role                     | Deliverable                                                                                                 | Independent check                                                  |
++| ------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
++| Framework    | Maintainer                           | Safe defaults, tests, generators, Doctor, upgrade notes, documentation and compatible packages              | Reviewer verifies fresh clone and upgrade                          |
++| Organization | Management and security lead         | Risk ownership, staffing, policies, vendor oversight, access reviews, incident process and evidence custody | Reviewer checks actual populations, exceptions and follow-through  |
++| Service      | Application owner and operations     | Correct deployed versions, configuration, local features, monitoring, recovery and service commitments      | A second reviewer verifies service-specific evidence               |
++| Assurance    | Management with independent CPA firm | System description, management assertion, scope, examination and accurate communications                    | CPA firm independently determines procedures and issues its report |
++
++A small team may combine roles. Record who approves high-impact changes when the implementer
++also operates the service. Agree on a second review or compensating oversight and retain proof.
++A shared control needs evidence of **where it applies** and how local deviations are handled.
++
++## Phase 1. Establish the standard
++
++**Purpose.** Produce the scope, ownership, risk inventory, verification method and first work briefs.
++No runtime change is needed. S01–S04 can proceed alongside operations discovery in S17–S20.
++
++- [ ] **S01 · Establish the starting record.** The program lead records the current source revision,
++      promoted release, applicable package versions, adoption evidence and outstanding work.
++      Open the control, risk, decision and exception registers. Name one person for each decision.
++      Preserve unknowns. Produce a one-page charter stating desired outcomes, exclusions,
++      capacity and escalation route.
++- [ ] **S02 · Map the system.** Operators trace a representative login, tenant action, privileged
++      action and release from origin to storage, logging and recovery. List data classes, service
++      commitments, external processors, administrative entry points and the teams that control them.
++      Use the [scope procedure](./control-and-evidence-map.md#build-the-system-description).
++      Draft alternative scopes and an auditor question list. Record D01–D03 as pending where needed.
++- [ ] **S03 · Reconcile security expectations.** Compare the source, docs, committed guard baseline,
++      allowlists and active tests. Resolve the older [emulation decision](../decisions/0002-emulation-privilege-ceiling.md)
++      describing a root guard against current scoped delegation. Reconcile the [scoped RBAC decision](../decisions/0003-scoped-rbac-and-management-surfaces.md)
++      with the [global declaration check](../../libs/api/utils/src/lib/guards/global-auth.guard.ts)
++      and the [composed authentication guards](../../libs/api/utils/src/lib/guards/access-policy.decorator.ts).
++      Record which decisions are superseded. Preserve the privilege ceiling. Do not change runtime
++      policy solely to match historical wording.
++- [ ] **S04 · Establish the verification baseline.** Reproduce relevant tests in isolation. Inventory
++      Doctor versions, warnings, failure rules, SDK exceptions and evidence freshness. Map controls
++      to owners and residual risks using the control map. Identify the first three releases and
++      estimate engineering, operational and support capacity separately. Decide D04 and draft D10.
++
++**Exit check.** A reviewer can identify every proposed service boundary, distinguish unknowns
++from exclusions, find an owner and next action for every material gap, and reproduce a baseline.
++CPA scope questions may stay open while reversible engineering tasks proceed. Do not start the
++formal observation period on an assumed boundary.
++
++## Phase 2. Verify authorization and identity
++
++**Purpose.** Make confidence depend on observable outcomes. Start after S03 for the affected
++policy. Keep test improvements separable from behavior changes. In parallel, scope audit
++reliability in S10. Use the [review guide](./authorization-review.md) for code and spec locations.
++
++- [ ] **S05 · Emulation lifecycle.** Agree D05. Add a focused API suite with ordinary, organization
++      administrator, delegated support and root fixtures. Verify an ordinary refusal leaves the
++      effective user, session and cookie state unchanged and creates no success event. In the
++      permitted case verify actor and subject, authorization relative to the target, actor-owned
++      expiry, current credentials, account confirmation restrictions, restoration, logout and
++      revocation. Assert a root target is always refused and delegates cannot act on peers or
++      higher privilege. Correlate the intended events with persisted outcomes. Keep raw credentials
++      out of output.
++- [ ] **S06 · Delegated administration.** Build a matrix of anonymous, ordinary, tenant administrator,
++      platform reader, manager, support delegate and root against user reads, user management,
++      audit reads, role assignment, emulation and root-only CRUD. Include overlapping roles, affected
++      assignees, immutable roles, grant limits and permissions after revocation. Compare expected
++      results with the running API, returned fields, database changes and audit records. Include
++      a permitted case for each supported privilege. Validate the client mirrors server decisions.
++- [ ] **S07 · Organization writes.** Separate input-contract checks from policy checks in the
++      [isolation suite](../../apps/api-e2e/src/security/data-isolation.spec.ts). Three cases allow
++      generic server failures. Require the intended response category and matching data outcome.
++      Compare relevant organization names, memberships, roles, invitations, owner and active context
++      before and after a refusal. Retain positive Owner, Admin and Member fixtures, confirmation,
++      concurrent transfer and database consistency coverage. Verify current grants on a later request.
++- [ ] **S08 · Field visibility.** Record allowed fields for self, colleague, unrelated user and
++      permitted staff. Apply populated synthetic fixtures to direct and nested member lists,
++      inviters, profiles, summaries, pagination, counts and computed fields. Check the full GraphQL
++      result, including partial data and error text. Confirm intended public fields remain useful.
++      Keep field-level assertions alongside the existing Prisma selection tests.
++- [ ] **S09 · Extend and maintain coverage.** Compare the current test inventory with older
++      [auth checklists](./auth-invariants.md) before adding work. Reconcile expired and revoked
++      credentials, identity isolation, single-use reset and verification flows, account linking,
++      machine identities and sensitive account changes. Include REST, workers and integrations
++      where they implement the same guarantee. Add typed fixtures and remove relevant unsafe
++      casts. Track test discovery, skipped cases, intermittent results and open handles separately.
++
++**Exit check.** Each reviewed decision has a positive and negative assertion at the appropriate
++layer, a matching test name, and an explanation of any untested surface. No generic server error,
++empty fixture or skipped suite counts as proof. Retain a sanitized CI summary. If behavior
++contradicts policy, preserve the minimum evidence privately and follow [SECURITY.md](../../SECURITY.md)
++before publishing the affected change.
++
++## Phase 3. Make audit evidence reliable
++
++**Purpose.** Know whether a sensitive action completed, who acted, which identity it affected
++and whether the history is complete. Start the design now. Move each event family separately
++after D06 and D07.
++
++- [ ] **S10 · Inventory events and choose guarantees.** Start with role and owner changes, account
++      state, credential and token changes, emulation, high-impact organization writes and access
++      to restricted logs. Add exports, storage, billing, webhooks and operational changes according
++      to risk. For each, record event meaning, source, audience, transaction boundary, actor,
++      effective identity, subject, organization where relevant, success, refusal, recovery action,
++      maximum tolerated loss and delay, retention and owner. Distinguish an attempt, a committed
++      result and delivery to a monitoring service. Document whether reads need specific evidence.
++- [ ] **S11 · Pilot a durable write.** Use an organization rename as a small candidate. Contrast
++      its current best-effort write with the transactional ownership transfer. Write an ADR before
++      changing failure behavior. Choose a same-transaction audit row for local atomic history or
++      a durable outbox in that transaction if external delivery must survive downtime. Reserve
++      best-effort writes for classes whose loss was explicitly accepted. Estimate added latency,
++      lock contention, storage and availability costs. Define how denied and rolled-back outcomes
++      are recorded separately without inventing successful actions.
++- [ ] **S12 · Prove delivery and recovery.** Exercise success, refusal, rollback, concurrent writes,
++      retries, unavailable storage or delivery, partial outages, delayed processing and recovery
++      with synthetic data. Reconcile committed changes with unique logical events. If using an
++      outbox, prove idempotent processing, bounded retries, backlog alerts and safe reprocessing.
++      Confirm a failure produces the documented user outcome and a signal a responder receives.
++      Do not backfill guesses as historical events. Record irrecoverable evidence gaps.
++- [ ] **S13 · Apply the pattern and protect the history.** Migrate event families in risk order.
++      Use an approved field list, stable event version, correlation reference and UTC timestamps.
++      Minimize before and after values. Restrict read, export, alteration and disposal rights.
++      Monitor changes to the logging system itself. Verify retention, holds, deletion, access
++      review, tamper detection and export redaction. Review whether an independent protected copy
++      is required. Prove one incident timeline can be reconstructed from restricted records.
++
++**Exit check.** For every high-impact event, an operator can explain durable success, expected
++failure, alert ownership and reconciliation. Record measured overhead, recovery time, known gaps
++and expiry of accepted exceptions. If logging is required to commit, exercise service continuity
++and communicate that change to operators before broad adoption.
++
++## Phase 4. Harden authentication and access management
++
++**Purpose.** Align product roles and actual account administration. These releases may affect
++real users. Require S05–S07, the relevant audit coverage and D08 for enforcement.
++
++- [ ] **S14 · Define policy by identity class.** Inventory ordinary users, workforce, privileged
++      operators, support, emergency accounts, automation, integrations, API tokens and service
++      accounts. Document enrollment, MFA, session lifetime, renewal, device changes, inactivity,
++      reauthentication, recovery, privilege review and revocation. Separate platform access from
++      tenant management. Document responsibility for federated identity and support exceptions.
++- [ ] **S15 · Prepare migration and recovery.** Measure enrollment and active client compatibility.
++      Design additive changes and operator preflight checks. Exercise account recovery, credential
++      rotation, disabled users, session replacement, role removal, tenant changes, service
++      continuity and emergency access in isolation. Preserve a reviewed way back to an authorized
++      administrator. Plan customer communication, support staffing and the handling of existing
++      sessions. Decide which changes require deliberate sign-out.
++- [ ] **S16 · Enforce one policy at a time.** Start with privileged identities if evidence supports
++      it. Use an adoption report before enforcement. Track legitimate sign-in, recovery completion,
++      unexpected denials, effective revocation, help requests and audit delivery. Roll out to
++      additional cohorts only after the agreed observation. Retire temporary compatibility
++      paths with owners and dates. Repeat for tokens, service accounts and external integrations.
++
++**Exit check.** A reviewer can follow an approved grant from request through removal, verify
++revocation across applicable interfaces, validate recovery and explain any remaining exceptions.
++No emergency procedure should restore a revoked credential or silently broaden permission.
++
++## Phase 5. Verify infrastructure and operating practices
++
++**Purpose.** Establish what must happen outside the codebase. Begin inventory and evidence
++capture during S02. Only changes that belong to a reusable product go through the public feed.
++
++- [ ] **S17 · Environment standard.** Build a private inventory of production and non-production
++      services, data stores, queues, workers, identity providers, storage, domains and deployment
++      principals. Record boundaries, privileged paths, encryption ownership, key rotation,
++      configuration sources, logging, backups and regional obligations. Compare each running
++      service with its approved configuration. Verify health, migration, secrets preflight,
++      environment separation, job continuity and alert routing. Sample provider settings directly.
++- [ ] **S18 · Secure delivery and dependencies.** Review branch protections, reviewer authority,
++      CI permissions, secret scanning, artifact provenance, package ownership, test isolation,
++      release approvals and emergency change records. Use the [dependency policy](./dependency-review.md).
++      Plan a software bill of materials per delivered artifact. Tie each to its build digest,
++      scan result, disposition, signer and deployment. Reconcile deployments with approvals.
++      Use [NIST's secure development guidance](https://csrc.nist.gov/pubs/sp/800/218/final)
++      as an engineering reference.
++- [ ] **S19 · Recovery and incidents.** For each service agree maximum acceptable downtime and
++      data loss. Restore into an isolated environment. Measure both objectives and check integrity,
++      authorization, jobs, storage and audit continuity. Exercise a suspected unauthorized change,
++      a provider outage and lost privileged access. Rehearse escalation, evidence preservation,
++      notifications and continuity. Close corrective actions and retest. Use the
++      [response procedure](./security-delivery-playbook.md#incident-and-recovery-exercise).
++- [ ] **S20 · People, vendors and oversight.** Assign owners for policy approval, onboarding,
++      access changes, offboarding, training, endpoint protection, facilities, subcontractors,
++      risk review and incident communications. Review provider assurance scope, period, exceptions,
++      responsibilities retained by the operator, contracts and exit plans. Track actual operating
++      records for staff, contractors and service accounts. Review privacy, availability and data
++      handling commitments against what the system does.
++
++**Exit check.** Each in-scope service has an approved responsibility map, an evidence owner,
++a tested recovery route and a private record of unresolved risks. Unsupported assumptions about
++a hosted provider or a shared control stay visible.
++
++## Phase 6. Keep controls working and obtain independent assurance
++
++**Purpose.** Make repeat verification affordable for maintainers, operators and adopters. Begin
++evidence design in Phase 1. Formal examination depends on management and CPA decisions.
++
++- [ ] **S21 · Version the baseline.** Publish a general description of each guarantee, applicable
++      components, verification method, required versions, migration steps, owner role and
++      compatibility rules. Give checks stable identifiers. Track last verification separately
++      from installed version. Test one fresh clone, one supported upgrade and one representative
++      customization. Provide a human-readable local report and, if useful, a structured export.
++- [ ] **S22 · Improve Doctor and CI.** Inventory existing enforcement before writing new rules.
++      Prioritize reliable detection of unreviewed changes to scope, generated CRUD policy, unsafe
++      type escapes, missing test coverage and audit delegation. Prove that an audit call is related
++      to the operation before relying on a static signal. Keep human review for ambiguity. Use
++      [the promotion criteria](./security-delivery-playbook.md#doctor-and-ci-promotion).
++- [ ] **S23 · Rehearse evidence collection.** Pick a real private review window and reconcile all
++      relevant changes, access events, exceptions, vendors and scheduled tasks to source records.
++      Have a second person reproduce a sample from each control family. Check missing periods,
++      missing services, time zones, approvals, integrity, late evidence and retention. Fix and rerun.
++      Demonstrate a missed control would be detected and assigned.
++- [ ] **S24 · Make the readiness decision.** Revisit D01–D03 and D12. Complete the system
++      description, applicable criteria crosswalk, residual risk review and evidence assessment.
++      Resolve gaps with owners. Management and the CPA firm agree scope, dates, responsibilities
++      and reporting arrangements. If a Type 2 period is planned, preserve evidence throughout it,
++      including material changes and exceptions. The firm chooses its own tests.
++- [ ] **S25 · Review the report and maintain the program.** Check the opinion, dates, exceptions,
++      services covered, complementary responsibilities and distribution limits before any claims.
++      Record remediation, schedule the next review, and reopen scope for material changes.
++      Independently operated clones make their own assurance decisions. Keep the local framework
++      verification route useful even when an operator never seeks a report.
++
++**Exit check.** Every included control has retrievable evidence for its stated period or a visible
++gap with disposition. Every claimed service maps to the actual report. The program continues with
++named owners, recurring reviews and a recorded handoff. Type 2 evidence accumulates over time.
++It cannot be manufactured retrospectively from passing builds.
++
++## Sequence and completion
++
++| Milestone              | Prerequisites | What can move together                                                        | Decision to advance                                                |
++| ---------------------- | ------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------ |
++| Baseline               | S01–S04       | Identify owners, scope, standards and release constraints while S17–S20 start | Approve first work briefs and open risk register                   |
++| Verified authorization | S05–S09       | Independent test PRs, shared fixtures first, S10 design in parallel           | Reviewer confirms outcomes through the API and persistence         |
++| Reliable history       | S10–S13       | One event family and its required migration, telemetry and recovery plan      | Durable result and reconciliation demonstrated                     |
++| Enforced policy        | S14–S16       | One identity policy with its client, support and recovery prerequisites       | Pilot succeeds and exceptions are controlled                       |
++| Operational readiness  | S17–S20       | Environment, delivery, incident and governance reviews proceed in parallel    | Service owners verify actual operations                            |
++| Repeatable assurance   | S21–S25       | Local checks can ship independently of an examination                         | Evidence rehearsal passes, scope agreed, report reviewed if issued |
++
++Do not hold an urgent private security correction for a roadmap milestone. Avoid merging unrelated
++changes merely because they share a target date. Keep changes together when an intermediate state
++cannot build, preserve data integrity or maintain authorization. The [delivery playbook](./security-delivery-playbook.md)
++defines the evidence needed to release and recover such a unit.
++
++After each milestone review the [existing engineering backlog](./future-security-plan.md).
++Carry forward open-handle diagnostics, typed test factories, contract and boundary reports, release
++inventory, property-based tests and human review where automation is incomplete. Record what was
++superseded or deferred, why, by whom and when it returns for review.
