@@ -1,0 +1,35 @@
+id: 2026-12-17-vite-and-transitive-patches
+title: Patch the Vite 7 copy used by vite-node, css-what and semver
+priority: critical
+area: infra
+type: security
+delivery: code-patch
+intent: >
+  Keep the patched direct Vite 8.3.7 or a later stable release. In the root package.json
+  pnpm.overrides, set "vite-node>vite@>=7.0.0 <7.3.8" to "7.3.8",
+  "css-what@>=6.0.0 <8.1.0" to "8.1.0", "semver@>=5.0.0 <5.7.3" to "5.7.3",
+  "semver@>=6.0.0 <6.3.2" to "6.3.2" and "semver@>=7.0.0 <7.8.6" to "7.8.6".
+  Preserve newer patched versions and unrelated overrides. Regenerate the local lockfile
+  with pnpm install --no-frozen-lockfile. Inspect every Vite resolution for GHSA-p4f5-76q4-ffq7,
+  including other parents. Restart affected development servers after installing the fix.
+why: >
+  A second Vite installation under vite-node remained on 7.3.7 even with the direct dependency
+  patched. The CSS selector and version parsing updates address additional dependency advisories.
+affectedPaths:
+  - package.json
+  - pnpm-lock.yaml
+verification:
+  - pnpm install --frozen-lockfile
+  - pnpm audit --audit-level=high
+  - pnpm audit --prod --audit-level=high
+  - pnpm exec nx show projects -p 'api*'
+  - pnpm exec nx run web:react-router:build --skip-nx-cache
+agentHints:
+  - >
+    Merge the overrides into the local manifest and resolve locally. Never replace a customized
+    project lockfile with the template lockfile. If using a patch, use patch -N and review the diff.
+    Check both css-select and SVGO consumers of css-what on Node 24. Keep minimatch on versions
+    compatible with Nx and Verdaccio, which use makeRe. Compare audit results before and after.
+  - >
+    Changes to the manifest or lockfile may redeploy all services watching them. Identify affected
+    services and verify that long-running workers are idle or can safely resume before merging.

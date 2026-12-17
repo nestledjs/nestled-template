@@ -32,10 +32,10 @@ backlog item, not optional behavior.
 - Add or update a focused refusal test for malformed, expired, replayed, or cross-user input.
 - Keep generated CRUD admin-only. `@crudAuth` is forbidden; create a purpose-built resolver and DTO
   for any user-facing workflow.
-- NestJS registers no global guard, so a root operation with no `@UseGuards` is reachable by anyone.
-  New resolvers must add a guard; making one public is a deliberate edit to
-  `.nestled-updates/security/public-operations.json` with a stated reason. Note that
-  `GqlThrottlerGuard` rate limits but does not authenticate, so it does not satisfy this invariant.
+- [GlobalAuthGuard](../../libs/api/utils/src/lib/guards/global-auth.guard.ts) rejects undeclared
+  access levels. Protected operations still need an authentication guard. Rate limiting alone
+  does not authenticate a caller. Document public operations with a reason in
+  `.nestled-updates/security/public-operations.json`.
 - Keep scope derived from `@CtxUser()` and verified memberships rather than trusting GraphQL input
   IDs.
 - Use the scoped RBAC decorators for operation-level capability policy. Continue to verify the

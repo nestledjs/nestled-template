@@ -1,0 +1,29 @@
+id: 2026-12-17-security-review-guides
+title: Document the authorization review, security checks and SOC 2 readiness planning
+priority: normal
+area: docs
+type: docs
+delivery: code-patch
+intent: >
+  Update the description of GlobalAuthGuard and add the security review guide, evidence map,
+  delivery playbook, planning checklist and links under docs/security. The review describes
+  a specific development template revision. Preserve local policies and evidence separately.
+why: >
+  The previous instructions described the guard behavior before global access declarations.
+  The guides distinguish template tests from evidence an operator collects independently.
+affectedPaths:
+  - docs/security/README.md
+  - docs/security/auth-invariants.md
+  - docs/security/future-security-plan.md
+  - docs/security/authorization-review.md
+  - docs/security/control-and-evidence-map.md
+  - docs/security/security-delivery-playbook.md
+  - docs/security/security-master-plan.md
+  - docs/security/scope-attack-surface-and-rollout.md
+verification:
+  - git diff --check
+agentHints:
+  - >
+    Merge local guidance by hand or use patch -N and review the result. Keep historical results
+    attributed to the template. Check relative links and retain local security procedures.
+    The root README link is specific to the development template.
