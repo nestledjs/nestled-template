@@ -1,5 +1,9 @@
 # Future Security Plan
 
+Use the [security master plan](./security-master-plan.md) for sequencing, decisions and completion
+criteria. This page retains the engineering backlog. Check current Doctor and CI behavior before
+promoting a candidate, since some checks already block changes.
+
 This plan captures the security-verification work that should happen after the first clone baseline.
 The pre-clone goal is to establish the contract and prevent new drift. The post-clone goal is to use
 the updater pipeline to improve every downstream project incrementally.

@@ -3,12 +3,21 @@
 This directory describes the security model that repository checks, tests, and AI review tools
 should verify. Treat these files as specifications, not background reading.
 
+## Start the security program
+
+Begin with the [Security and SOC 2 Readiness Master Plan](./security-master-plan.md). It records
+the starting evidence, open decisions, six phases and the next task. Use the
+[Control and Evidence Map](./control-and-evidence-map.md) for scope and assessment, and the
+[Security Delivery Playbook](./security-delivery-playbook.md) for releases, recovery and handoffs.
+
 ## Core Documents
 
 - [Threat Model](./threat-model.md) states the assets, adversaries, trust boundaries, and security
   invariants the template is designed to preserve.
 - [Auth Invariants](./auth-invariants.md) lists testable auth guarantees and the verification path
   for each guarantee.
+- [Authorization Review and Guide](./authorization-review.md) summarizes findings and test
+  coverage for organization writes, user visibility, platform permissions, and emulation.
 - [Scoped RBAC](./scoped-rbac.md) defines platform and organization role scopes, declarative API
   policy, grant ceilings, and the reusable-versus-local UI boundary.
 - [Trust Boundary Map](./trust-boundary-map.md) maps resolver guard expectations and explains how
