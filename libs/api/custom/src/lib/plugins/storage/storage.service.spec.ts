@@ -727,12 +727,16 @@ describe('StorageService', () => {
     })
   })
   describe('getSignedUrl', () => {
+    const privateFile = { isPublic: false, mimeType: 'application/pdf' }
+
     it('should return signed URL for a file', async () => {
       const mockStoredFile = {
         id: 'stored-123',
         providerFileId: 'file-123',
         filename: 'private.pdf',
         provider: StorageProvider.LOCAL,
+        isPublic: false,
+        mimeType: 'application/pdf',
         userId: 'owner-1',
         organizationId: null,
       }
@@ -744,13 +748,15 @@ describe('StorageService', () => {
       const result = await service.getSignedUrl('stored-123', 'owner-1')
       expect(result).toBe('https://storage.example.com/file-123?signature=abc123&expires=3600')
       expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('local')
-      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 3600)
+      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 3600, privateFile)
     })
     it('should return signed URL with custom expiration', async () => {
       mockPrisma.storedFile.findUnique.mockResolvedValue({
         id: 'stored-123',
         providerFileId: 'file-123',
         provider: StorageProvider.LOCAL,
+        isPublic: false,
+        mimeType: 'application/pdf',
         userId: 'owner-1',
         organizationId: null,
       } as any)
@@ -758,7 +764,7 @@ describe('StorageService', () => {
       mockStorageProvider.getSignedUrl.mockResolvedValue('https://signed-url.com')
       await service.getSignedUrl('stored-123', 'owner-1', 7200)
       expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('local')
-      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 7200)
+      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 7200, privateFile)
     })
     it.each([
       ['a lifetime over 24 hours', 10 * 365 * 24 * 3600, 86400],
@@ -772,6 +778,8 @@ describe('StorageService', () => {
         id: 'stored-123',
         providerFileId: 'file-123',
         provider: StorageProvider.LOCAL,
+        isPublic: false,
+        mimeType: 'application/pdf',
         userId: 'owner-1',
         organizationId: null,
       } as any)
@@ -780,7 +788,28 @@ describe('StorageService', () => {
 
       await service.getSignedUrl('stored-123', 'owner-1', requested)
 
-      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', signed)
+      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', signed, privateFile)
+    })
+    it('signs a public file as public, so Cloudinary picks its delivery type', async () => {
+      mockPrisma.storedFile.findUnique.mockResolvedValue({
+        id: 'stored-123',
+        providerFileId: 'avatars/me',
+        provider: StorageProvider.CLOUDINARY,
+        isPublic: true,
+        mimeType: 'image/png',
+        userId: 'owner-1',
+        organizationId: null,
+      } as any)
+      mockStorageFactory.getProviderByName = jest.fn().mockReturnValue(mockStorageProvider)
+      mockStorageProvider.getSignedUrl.mockResolvedValue('https://signed-url.com')
+
+      await service.getSignedUrl('stored-123', 'owner-1')
+
+      expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('cloudinary')
+      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('avatars/me', 3600, {
+        isPublic: true,
+        mimeType: 'image/png',
+      })
     })
     it('clampSignedUrlExpiry keeps values inside the bounds and drops fractions', () => {
       expect(clampSignedUrlExpiry(60)).toBe(60)
@@ -909,7 +938,11 @@ describe('StorageService', () => {
   })
 
   describe('getPublicFileUrl', () => {
-    const file = { provider: StorageProvider.S3, providerFileId: 'user_avatars/u1/me.png' }
+    const file = {
+      provider: StorageProvider.S3,
+      providerFileId: 'user_avatars/u1/me.png',
+      mimeType: 'image/png',
+    }
 
     it('signs a short-lived URL for a public file', async () => {
       mockPrisma.storedFile.findUnique.mockResolvedValue({ ...file, isPublic: true })
@@ -920,6 +953,7 @@ describe('StorageService', () => {
       expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith(
         file.providerFileId,
         PUBLIC_FILE_URL_EXPIRY_SECONDS,
+        { isPublic: true, mimeType: 'image/png' },
       )
     })
 

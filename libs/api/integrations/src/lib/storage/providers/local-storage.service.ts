@@ -181,8 +181,11 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
       .relative(path.resolve(this.storagePath), this.resolveStoredPath(providerFileId))
       .split(path.sep)
       .join('/')
-    const url = await this.getUrl(filePath)
-    return `${url}?${signLocalUpload(secret, filePath, expiresIn)}`
+    await this.assertNoLinkOutOfRoot(this.resolveStoredPath(filePath))
+    // The route decodes the path it is asked for, so each segment is encoded: a `#`, `?` or `%` in a
+    // file name would otherwise cut the link short or name another file.
+    const urlPath = filePath.split('/').map(encodeURIComponent).join('/')
+    return `${this.baseUrl}/uploads/${urlPath}?${signLocalUpload(secret, filePath, expiresIn)}`
   }
 
   async exists(providerFileId: string): Promise<boolean> {

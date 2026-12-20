@@ -48,6 +48,14 @@ describe('storageConfigErrors', () => {
     },
   )
 
+  it('refuses an AWS_S3_PRIVATE that is not true or false, before migrations too', () => {
+    const env = { STORAGE_PROVIDER: 's3', API_URL: 'https://api.example.com' }
+    expect(storageConfigErrors({ ...env, AWS_S3_PRIVATE: 'yes' }, 'production')).toEqual([
+      expect.stringContaining('AWS_S3_PRIVATE'),
+    ])
+    expect(storageConfigErrors({ ...env, AWS_S3_PRIVATE: ' FALSE ' }, 'production')).toEqual([])
+  })
+
   it('takes a bucket for private unless it has a CDN, or AWS_S3_PRIVATE says otherwise', () => {
     expect(isPrivateS3Bucket()).toBe(true)
     expect(isPrivateS3Bucket('', 'https://cdn.example.com')).toBe(false)

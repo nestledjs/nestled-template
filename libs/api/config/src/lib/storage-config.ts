@@ -39,6 +39,9 @@ export function storageConfigErrors(
   if (!(STORAGE_PROVIDER_NAMES as readonly string[]).includes(provider)) {
     return [`STORAGE_PROVIDER must be one of: ${STORAGE_PROVIDER_NAMES.join(', ')}.`]
   }
+  if (!['', 'true', 'false'].includes(env['AWS_S3_PRIVATE']?.trim().toLowerCase() ?? '')) {
+    return ['AWS_S3_PRIVATE must be true or false, or unset.']
+  }
   if (
     provider === 'local' &&
     env['STORAGE_ALLOW_LOCAL']?.trim().toLowerCase() !== 'true' &&

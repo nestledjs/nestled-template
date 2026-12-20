@@ -225,7 +225,7 @@ describe('LocalStorageService', () => {
       expect(await service.exists(legacyId)).toBe(true)
       expect(await service.getUrl(legacyId)).toBe(`https://api.example.test/uploads/${legacyId}`)
       expect(await service.getSignedUrl(legacyId, 60)).toMatch(
-        /^https:\/\/api\.example\.test\/uploads\/old folder\/sub\.dir\/my file \(1\)\.html\?expires=\d+&signature=[0-9a-f]{64}$/,
+        /^https:\/\/api\.example\.test\/uploads\/old%20folder\/sub\.dir\/my%20file%20\(1\)\.html\?expires=\d+&signature=[0-9a-f]{64}$/,
       )
 
       await service.delete(legacyId)
@@ -242,6 +242,22 @@ describe('LocalStorageService', () => {
       const query = Object.fromEntries(link.searchParams)
       expect(isSignedLocalUpload('spec-key', 'reports/q1.png', query)).toBe(true)
     })
+
+    it.each(['a#b.png', 'a?b=1.png', 'a%20b.png', 'a b.png'])(
+      'links %j so the route reads back the same file and signature',
+      async name => {
+        await fs.mkdir(path.join(root, 'legacy'))
+        await fs.writeFile(path.join(root, 'legacy', name), 'legacy')
+
+        const link = new URL(await service.getSignedUrl(`legacy/${name}`, 60))
+
+        expect(link.hash).toBe('')
+        expect(decodeURIComponent(link.pathname)).toBe(`/uploads/legacy/${name}`)
+        const query = Object.fromEntries(link.searchParams)
+        expect(Object.keys(query).sort()).toEqual(['expires', 'signature'])
+        expect(isSignedLocalUpload('spec-key', `legacy/${name}`, query)).toBe(true)
+      },
+    )
 
     it('delete ignores a file that is already gone', async () => {
       await expect(service.delete('missing/file.png')).resolves.toBeUndefined()

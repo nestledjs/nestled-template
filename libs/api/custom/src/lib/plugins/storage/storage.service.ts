@@ -510,7 +510,10 @@ export class StorageService {
 
     const providerName = upload.provider.toLowerCase()
     const storageProvider = this.storageFactory.getProviderByName(providerName)
-    return storageProvider.getSignedUrl(upload.providerFileId, clampSignedUrlExpiry(expiresIn))
+    return storageProvider.getSignedUrl(upload.providerFileId, clampSignedUrlExpiry(expiresIn), {
+      isPublic: upload.isPublic,
+      mimeType: upload.mimeType,
+    })
   }
 
   /**
@@ -520,13 +523,16 @@ export class StorageService {
   async getPublicFileUrl(storedFileId: string): Promise<string> {
     const file = await this.prisma.storedFile.findUnique({
       where: { id: storedFileId },
-      select: { isPublic: true, provider: true, providerFileId: true },
+      select: { isPublic: true, mimeType: true, provider: true, providerFileId: true },
     })
     if (!file?.isPublic) throw new NotFoundException('File not found')
 
     return this.storageFactory
       .getProviderByName(file.provider.toLowerCase())
-      .getSignedUrl(file.providerFileId, PUBLIC_FILE_URL_EXPIRY_SECONDS)
+      .getSignedUrl(file.providerFileId, PUBLIC_FILE_URL_EXPIRY_SECONDS, {
+        isPublic: true,
+        mimeType: file.mimeType,
+      })
   }
 
   /** Whether the local `/uploads` route may serve this file: a signed link, or a public file. */

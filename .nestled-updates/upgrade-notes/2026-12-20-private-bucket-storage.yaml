@@ -50,7 +50,13 @@ intent: >
   isPublic is true or the link is signed (StorageService.mayServeLocalUpload). The local provider's
   getSignedUrl now adds an expiry and an HMAC keyed with JWT_SECRET
   (libs/api/integrations/src/lib/storage/local-upload-signature.ts). A refusal looks like a missing
-  file.
+  file. The link encodes each path segment, and migration 20261220140000_canonical_local_file_keys
+  rewrites older LOCAL keys such as `a//b` or `a/x/../b` to the spelling the route looks up (`a/b`), so a public file
+  stored under one stays readable.
+
+  Cloudinary stores public files with delivery type `upload`, so `getSignedUrl` takes
+  `{ isPublic, mimeType }` (IStorageService), and both signing paths pass the stored row's values: the
+  URL names the delivery type and the resource type (image, video or raw) the file was uploaded as.
 
   Each cloud provider is now set up whenever its credentials are present, not only when
   STORAGE_PROVIDER names it, so files stored with the previous provider stay readable and deletable
@@ -59,7 +65,7 @@ intent: >
   5. Startup (libs/api/config/src/lib/storage-config.ts, called from validation.ts and from
   scripts/secrets-preflight.ts). Outside local development, by the same rule the secrets follow,
   `local` or no provider is refused unless STORAGE_ALLOW_LOCAL=true, and so is a private S3 bucket
-  without a public API_URL. An unknown provider is refused
+  without a public API_URL, and an AWS_S3_PRIVATE other than true or false. An unknown provider is refused
   everywhere.
 
   6. scripts/secrets-preflight.spec.mjs no longer reads the developer's .env, which changed its
@@ -103,6 +109,7 @@ affectedPaths:
   - libs/api/generated-crud/**
   - libs/api/integrations/src/lib/storage/**
   - libs/api/prisma/src/lib/migrations/20261220120000_stored_file_is_public/migration.sql
+  - libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
   - libs/api/prisma/src/lib/schemas/schema.prisma
   - libs/shared/sdk/src/**
   - scripts/secrets-preflight.ts
