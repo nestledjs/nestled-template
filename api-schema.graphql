@@ -1541,6 +1541,7 @@ input ListStoredFileInput {
   folder: String
   height: Int
   id: String
+  isPublic: Boolean
   metadata: JSON
   mimeType: String
   orderBy: String
@@ -2862,6 +2863,7 @@ type StoredFile {
   folder: String
   height: Int
   id: String!
+  isPublic: Boolean!
   metadata: JSON
   mimeType: String!
   organization: Organization
@@ -2889,6 +2891,7 @@ input StoredFileFilterInput {
   folder: StringFilterInput
   height: IntFilterInput
   id: StringFilterInput
+  isPublic: BooleanFilterInput
   mimeType: StringFilterInput
   organization: OrganizationRelationFilterInput
   organizationId: StringFilterInput
@@ -2915,6 +2918,7 @@ input StoredFileFilterInput2 {
   folder: StringFilterInput
   height: IntFilterInput
   id: StringFilterInput
+  isPublic: BooleanFilterInput
   mimeType: StringFilterInput
   organization: OrganizationRelationFilterInput2
   organizationId: StringFilterInput
@@ -2938,6 +2942,7 @@ input StoredFileFilterInput3 {
   folder: StringFilterInput
   height: IntFilterInput
   id: StringFilterInput
+  isPublic: BooleanFilterInput
   mimeType: StringFilterInput
   organizationId: StringFilterInput
   originalName: StringFilterInput
@@ -2974,6 +2979,7 @@ input StoredFileRelationFilterInput {
   id: StringFilterInput
   is: StoredFileFilterInput2
   isNot: StoredFileFilterInput2
+  isPublic: BooleanFilterInput
   mimeType: StringFilterInput
   organization: OrganizationRelationFilterInput2
   organizationId: StringFilterInput
@@ -2999,6 +3005,7 @@ input StoredFileRelationFilterInput2 {
   id: StringFilterInput
   is: StoredFileFilterInput3
   isNot: StoredFileFilterInput3
+  isPublic: BooleanFilterInput
   mimeType: StringFilterInput
   organizationId: StringFilterInput
   originalName: StringFilterInput

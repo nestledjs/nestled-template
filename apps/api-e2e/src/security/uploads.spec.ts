@@ -105,6 +105,45 @@ describe('Uploads', () => {
     )
   })
 
+  it('serves a private file only through a signed link', async () => {
+    const response = await uploadFile(null, { name: 'p.png', type: 'image/png', bytes: PNG })
+    const stored = response.data.data?.['uploadFile'] as Stored
+    const status = async (url: string) =>
+      (await axios.get(url, { validateStatus: () => true, maxRedirects: 0 })).status
+
+    expect(await status(new URL(stored.url).pathname)).toBe(404)
+    expect(await status(`/api/files/${stored.id}`)).toBe(404)
+
+    const signed = await axios.post(
+      '/graphql',
+      {
+        query: `query ($id: String!) { getSignedUrl(uploadId: $id) }`,
+        variables: { id: stored.id },
+      },
+      { headers: { Authorization: `Bearer ${user.tokens?.accessToken}` } },
+    )
+    const link = new URL(signed.data.data.getSignedUrl)
+    expect(await status(`${link.pathname}${link.search}`)).toBe(200)
+    expect(await status(`${link.pathname}${link.search}0`)).toBe(404)
+  })
+
+  it('opens an avatar at its permanent route, with no session', async () => {
+    const response = await uploadAvatar({ name: 'me.png', type: 'image/png', bytes: PNG })
+    const stored = response.data.data?.['uploadUserAvatar'] as Stored
+
+    const redirect = await axios.get(`/api/files/${stored.id}`, {
+      validateStatus: () => true,
+      maxRedirects: 0,
+    })
+    expect(redirect.status).toBe(302)
+    expect(redirect.headers['cache-control']).toMatch(/^private, max-age=\d+$/)
+    const target = new URL(redirect.headers['location'])
+    const served = await axios.get(`${target.pathname}${target.search}`, {
+      responseType: 'arraybuffer',
+    })
+    expect(new Uint8Array(served.data)).toEqual(PNG)
+  })
+
   it.each(['../../outside', '/tmp', 'a/../b', 'a.b', 'a b'])(
     'refuses the upload folder %j',
     async folder => {

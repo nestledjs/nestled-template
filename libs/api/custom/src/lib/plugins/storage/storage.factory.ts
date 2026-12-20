@@ -65,7 +65,8 @@ export class StorageFactory {
       return this.cachedProvider
     }
 
-    const provider = this.configService.get<string>('STORAGE_PROVIDER', 'local').toLowerCase()
+    const provider =
+      this.configService.get<string>('STORAGE_PROVIDER', 'local').toLowerCase() || 'local'
 
     this.logger.log(`Initializing storage provider: ${provider}`)
 

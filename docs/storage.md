@@ -5,13 +5,17 @@ Uploads (avatars and any file sent through the storage plugin) go to the provide
 `libs/api/integrations/src/lib/storage/providers/`. The API refuses to start when the chosen
 provider's required variables are missing.
 
-| `STORAGE_PROVIDER` | Required                                                                               | Optional                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `local` (default)  | none                                                                                   | `LOCAL_STORAGE_PATH` (default `./uploads`)                                                            |
-| `s3`               | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET`                          | `AWS_S3_REGION` (default `us-east-1`), `AWS_S3_ENDPOINT`, `AWS_S3_FORCE_PATH_STYLE`, `AWS_S3_CDN_URL` |
-| `gcs`              | `GCS_PROJECT_ID`, `GCS_BUCKET`, and `GCS_KEY_FILE` or `GOOGLE_APPLICATION_CREDENTIALS` | `GCS_CDN_URL`                                                                                         |
-| `cloudinary`       | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`                 | none                                                                                                  |
-| `imagekit`         | `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`                 | none                                                                                                  |
+| `STORAGE_PROVIDER` | Required                                                                               | Optional                                                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `local` (default)  | none                                                                                   | `LOCAL_STORAGE_PATH` (default `./uploads`), `STORAGE_ALLOW_LOCAL`                                                       |
+| `s3`               | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET`                          | `AWS_S3_REGION` (default `us-east-1`), `AWS_S3_ENDPOINT`, `AWS_S3_FORCE_PATH_STYLE`, `AWS_S3_CDN_URL`, `AWS_S3_PRIVATE` |
+| `gcs`              | `GCS_PROJECT_ID`, `GCS_BUCKET`, and `GCS_KEY_FILE` or `GOOGLE_APPLICATION_CREDENTIALS` | `GCS_CDN_URL`                                                                                                           |
+| `cloudinary`       | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`                 | none                                                                                                                    |
+| `imagekit`         | `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`                 | none                                                                                                                    |
+
+Outside local development the API also refuses to start on `local`; see
+["`local` is for development only"](#local-is-for-development-only). An unknown provider name stops
+it everywhere.
 
 `.env.example` sets `STORAGE_PROVIDER=local` and lists the other variables, commented out.
 
@@ -58,7 +62,7 @@ type. A file whose content is not on the allowlist is refused with a 400.
 - The stored file name is rebuilt: the original name's stem reduced to letters, digits,
   underscores and hyphens, a random suffix, and the detected type's extension. The original name
   is kept only as the `originalName` label. On `local` the suffix is a full random UUID, because
-  `/uploads` has no access check and the name is all that keeps a file's URL from being guessed.
+  `/uploads` serves a public file to anyone who has its URL.
 - Every provider applies the folder rule and the name rebuild itself when it builds an object
   key, so they hold for code that calls a provider directly.
 - The `local` provider also resolves every path it writes, reads, deletes or links and refuses
@@ -69,18 +73,65 @@ type. A file whose content is not on the allowlist is refused with a 400.
 Files stored before these rules existed are not touched and stay readable: reading, linking and
 deleting check only that the file is inside the storage root, not the upload rules.
 
-**Admin data browser.** A stored file's `provider`, `providerFileId`, `url` and `publicUrl` are
-read-only in generated CRUD (`/// @crudReadOnly`): they are written only by an upload. Because
+**Admin data browser.** A stored file's `provider`, `providerFileId`, `url`, `publicUrl`
+and `isPublic` are read-only in generated CRUD (`/// @crudReadOnly`): they are written only by an upload. Because
 three of them are required, a `StoredFile` cannot be created from the data browser, which says so
 on its create page; the other fields stay editable.
+
+## Public and private files
+
+`StoredFile.isPublic` records whether a file was uploaded for anyone to see. Avatars and
+organization logos are; everything sent through `uploadFile` is not.
+
+**Public files** have an address that does not change, in `url` and `publicUrl`, for an `<img>`. Where
+the provider has permanent public URLs (a CDN, Cloudinary, ImageKit, GCS) it is the provider's. On a
+private S3 bucket it is the API's own route, `GET /api/files/<StoredFile id>`:
+
+- It answers `302` to a presigned URL that works for 5 minutes, with
+  `Cache-Control: private, max-age=240`, so a browser reuses the redirect but never an expired one.
+- It needs no session. The id is a random UUID, and anyone who has it can see the file.
+- An unknown id and a file that is not public get the same 404.
+
+The stored address starts with the API's public origin, so `API_URL` must be set to it. Outside
+local development the API refuses to start on a private bucket without one.
+
+**Files from before the column.** The migration marks the files in use as an avatar or a logo, and the
+ones a cloud provider gave a public URL. An avatar uploaded while the previous release was still
+serving during that deploy is missed. Run this once the old instances have stopped; running it again
+is harmless:
+
+```sql
+UPDATE "StoredFile" AS file SET "isPublic" = true
+WHERE EXISTS (SELECT 1 FROM "User" WHERE "User"."avatarId" = file."id")
+   OR EXISTS (SELECT 1 FROM "Organization" WHERE "Organization"."logoId" = file."id");
+```
+
+An installation that already kept files in a private S3 bucket has object URLs stored, which answer 403.
+Point its public files at the route, with your API's public origin in place of the example:
+
+```sql
+UPDATE "StoredFile"
+SET "url" = 'https://api.example.com/api/files/' || "id",
+    "publicUrl" = 'https://api.example.com/api/files/' || "id"
+WHERE "provider" = 'S3' AND "isPublic";
+```
+
+Do not run the second one on a bucket whose files are read through a CDN.
+
+**Private files** are read through the `getSignedUrl(uploadId, expiresIn)` query, for the file's owner
+or a member of its organization. `expiresIn` is in seconds, from 60 seconds to 24 hours, 1 hour by
+default. Their `url` is not a way to open them.
 
 ## `local` is for development only
 
 `local` writes files to the API container's own disk and serves them from `/uploads`. On Railway
 (and any host that rebuilds the container on deploy) that disk is thrown away on every redeploy and
-restart, so every uploaded file is lost, while the database still points at it. The API logs a
-warning at startup when `local` is active. Pick one of the other providers for any deployed
-environment.
+restart, so every uploaded file is lost, while the database still points at it. Pick one of the other providers
+for any deployed environment.
+
+Outside `NODE_ENV=development` and `test` the API refuses to start when `STORAGE_PROVIDER` is unset or
+`local`, and `pnpm prisma:deploy` stops before it migrates. Set `STORAGE_ALLOW_LOCAL=true` where losing
+uploads is fine (a preview environment) or where `LOCAL_STORAGE_PATH` is a persistent volume.
 
 Files under `/uploads` are served with `X-Content-Type-Options: nosniff` and their own
 `Content-Security-Policy` (`default-src 'none'; sandbox`). PNG, JPEG, GIF, WebP and AVIF files are
@@ -89,9 +140,9 @@ served inline, so an `<img>` shows them; every other file is a download
 not) is refused without the filesystem being touched, and one that a symbolic link places outside
 it, or whose link cannot be resolved, is refused too. Both get the API's ordinary not-found
 response, the same as a missing file, so the route says nothing about what exists elsewhere.
-Dotfiles and directory indexes are not served. The route has no
-access check: anyone with a file's URL can fetch it, including a file that was not uploaded as
-public.
+Dotfiles and directory indexes are not served. The route serves a file only when it is public or when
+the link is signed (`getSignedUrl` adds an expiry and a signature keyed with `JWT_SECRET`); anything
+else gets that same not-found response.
 
 ## S3 and S3-compatible storage
 
@@ -100,6 +151,16 @@ Railway Storage Buckets). For anything other than AWS, set `AWS_S3_ENDPOINT` to 
 endpoint. Set `AWS_S3_FORCE_PATH_STYLE=true` only for a service that needs path-style URLs
 (`https://host/bucket/key`), such as MinIO; leave it `false` for virtual-hosted ones
 (`https://bucket.host/key`). `AWS_S3_CDN_URL`, when set, is used as the base of returned file URLs.
+
+**Private or public bucket.** The bucket is treated as private unless `AWS_S3_CDN_URL` is set.
+`AWS_S3_PRIVATE=true` or `false` overrides that. On a private bucket the API sends no ACL, never stores
+or returns an object's own URL, and serves public files through `/api/files/<id>`. That also works on a
+bucket that allows public reads, so nothing has to change for one. Set `AWS_S3_PRIVATE=false` only to
+keep putting permanent object URLs in an `<img>` without a CDN; the bucket must then accept the
+`public-read` ACL. Files uploaded earlier keep the URL they were stored with.
+
+With `AWS_S3_ENDPOINT` set, the client sends checksums only where S3 requires them. The SDK's default
+would put the checksum of an empty body into a presigned upload URL, which some services then reject.
 
 ### Railway Storage Buckets
 
@@ -120,21 +181,7 @@ AWS_S3_FORCE_PATH_STYLE=false
 Railway buckets use virtual-hosted URLs, so path style stays off. A bucket created before Railway
 switched to virtual-hosted URLs may need path style; its Credentials tab says which.
 
-**Railway buckets are private-only.** There is no public read access: an object uploaded with
-`isPublic: true` (avatars are; the provider sends a `public-read` ACL) still cannot be fetched by a
-browser, and the URL the API stores for it (`<endpoint>/<bucket>/<key>`) answers with an access
-error. Test an upload against the bucket before relying on it. The template currently assumes
-uploads it marks public have a public URL that the web app can put straight in an `<img>`. Before
-using a private bucket for files the browser displays, change how they are served, either:
-
-- **Presigned URLs:** `StorageService.getSignedUrl` (the `getSignedUrl(uploadId, expiresIn)`
-  GraphQL query) returns a time-limited URL for a file the user may read (`expiresIn` in seconds, clamped to 60 seconds through 24 hours, default 1 hour). The web app requests
-  one when it renders the file, instead of using the stored `url`, and requests a new one when it
-  expires. For `s3` this needs the provider to sign a download (`GetObjectCommand`); before
-  upgrade note `2026-12-08-s3-signed-url-download` it signed an upload, and the URL refused a GET.
-- **An API route:** an authenticated API endpoint that checks access, reads the object from the
-  bucket and streams it, or redirects to a fresh presigned URL. The browser then only ever sees an
-  API URL.
-
-Until that is done, use a provider with public read for public files (AWS S3 or R2 with a public
-bucket or CDN, Cloudinary, ImageKit, GCS).
+Railway buckets are private only: there is no public read access, and a `public-read` ACL is accepted
+and ignored. Leave `AWS_S3_CDN_URL` unset and the API serves avatars and logos through
+`/api/files/<id>` (see "Public and private files"). Files an installation kept on `local` before the
+switch are already gone, so users upload them again; there is nothing to migrate.

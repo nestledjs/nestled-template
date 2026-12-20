@@ -2,7 +2,8 @@ export interface UploadResult {
   id: string
   provider: string
   providerFileId: string
-  url: string
+  /** The file's permanent URL. Left out when the provider has none (a private bucket). */
+  url?: string
   publicUrl?: string
   filename: string
   mimeType: string

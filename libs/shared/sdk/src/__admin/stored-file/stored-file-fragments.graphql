@@ -11,6 +11,7 @@ fragment __AdminStoredFileSummary on StoredFile {
   size
   url
   publicUrl
+  isPublic
   width
   height
   metadata

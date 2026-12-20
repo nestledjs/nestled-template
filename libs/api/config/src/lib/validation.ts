@@ -2,6 +2,7 @@ import * as Joi from 'joi'
 import { DEFAULT_SESSION_COOKIE_NAME } from './cookie-name'
 import { defaultApiOrigin, defaultOrigin, isHttpOrigin, normalizeApiOrigin } from './api-url'
 import { secretsReport } from './secrets'
+import { storageConfigErrors } from './storage-config'
 
 export const validationSchema = Joi.object({
   NODE_ENV: Joi.string().valid('development', 'production', 'test'),
@@ -72,6 +73,11 @@ export const validationSchema = Joi.object({
   MCP_TOKEN_TTL_DAYS: Joi.number().integer().min(1).max(3650),
   // Requests one user may make to /api/mcp per minute, per API instance. Unset or 0: no limit.
   MCP_RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(0),
+  // The accepted names, and the refusal of `local` in a deployment, are in storage-config.ts. Here
+  // only the spelling is normalized, so every reader sees the same lower-case name.
+  STORAGE_PROVIDER: Joi.string().trim().lowercase().allow(''),
+  // Unset: private unless AWS_S3_CDN_URL is set (see S3StorageService).
+  AWS_S3_PRIVATE: Joi.string().trim().lowercase().valid('true', 'false', ''),
 })
   // JWT_SECRET, API_COOKIE_SECRET and TWO_FACTOR_ENCRYPTION_KEY (secrets.ts). Outside
   // NODE_ENV=development and test, a missing JWT_SECRET or a placeholder value published with the
@@ -86,4 +92,10 @@ export const validationSchema = Joi.object({
       ? helpers.error('secrets.refused', { problems: errors.join(' ') })
       : values
   }, 'placeholder secrets')
-  .messages({ 'secrets.refused': '{{#problems}}' })
+  .custom((values: NodeJS.ProcessEnv, helpers) => {
+    const errors = storageConfigErrors(values)
+    return errors.length > 0
+      ? helpers.error('storage.refused', { problems: errors.join(' ') })
+      : values
+  }, 'storage provider')
+  .messages({ 'secrets.refused': '{{#problems}}', 'storage.refused': '{{#problems}}' })

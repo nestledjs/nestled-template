@@ -54,6 +54,8 @@ describe('ORGANIZATION_MEMBER_USER_SELECT', () => {
       'avatar',
       'emails',
     ])
+    // Non-null in GraphQL: leaving it out would null the avatar of whoever asks for it.
+    expect(ORGANIZATION_MEMBER_USER_SELECT.avatar.select.isPublic).toBe(true)
     expect(ORGANIZATION_MEMBER_USER_SELECT.emails.select).toEqual({
       id: true,
       email: true,

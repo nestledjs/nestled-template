@@ -1,5 +1,6 @@
 export * from './file-types'
 export * from './interfaces'
+export * from './local-upload-signature'
 export * from './local-uploads-static'
 export * from './providers'
 export * from './storage-path'

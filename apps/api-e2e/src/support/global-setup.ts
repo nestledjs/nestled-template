@@ -225,6 +225,10 @@ module.exports = async function globalSetup() {
   // one address) and the register form traps (the suite registers without a signed form token).
   process.env.LOGIN_THROTTLE_ENABLED = 'false'
   process.env.SIGNUP_FORM_TRAP_ENABLED = 'false'
+  // Uploads stay on this machine, whatever provider a developer's .env names, also when the API under
+  // test is a production build (which otherwise refuses local storage).
+  process.env.STORAGE_PROVIDER = 'local'
+  process.env.STORAGE_ALLOW_LOCAL = 'true'
   // REQUIRE_EMAIL_VERIFICATION is off by default; the suite covers the enforced flow (no session
   // before the link, the guard on sessions, API tokens and MCP), so it runs with it on. Forced, like
   // the keys above, so a stray value in a dev shell cannot change what the suite tests.

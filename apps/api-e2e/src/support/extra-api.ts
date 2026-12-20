@@ -40,6 +40,8 @@ export async function startExtraApi(env: Record<string, string>, port = 3190): P
       SIGNUP_REQUIRE_MX: 'false',
       LOGIN_THROTTLE_ENABLED: 'false',
       SIGNUP_FORM_TRAP_ENABLED: 'false',
+      STORAGE_PROVIDER: 'local',
+      STORAGE_ALLOW_LOCAL: 'true',
       JWT_SECRET: apiSecret(),
       PORT: String(port),
       HOST: host,

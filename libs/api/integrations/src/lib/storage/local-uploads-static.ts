@@ -81,24 +81,54 @@ export async function isServableUpload(
 }
 
 /**
- * The handler for the local uploads route. A request that isServableUpload refuses is passed
+ * Whether this request may read the stored file: it is public, or the query carries a valid
+ * signature for it. `filePath` is the file's StoredFile.providerFileId.
+ */
+export type LocalUploadAccess = (
+  filePath: string,
+  query: Record<string, unknown>,
+) => Promise<boolean>
+
+/** The request path as the `/`-separated path inside the root that uploads are stored under. */
+function storedPath(root: string, requestPath: string): string {
+  const resolvedRoot = path.resolve(root)
+  const requested = path.resolve(resolvedRoot, `.${path.sep}${decodeURIComponent(requestPath)}`)
+  return path.relative(resolvedRoot, requested).split(path.sep).join('/')
+}
+
+/**
+ * The handler for the local uploads route. A request that isServableUpload or `mayServe` refuses is passed
  * straight on (`next()`), which is exactly what serve-static does for a file that is not there:
  * the client gets the application's ordinary not-found response either way, so a refusal says
  * nothing about what exists outside the directory or behind a link.
  */
-export function localUploadsHandler(root: string, serve: UploadsHandler): UploadsHandler {
-  return async (req: { path: string }, res: unknown, next: (error?: unknown) => void) => {
-    if (await isServableUpload(root, req.path)) {
-      serve(req, res, next)
-    } else {
-      next()
+export function localUploadsHandler(
+  root: string,
+  serve: UploadsHandler,
+  mayServe: LocalUploadAccess,
+): UploadsHandler {
+  return async (
+    req: { path: string; query?: Record<string, unknown> },
+    res: unknown,
+    next: (error?: unknown) => void,
+  ) => {
+    let allowed: boolean
+    try {
+      allowed =
+        (await isServableUpload(root, req.path)) &&
+        (await mayServe(storedPath(root, req.path), req.query ?? {}))
+    } catch (error) {
+      next(error)
+      return
     }
+    if (allowed) serve(req, res, next)
+    else next()
   }
 }
 
 /**
  * Mounts the route that serves local uploads: serve-static with localUploadsStaticOptions, behind
- * localUploadsHandler. `serveStatic` is `express.static`, passed in so this library does not
+ * localUploadsHandler. `mayServe` decides who may read a file. `serveStatic` is `express.static`, passed in so this library does not
  * choose the server's express instance.
  */
 export function mountLocalUploads(
@@ -108,8 +138,12 @@ export function mountLocalUploads(
     options: ReturnType<typeof localUploadsStaticOptions>,
   ) => UploadsHandler,
   uploadsPath: string,
+  mayServe: LocalUploadAccess,
   route = '/uploads',
 ): void {
   const root = path.resolve(uploadsPath)
-  app.use(route, localUploadsHandler(root, serveStatic(root, localUploadsStaticOptions())))
+  app.use(
+    route,
+    localUploadsHandler(root, serveStatic(root, localUploadsStaticOptions()), mayServe),
+  )
 }

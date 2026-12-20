@@ -3,6 +3,7 @@ import { StorageModule as IntegrationsStorageModule } from '@nestled-template/ap
 import { StorageFactory } from './storage.factory'
 import { StorageService } from './storage.service'
 import { StorageResolver } from './storage.resolver'
+import { StoredFileController } from './stored-file.controller'
 
 /**
  * Storage Plugin Module
@@ -11,6 +12,7 @@ import { StorageResolver } from './storage.resolver'
  */
 @Module({
   imports: [IntegrationsStorageModule],
+  controllers: [StoredFileController],
   providers: [StorageFactory, StorageService, StorageResolver],
   exports: [StorageService],
 })

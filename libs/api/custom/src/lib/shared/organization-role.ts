@@ -68,6 +68,7 @@ export const ORGANIZATION_MEMBER_USER_SELECT = {
       id: true,
       url: true,
       publicUrl: true,
+      isPublic: true,
       filename: true,
       mimeType: true,
       createdAt: true,

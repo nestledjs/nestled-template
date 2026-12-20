@@ -7,7 +7,7 @@ import { DATABASE_MODELS } from '@nestled-template/api/generated-crud/data-acces
  * Generic admin CRUD must not be able to point a row at another object: the plugin's delete and
  * signed-URL paths act on whatever the row names.
  */
-const LOCATION_FIELDS = ['provider', 'providerFileId', 'url', 'publicUrl']
+const LOCATION_FIELDS = ['provider', 'providerFileId', 'url', 'publicUrl', 'isPublic']
 
 describe('StoredFile generated CRUD', () => {
   it('marks the location fields read-only for the data browser', () => {

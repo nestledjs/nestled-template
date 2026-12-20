@@ -35,19 +35,10 @@ export class ImageKitStorageService implements IStorageService, OnModuleInit {
     const privateKey = this.configService.get<string>('IMAGEKIT_PRIVATE_KEY')
     const urlEndpoint = this.configService.get<string>('IMAGEKIT_URL_ENDPOINT')
 
-    // Only validate credentials if ImageKit is the active storage provider
-    if (storageProvider === 'imagekit' && (!publicKey || !privateKey || !urlEndpoint)) {
-      throw new Error(
-        'ImageKit credentials not configured. Required: IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT',
-      )
-    }
-
-    // Skip initialization if not the active provider
-    if (storageProvider !== 'imagekit') {
-      return
-    }
-
+    // Configured but not the provider for new uploads: still set up, because files stored with it
+    // earlier are read and deleted through it. Only the provider in use must be configured.
     if (!publicKey || !privateKey || !urlEndpoint) {
+      if (!this.isActiveProvider) return
       throw new Error(
         'ImageKit credentials not configured. Required: IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT',
       )

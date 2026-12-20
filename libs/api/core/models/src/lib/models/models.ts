@@ -713,6 +713,9 @@ export class StoredFile {
   @Field(() => String, { nullable: true })
   publicUrl?: string | null
 
+  @Field(() => Boolean)
+  isPublic!: boolean
+
   @Field(() => Int, { nullable: true })
   width?: number | null
 

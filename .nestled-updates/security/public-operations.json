@@ -36,5 +36,8 @@
   },
   "libs/api/custom/src/lib/default/plan/user-plan.resolver.ts": {
     "availablePlans": "Public pricing catalog. Returns only active plans through a fixed server-side filter and exposes no user or organization data."
+  },
+  "libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts": {
+    "open": "Address of files uploaded as public (avatars, logos), used in <img>. Redirects to a short-lived signed URL; a private or unknown file is a 404."
   }
 }

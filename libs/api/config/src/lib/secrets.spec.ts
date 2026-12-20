@@ -369,7 +369,11 @@ describe('the secrets configuration() hands out', () => {
 
 describe('validationSchema: secrets', () => {
   const validate = (env: Record<string, string>) =>
-    validationSchema.validate(env, { allowUnknown: true, abortEarly: false })
+    // With a storage provider a deployment accepts (storage-config.spec.ts covers that rule).
+    validationSchema.validate(
+      { STORAGE_PROVIDER: 'gcs', ...env },
+      { allowUnknown: true, abortEarly: false },
+    )
 
   it('stops startup in production on a placeholder, naming the variable', () => {
     const { error } = validate({

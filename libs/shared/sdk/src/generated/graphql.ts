@@ -1561,6 +1561,7 @@ export type ListStoredFileInput = {
   folder?: InputMaybe<Scalars['String']['input']>
   height?: InputMaybe<Scalars['Int']['input']>
   id?: InputMaybe<Scalars['String']['input']>
+  isPublic?: InputMaybe<Scalars['Boolean']['input']>
   metadata?: InputMaybe<Scalars['JSON']['input']>
   mimeType?: InputMaybe<Scalars['String']['input']>
   orderBy?: InputMaybe<Scalars['String']['input']>
@@ -3776,6 +3777,7 @@ export type StoredFile = {
   folder?: Maybe<Scalars['String']['output']>
   height?: Maybe<Scalars['Int']['output']>
   id: Scalars['String']['output']
+  isPublic: Scalars['Boolean']['output']
   metadata?: Maybe<Scalars['JSON']['output']>
   mimeType: Scalars['String']['output']
   organization?: Maybe<Organization>
@@ -3803,6 +3805,7 @@ export type StoredFileFilterInput = {
   folder?: InputMaybe<StringFilterInput>
   height?: InputMaybe<IntFilterInput>
   id?: InputMaybe<StringFilterInput>
+  isPublic?: InputMaybe<BooleanFilterInput>
   mimeType?: InputMaybe<StringFilterInput>
   organization?: InputMaybe<OrganizationRelationFilterInput>
   organizationId?: InputMaybe<StringFilterInput>
@@ -3829,6 +3832,7 @@ export type StoredFileFilterInput2 = {
   folder?: InputMaybe<StringFilterInput>
   height?: InputMaybe<IntFilterInput>
   id?: InputMaybe<StringFilterInput>
+  isPublic?: InputMaybe<BooleanFilterInput>
   mimeType?: InputMaybe<StringFilterInput>
   organization?: InputMaybe<OrganizationRelationFilterInput2>
   organizationId?: InputMaybe<StringFilterInput>
@@ -3852,6 +3856,7 @@ export type StoredFileFilterInput3 = {
   folder?: InputMaybe<StringFilterInput>
   height?: InputMaybe<IntFilterInput>
   id?: InputMaybe<StringFilterInput>
+  isPublic?: InputMaybe<BooleanFilterInput>
   mimeType?: InputMaybe<StringFilterInput>
   organizationId?: InputMaybe<StringFilterInput>
   originalName?: InputMaybe<StringFilterInput>
@@ -3888,6 +3893,7 @@ export type StoredFileRelationFilterInput = {
   id?: InputMaybe<StringFilterInput>
   is?: InputMaybe<StoredFileFilterInput2>
   isNot?: InputMaybe<StoredFileFilterInput2>
+  isPublic?: InputMaybe<BooleanFilterInput>
   mimeType?: InputMaybe<StringFilterInput>
   organization?: InputMaybe<OrganizationRelationFilterInput2>
   organizationId?: InputMaybe<StringFilterInput>
@@ -3913,6 +3919,7 @@ export type StoredFileRelationFilterInput2 = {
   id?: InputMaybe<StringFilterInput>
   is?: InputMaybe<StoredFileFilterInput3>
   isNot?: InputMaybe<StoredFileFilterInput3>
+  isPublic?: InputMaybe<BooleanFilterInput>
   mimeType?: InputMaybe<StringFilterInput>
   organizationId?: InputMaybe<StringFilterInput>
   originalName?: InputMaybe<StringFilterInput>
@@ -7273,6 +7280,7 @@ export type __AdminStoredFileSummaryFragment = {
   size: number
   url: string
   publicUrl?: string | null
+  isPublic: boolean
   width?: number | null
   height?: number | null
   metadata?: any | null
@@ -7298,6 +7306,7 @@ export type __AdminStoredFileDetailsFragment = {
   size: number
   url: string
   publicUrl?: string | null
+  isPublic: boolean
   width?: number | null
   height?: number | null
   metadata?: any | null
@@ -7329,6 +7338,7 @@ export type __AdminCreateStoredFileMutation = {
     size: number
     url: string
     publicUrl?: string | null
+    isPublic: boolean
     width?: number | null
     height?: number | null
     metadata?: any | null
@@ -7371,6 +7381,7 @@ export type __AdminUpdateStoredFileMutation = {
     size: number
     url: string
     publicUrl?: string | null
+    isPublic: boolean
     width?: number | null
     height?: number | null
     metadata?: any | null
@@ -7403,6 +7414,7 @@ export type __AdminStoredFileQuery = {
     size: number
     url: string
     publicUrl?: string | null
+    isPublic: boolean
     width?: number | null
     height?: number | null
     metadata?: any | null
@@ -7435,6 +7447,7 @@ export type __AdminStoredFilesQuery = {
     size: number
     url: string
     publicUrl?: string | null
+    isPublic: boolean
     width?: number | null
     height?: number | null
     metadata?: any | null
@@ -12663,6 +12676,7 @@ export const __AdminStoredFileSummaryFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
@@ -12738,6 +12752,7 @@ export const __AdminStoredFileDetailsFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
@@ -21546,6 +21561,7 @@ export const __AdminCreateStoredFile = {
           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
@@ -21720,6 +21736,7 @@ export const __AdminUpdateStoredFile = {
           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
@@ -21838,6 +21855,7 @@ export const __AdminStoredFile = {
           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
@@ -21968,6 +21986,7 @@ export const __AdminStoredFiles = {
           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },

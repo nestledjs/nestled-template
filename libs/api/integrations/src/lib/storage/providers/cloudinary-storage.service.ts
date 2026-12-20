@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { v2 as cloudinary } from 'cloudinary'
-import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
+import { IStorageService, SignedUrlOptions, UploadOptions, UploadResult } from '../interfaces'
 import { safeStorageObjectParts } from '../storage-path'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -44,19 +44,10 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
     const apiKey = this.configService.get<string>('CLOUDINARY_API_KEY')
     const apiSecret = this.configService.get<string>('CLOUDINARY_API_SECRET')
 
-    // Only validate credentials if Cloudinary is the active storage provider
-    if (storageProvider === 'cloudinary' && (!cloudName || !apiKey || !apiSecret)) {
-      throw new Error(
-        'Cloudinary credentials not configured. Required: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET',
-      )
-    }
-
-    // Skip initialization if not the active provider
-    if (storageProvider !== 'cloudinary') {
-      return
-    }
-
+    // Configured but not the provider for new uploads: still set up, because files stored with it
+    // earlier are read and deleted through it. Only the provider in use must be configured.
     if (!cloudName || !apiKey || !apiSecret) {
+      if (!this.isActiveProvider) return
       throw new Error(
         'Cloudinary credentials not configured. Required: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET',
       )
@@ -160,15 +151,21 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
     })
   }
 
-  async getSignedUrl(providerFileId: string, expiresIn: number): Promise<string> {
+  async getSignedUrl(
+    providerFileId: string,
+    expiresIn: number,
+    options: SignedUrlOptions = {},
+  ): Promise<string> {
     // Cloudinary signed URLs use a different approach
     // expiresIn is in seconds
     const expirationTimestamp = Math.floor(Date.now() / 1000) + expiresIn
 
     return cloudinary.url(providerFileId, {
       secure: true,
-      resource_type: 'auto',
-      type: 'authenticated',
+      // Delivery URLs need the resource type the file was uploaded as (`auto` is for uploads only).
+      resource_type: options.mimeType ? this.getResourceType(options.mimeType) : 'image',
+      // The delivery type the file was uploaded with (see upload): a public file is `upload`.
+      type: options.isPublic ? 'upload' : 'authenticated',
       sign_url: true,
       expires_at: expirationTimestamp,
     })

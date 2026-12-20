@@ -772,6 +772,9 @@ export class StoredFileFilterInput3 {
   @Field(() => StringFilterInput, { nullable: true })
   publicUrl?: StringFilterInput
 
+  @Field(() => BooleanFilterInput, { nullable: true })
+  isPublic?: BooleanFilterInput
+
   @Field(() => IntFilterInput, { nullable: true })
   width?: IntFilterInput
 
@@ -1266,6 +1269,9 @@ export class StoredFileRelationFilterInput2 {
 
   @Field(() => StringFilterInput, { nullable: true })
   publicUrl?: StringFilterInput
+
+  @Field(() => BooleanFilterInput, { nullable: true })
+  isPublic?: BooleanFilterInput
 
   @Field(() => IntFilterInput, { nullable: true })
   width?: IntFilterInput
@@ -2287,6 +2293,9 @@ export class StoredFileFilterInput2 {
   @Field(() => StringFilterInput, { nullable: true })
   publicUrl?: StringFilterInput
 
+  @Field(() => BooleanFilterInput, { nullable: true })
+  isPublic?: BooleanFilterInput
+
   @Field(() => IntFilterInput, { nullable: true })
   width?: IntFilterInput
 
@@ -2958,6 +2967,9 @@ export class StoredFileRelationFilterInput {
 
   @Field(() => StringFilterInput, { nullable: true })
   publicUrl?: StringFilterInput
+
+  @Field(() => BooleanFilterInput, { nullable: true })
+  isPublic?: BooleanFilterInput
 
   @Field(() => IntFilterInput, { nullable: true })
   width?: IntFilterInput
@@ -4118,6 +4130,9 @@ export class StoredFileFilterInput {
 
   @Field(() => StringFilterInput, { nullable: true })
   publicUrl?: StringFilterInput
+
+  @Field(() => BooleanFilterInput, { nullable: true })
+  isPublic?: BooleanFilterInput
 
   @Field(() => IntFilterInput, { nullable: true })
   width?: IntFilterInput
@@ -6213,6 +6228,9 @@ export class ListStoredFileInput extends CorePagingInput {
 
   @Field({ nullable: true })
   publicUrl?: string
+
+  @Field({ nullable: true })
+  isPublic?: boolean
 
   @Field(() => Int, { nullable: true })
   width?: number
