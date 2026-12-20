@@ -1,0 +1,2621 @@
+diff --git a/.env.example b/.env.example
+index 0eca54d..11cac33 100644
+--- a/.env.example
++++ b/.env.example
+@@ -169,9 +169,11 @@ TWO_FACTOR_WINDOW=2
+ ## FILE STORAGE ##
+ # Where uploads go: local, s3, gcs, cloudinary or imagekit. See docs/storage.md.
+ # `local` writes to the API's own disk and serves /uploads. On Railway (or any host that rebuilds
+-# the container) every file is lost on redeploy, so pick another provider for production.
++# the container) every file is lost on redeploy, so outside development the API refuses to start on
++# it. STORAGE_ALLOW_LOCAL=true lifts that, for a preview environment or a persistent volume.
+ STORAGE_PROVIDER=local
+ # LOCAL_STORAGE_PATH=./uploads
++# STORAGE_ALLOW_LOCAL=true
+ # File types the uploadFile mutation accepts, decided from the file's content, never from its name
+ # or declared MIME type. Comma-separated, from: png, jpeg, gif, webp, avif, pdf, zip, docx, xlsx,
+ # pptx, mp3, wav, mp4, txt, csv, json. Unset means images only (png,jpeg,gif,webp,avif). Avatars
+@@ -179,7 +181,8 @@ STORAGE_PROVIDER=local
+ # STORAGE_ALLOWED_UPLOAD_TYPES=png,jpeg,gif,webp,avif
+ # s3: AWS S3 or an S3-compatible service (MinIO, R2, Railway Storage Buckets). Set AWS_S3_ENDPOINT
+ # for anything but AWS. AWS_S3_FORCE_PATH_STYLE=true only for path-style services such as MinIO.
+-# Railway buckets are private-only: see docs/storage.md before serving files from one.
++# The bucket is treated as private unless AWS_S3_CDN_URL is set: avatars and logos are then served
++# through /api/files/<id>. AWS_S3_PRIVATE=true or false overrides that. See docs/storage.md.
+ # AWS_ACCESS_KEY_ID=your-access-key-id
+ # AWS_SECRET_ACCESS_KEY=your-secret-access-key
+ # AWS_S3_BUCKET=your-bucket-name
+@@ -187,6 +190,7 @@ STORAGE_PROVIDER=local
+ # AWS_S3_ENDPOINT=https://s3.example.com
+ # AWS_S3_FORCE_PATH_STYLE=false
+ # AWS_S3_CDN_URL=https://cdn.example.com
++# AWS_S3_PRIVATE=true
+ # gcs: Google Cloud Storage. GCS_KEY_FILE is a path to a service account key JSON; or set
+ # GOOGLE_APPLICATION_CREDENTIALS instead.
+ # GCS_PROJECT_ID=your-gcp-project-id
+diff --git a/.nestled-updates/security/guard-baseline.json b/.nestled-updates/security/guard-baseline.json
+index 910d45d..d2d4bab 100644
+--- a/.nestled-updates/security/guard-baseline.json
++++ b/.nestled-updates/security/guard-baseline.json
+@@ -167,5 +167,8 @@
+     "mintAdminDataToken": ["AccessPolicyGuard", "GqlAuthAdminGuard"],
+     "adminRevokeApiToken": ["AccessPolicyGuard", "GqlAuthAdminGuard"],
+     "adminApiTokens": ["AccessPolicyGuard", "GqlAuthAdminGuard"]
++  },
++  "libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts": {
++    "open": []
+   }
+ }
+diff --git a/.nestled-updates/security/public-operations.json b/.nestled-updates/security/public-operations.json
+index 2d5a74d..a9b43f7 100644
+--- a/.nestled-updates/security/public-operations.json
++++ b/.nestled-updates/security/public-operations.json
+@@ -36,5 +36,8 @@
+   },
+   "libs/api/custom/src/lib/default/plan/user-plan.resolver.ts": {
+     "availablePlans": "Public pricing catalog. Returns only active plans through a fixed server-side filter and exposes no user or organization data."
++  },
++  "libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts": {
++    "open": "Address of files uploaded as public (avatars, logos), used in <img>. Redirects to a short-lived signed URL; a private or unknown file is a 404."
+   }
+ }
+diff --git a/.nestled-updates/upgrade-notes/2026-12-20-private-bucket-storage.yaml b/.nestled-updates/upgrade-notes/2026-12-20-private-bucket-storage.yaml
+new file mode 100644
+index 0000000..7f1dedd
+--- /dev/null
++++ b/.nestled-updates/upgrade-notes/2026-12-20-private-bucket-storage.yaml
+@@ -0,0 +1,154 @@
++id: 2026-12-20-private-bucket-storage
++title: >-
++  Storage: avatars and logos work from a private bucket, private local files need a signed link, and
++  a deployed API refuses to start on local storage
++priority: high
++area: api
++type: security
++delivery: code-patch
++
++intent: >
++  BEFORE DEPLOYING, look up STORAGE_PROVIDER on the API service of every deployed environment. Where
++  it is unset or `local`, the new release does not start, and the pre-deploy command
++  (`pnpm prisma:deploy`) stops before it migrates. Set a real provider there first, or
++  STORAGE_ALLOW_LOCAL=true where losing uploads is acceptable (a preview environment) or where
++  LOCAL_STORAGE_PATH is a persistent volume. See "What operators set" below.
++
++  Check API_URL too: with STORAGE_PROVIDER=s3 and no AWS_S3_CDN_URL, the release also needs API_URL set
++  to the API's public origin (https://api.example.com), and does not start without it.
++
++  Four defects. (a) With STORAGE_PROVIDER=s3 and a private bucket (some S3-compatible services offer
++  nothing else), an avatar or logo was stored with the object's own URL, which answers 403, so every
++  image was broken. (b) The local provider's `/uploads` route served any stored file, private ones
++  included, to anyone with its URL. (c) An API with no STORAGE_PROVIDER ran on the container's disk
++  in production and lost every upload on the next deploy, with only a warning in the log. (d) An
++  unknown STORAGE_PROVIDER fell back to local.
++
++  1. Schema. `StoredFile.isPublic Boolean @default(false)`, marked `/// @crudReadOnly`, with migration
++  20261220120000_stored_file_is_public. The migration marks existing files public when they are
++  somebody's avatar or an organization's logo, or when a provider other than LOCAL gave them a
++  publicUrl (LOCAL recorded one for private files too). Additive, safe while the old API serves. Run
++  `pnpm db-update` for the generated files.
++
++  2. S3 provider (libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts). The bucket
++  is private when AWS_S3_PRIVATE=true, or when that is unset and AWS_S3_CDN_URL is unset. On a
++  private bucket the provider sends no ACL, returns no `url` or `publicUrl` from `upload`
++  (`UploadResult.url` is now optional), and `getUrl` throws. With AWS_S3_ENDPOINT set, checksums are
++  sent only when required, so a presigned upload URL also works on services that reject the SDK's
++  default checksum.
++
++  3. A permanent address for public files: `GET /api/files/:storedFileId`
++  (libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts, `@Public()`, and `/api/files`
++  in VALID_API_PREFIXES in apps/api/src/main.ts). It answers 302 to a URL signed for 5 minutes, with
++  `Cache-Control: private, max-age=240`, `nosniff` and the sandbox CSP. An unknown id and a file that
++  is not public get the same 404. StorageService creates the row with its own id and stores this
++  route as `url` and `publicUrl` when the provider returns no URL; a private file's `publicUrl` is
++  null. The route is declared in .nestled-updates/security/public-operations.json and in the guard
++  baseline.
++
++  4. Local storage. `mountLocalUploads` takes an access check: `/uploads` serves a file only when
++  isPublic is true or the link is signed (StorageService.mayServeLocalUpload). The local provider's
++  getSignedUrl now adds an expiry and an HMAC keyed with JWT_SECRET
++  (libs/api/integrations/src/lib/storage/local-upload-signature.ts). A refusal looks like a missing
++  file. The link encodes each path segment, and migration 20261220140000_canonical_local_file_keys
++  rewrites older LOCAL keys such as `a//b` or `a/x/../b` to the spelling the route looks up (`a/b`), so a public file
++  stored under one stays readable.
++
++  Cloudinary stores public files with delivery type `upload`, so `getSignedUrl` takes
++  `{ isPublic, mimeType }` (IStorageService), and both signing paths pass the stored row's values: the
++  URL names the delivery type and the resource type (image, video or raw) the file was uploaded as.
++
++  Each cloud provider is now set up whenever its credentials are present, not only when
++  STORAGE_PROVIDER names it, so files stored with the previous provider stay readable and deletable
++  after a switch.
++
++  5. Startup (libs/api/config/src/lib/storage-config.ts, called from validation.ts and from
++  scripts/secrets-preflight.ts). Outside local development, by the same rule the secrets follow,
++  `local` or no provider is refused unless STORAGE_ALLOW_LOCAL=true, and so is a private S3 bucket
++  without a public API_URL, and an AWS_S3_PRIVATE other than true or false. An unknown provider is refused
++  everywhere.
++
++  6. scripts/secrets-preflight.spec.mjs no longer reads the developer's .env, which changed its
++  result.
++
++  What operators set. For a private Railway bucket, on the API service, with `<bucket>` the bucket's
++  name in the project: STORAGE_PROVIDER=s3, AWS_S3_ENDPOINT=${{<bucket>.ENDPOINT}},
++  AWS_S3_BUCKET=${{<bucket>.BUCKET}}, AWS_ACCESS_KEY_ID=${{<bucket>.ACCESS_KEY_ID}},
++  AWS_SECRET_ACCESS_KEY=${{<bucket>.SECRET_ACCESS_KEY}}, AWS_S3_REGION=${{<bucket>.REGION}}. No flag
++  is needed. API_URL must be the API's public origin, because it is part of the stored address. An
++  installation already on S3 without AWS_S3_CDN_URL needs no new setting besides API_URL: new avatars go through the
++  route and earlier ones keep their stored URL. If its bucket is private those earlier URLs answer
++  403; docs/storage.md ("Files from before the column") has the SQL that points them at the route,
++  and a second, repeatable statement for avatars uploaded while the old release was still serving
++  during the deploy. An installation that was on local storage in
++  production has avatar URLs whose files are already gone: users upload them again.
++
++why: >
++  Uploaded files have to survive a deploy, and a file nobody marked public should never be readable
++  by anyone who happens to have its address.
++
++affectedPaths:
++  - .env.example
++  - .nestled-updates/security/guard-baseline.json
++  - .nestled-updates/security/public-operations.json
++  - api-schema.graphql
++  - apps/api-e2e/src/security/uploads.spec.ts
++  - apps/api-e2e/src/support/extra-api.ts
++  - apps/api-e2e/src/support/global-setup.ts
++  - apps/api/src/main.ts
++  - docs/storage.md
++  - docs/template/README.md
++  - libs/api/config/src/index.ts
++  - libs/api/config/src/lib/storage-config.ts
++  - libs/api/config/src/lib/storage-config.spec.ts
++  - libs/api/config/src/lib/validation.ts
++  - libs/api/core/models/**
++  - libs/api/custom/src/lib/plugins/storage/**
++  - libs/api/custom/src/lib/shared/organization-role.ts
++  - libs/api/custom/src/lib/shared/organization-role.spec.ts
++  - libs/api/generated-crud/**
++  - libs/api/integrations/src/lib/storage/**
++  - libs/api/prisma/src/lib/migrations/20261220120000_stored_file_is_public/migration.sql
++  - libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
++  - libs/api/prisma/src/lib/schemas/schema.prisma
++  - libs/shared/sdk/src/**
++  - scripts/secrets-preflight.ts
++  - scripts/secrets-preflight.spec.mjs
++
++skipIf:
++  - >-
++    The app stores no files (no storage plugin, no StoredFile model and no `/uploads` route): record
++    `not-applicable`.
++
++agentHints:
++  - >-
++    An app with its own storage provider adds its name to STORAGE_PROVIDER_NAMES in
++    storage-config.ts, or the API refuses to start.
++  - >-
++    Search the app for other readers of `StoredFile.url`, `UploadResult.url` and the provider's
++    `getUrl`. Code that shows a private file through `url` must ask getSignedUrl instead. A feature
++    that uploads files for everyone to see (covers, audio) must pass `isPublic: true`, and its
++    existing rows may need `isPublic` set in the app's own migration.
++  - >-
++    `isPublic` is non-null in GraphQL. Every hand-written Prisma `select` of a StoredFile that a
++    resolver returns must include it, as ORGANIZATION_MEMBER_USER_SELECT now does, or asking for it
++    nulls the whole file.
++  - >-
++    An app whose own code depends on an object's permanent S3 URL sets AWS_S3_PRIVATE=false and keeps
++    the earlier behaviour.
++  - >-
++    If the web app sends its own Content-Security-Policy, `img-src` must allow the API origin and
++    the bucket's host, because the redirect is followed under that policy.
++  - >-
++    If the app's signed-in pages or a CDN rewrite `/api/files`, do not cache its redirects longer
++    than their max-age.
++  - >-
++    Do not hand-edit generated files: add the field to the app's own schema.prisma and run
++    `pnpm db-update`. Rename the migration if the app already has a later one.
++
++verification:
++  - pnpm typecheck
++  - pnpm exec nx test config --skip-nx-cache
++  - pnpm exec nx test integrations --skip-nx-cache
++  - pnpm exec nx test api-custom --skip-nx-cache
++  - node --test scripts/secrets-preflight.spec.mjs
+diff --git a/api-schema.graphql b/api-schema.graphql
+index 9958cb6..d879b91 100644
+--- a/api-schema.graphql
++++ b/api-schema.graphql
+@@ -1541,6 +1541,7 @@ input ListStoredFileInput {
+   folder: String
+   height: Int
+   id: String
++  isPublic: Boolean
+   metadata: JSON
+   mimeType: String
+   orderBy: String
+@@ -2862,6 +2863,7 @@ type StoredFile {
+   folder: String
+   height: Int
+   id: String!
++  isPublic: Boolean!
+   metadata: JSON
+   mimeType: String!
+   organization: Organization
+@@ -2889,6 +2891,7 @@ input StoredFileFilterInput {
+   folder: StringFilterInput
+   height: IntFilterInput
+   id: StringFilterInput
++  isPublic: BooleanFilterInput
+   mimeType: StringFilterInput
+   organization: OrganizationRelationFilterInput
+   organizationId: StringFilterInput
+@@ -2915,6 +2918,7 @@ input StoredFileFilterInput2 {
+   folder: StringFilterInput
+   height: IntFilterInput
+   id: StringFilterInput
++  isPublic: BooleanFilterInput
+   mimeType: StringFilterInput
+   organization: OrganizationRelationFilterInput2
+   organizationId: StringFilterInput
+@@ -2938,6 +2942,7 @@ input StoredFileFilterInput3 {
+   folder: StringFilterInput
+   height: IntFilterInput
+   id: StringFilterInput
++  isPublic: BooleanFilterInput
+   mimeType: StringFilterInput
+   organizationId: StringFilterInput
+   originalName: StringFilterInput
+@@ -2974,6 +2979,7 @@ input StoredFileRelationFilterInput {
+   id: StringFilterInput
+   is: StoredFileFilterInput2
+   isNot: StoredFileFilterInput2
++  isPublic: BooleanFilterInput
+   mimeType: StringFilterInput
+   organization: OrganizationRelationFilterInput2
+   organizationId: StringFilterInput
+@@ -2999,6 +3005,7 @@ input StoredFileRelationFilterInput2 {
+   id: StringFilterInput
+   is: StoredFileFilterInput3
+   isNot: StoredFileFilterInput3
++  isPublic: BooleanFilterInput
+   mimeType: StringFilterInput
+   organizationId: StringFilterInput
+   originalName: StringFilterInput
+diff --git a/apps/api-e2e/src/security/uploads.spec.ts b/apps/api-e2e/src/security/uploads.spec.ts
+index cd62b97..0ec562d 100644
+--- a/apps/api-e2e/src/security/uploads.spec.ts
++++ b/apps/api-e2e/src/security/uploads.spec.ts
+@@ -105,6 +105,45 @@ describe('Uploads', () => {
+     )
+   })
+ 
++  it('serves a private file only through a signed link', async () => {
++    const response = await uploadFile(null, { name: 'p.png', type: 'image/png', bytes: PNG })
++    const stored = response.data.data?.['uploadFile'] as Stored
++    const status = async (url: string) =>
++      (await axios.get(url, { validateStatus: () => true, maxRedirects: 0 })).status
++
++    expect(await status(new URL(stored.url).pathname)).toBe(404)
++    expect(await status(`/api/files/${stored.id}`)).toBe(404)
++
++    const signed = await axios.post(
++      '/graphql',
++      {
++        query: `query ($id: String!) { getSignedUrl(uploadId: $id) }`,
++        variables: { id: stored.id },
++      },
++      { headers: { Authorization: `Bearer ${user.tokens?.accessToken}` } },
++    )
++    const link = new URL(signed.data.data.getSignedUrl)
++    expect(await status(`${link.pathname}${link.search}`)).toBe(200)
++    expect(await status(`${link.pathname}${link.search}0`)).toBe(404)
++  })
++
++  it('opens an avatar at its permanent route, with no session', async () => {
++    const response = await uploadAvatar({ name: 'me.png', type: 'image/png', bytes: PNG })
++    const stored = response.data.data?.['uploadUserAvatar'] as Stored
++
++    const redirect = await axios.get(`/api/files/${stored.id}`, {
++      validateStatus: () => true,
++      maxRedirects: 0,
++    })
++    expect(redirect.status).toBe(302)
++    expect(redirect.headers['cache-control']).toMatch(/^private, max-age=\d+$/)
++    const target = new URL(redirect.headers['location'])
++    const served = await axios.get(`${target.pathname}${target.search}`, {
++      responseType: 'arraybuffer',
++    })
++    expect(new Uint8Array(served.data)).toEqual(PNG)
++  })
++
+   it.each(['../../outside', '/tmp', 'a/../b', 'a.b', 'a b'])(
+     'refuses the upload folder %j',
+     async folder => {
+diff --git a/apps/api-e2e/src/support/extra-api.ts b/apps/api-e2e/src/support/extra-api.ts
+index 74dbeaf..105e949 100644
+--- a/apps/api-e2e/src/support/extra-api.ts
++++ b/apps/api-e2e/src/support/extra-api.ts
+@@ -40,6 +40,8 @@ export async function startExtraApi(env: Record<string, string>, port = 3190): P
+       SIGNUP_REQUIRE_MX: 'false',
+       LOGIN_THROTTLE_ENABLED: 'false',
+       SIGNUP_FORM_TRAP_ENABLED: 'false',
++      STORAGE_PROVIDER: 'local',
++      STORAGE_ALLOW_LOCAL: 'true',
+       JWT_SECRET: apiSecret(),
+       PORT: String(port),
+       HOST: host,
+diff --git a/apps/api-e2e/src/support/global-setup.ts b/apps/api-e2e/src/support/global-setup.ts
+index ef5b0d4..2ad1a80 100644
+--- a/apps/api-e2e/src/support/global-setup.ts
++++ b/apps/api-e2e/src/support/global-setup.ts
+@@ -225,6 +225,10 @@ module.exports = async function globalSetup() {
+   // one address) and the register form traps (the suite registers without a signed form token).
+   process.env.LOGIN_THROTTLE_ENABLED = 'false'
+   process.env.SIGNUP_FORM_TRAP_ENABLED = 'false'
++  // Uploads stay on this machine, whatever provider a developer's .env names, also when the API under
++  // test is a production build (which otherwise refuses local storage).
++  process.env.STORAGE_PROVIDER = 'local'
++  process.env.STORAGE_ALLOW_LOCAL = 'true'
+   // REQUIRE_EMAIL_VERIFICATION is off by default; the suite covers the enforced flow (no session
+   // before the link, the guard on sessions, API tokens and MCP), so it runs with it on. Forced, like
+   // the keys above, so a stray value in a dev shell cannot change what the suite tests.
+diff --git a/apps/api/src/main.ts b/apps/api/src/main.ts
+index ccfc7da..23d9e82 100644
+--- a/apps/api/src/main.ts
++++ b/apps/api/src/main.ts
+@@ -15,7 +15,7 @@ import * as path from 'node:path'
+ import helmet from 'helmet'
+ import { NextFunction, Request, Response } from 'express'
+ 
+-import { mcpRootWellKnownRewrite } from '@nestled-template/api/custom'
++import { mcpRootWellKnownRewrite, StorageService } from '@nestled-template/api/custom'
+ import { mountLocalUploads } from '@nestled-template/api/integrations'
+ import { AppModule } from './app.module'
+ 
+@@ -36,6 +36,7 @@ const VALID_API_PREFIXES = [
+   '/api/webhooks/stripe', // Stripe webhook
+   '/api/auth', // OAuth controller (google/github)
+   '/api/mcp', // MCP OAuth and tool endpoints
++  '/api/files', // Public stored files (redirects to a signed URL)
+   '/uploads', // Static file uploads
+ ]
+ 
+@@ -235,8 +236,11 @@ async function bootstrap() {
+     const uploadsPath = configService.config.get<string>('LOCAL_STORAGE_PATH') || './uploads'
+     // Uploaded bytes never run on the API origin: nosniff, a sandboxed CSP for this route, a
+     // download for everything that is not a plain raster image, and no link out of the directory
+-    // (see mountLocalUploads).
+-    mountLocalUploads(app, express.static, uploadsPath)
++    // (see mountLocalUploads). Only public files and signed links are served.
++    const storage = app.get(StorageService, { strict: false })
++    mountLocalUploads(app, express.static, uploadsPath, (filePath, query) =>
++      storage.mayServeLocalUpload(filePath, query),
++    )
+     Logger.log(`📁 Serving static files from: ${path.resolve(uploadsPath)}`)
+   }
+ 
+diff --git a/docs/storage.md b/docs/storage.md
+index 3418d57..8ffa1b0 100644
+--- a/docs/storage.md
++++ b/docs/storage.md
+@@ -5,13 +5,17 @@ Uploads (avatars and any file sent through the storage plugin) go to the provide
+ `libs/api/integrations/src/lib/storage/providers/`. The API refuses to start when the chosen
+ provider's required variables are missing.
+ 
+-| `STORAGE_PROVIDER` | Required                                                                               | Optional                                                                                              |
+-| ------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+-| `local` (default)  | none                                                                                   | `LOCAL_STORAGE_PATH` (default `./uploads`)                                                            |
+-| `s3`               | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET`                          | `AWS_S3_REGION` (default `us-east-1`), `AWS_S3_ENDPOINT`, `AWS_S3_FORCE_PATH_STYLE`, `AWS_S3_CDN_URL` |
+-| `gcs`              | `GCS_PROJECT_ID`, `GCS_BUCKET`, and `GCS_KEY_FILE` or `GOOGLE_APPLICATION_CREDENTIALS` | `GCS_CDN_URL`                                                                                         |
+-| `cloudinary`       | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`                 | none                                                                                                  |
+-| `imagekit`         | `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`                 | none                                                                                                  |
++| `STORAGE_PROVIDER` | Required                                                                               | Optional                                                                                                                |
++| ------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
++| `local` (default)  | none                                                                                   | `LOCAL_STORAGE_PATH` (default `./uploads`), `STORAGE_ALLOW_LOCAL`                                                       |
++| `s3`               | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET`                          | `AWS_S3_REGION` (default `us-east-1`), `AWS_S3_ENDPOINT`, `AWS_S3_FORCE_PATH_STYLE`, `AWS_S3_CDN_URL`, `AWS_S3_PRIVATE` |
++| `gcs`              | `GCS_PROJECT_ID`, `GCS_BUCKET`, and `GCS_KEY_FILE` or `GOOGLE_APPLICATION_CREDENTIALS` | `GCS_CDN_URL`                                                                                                           |
++| `cloudinary`       | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`                 | none                                                                                                                    |
++| `imagekit`         | `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`                 | none                                                                                                                    |
++
++Outside local development the API also refuses to start on `local`; see
++["`local` is for development only"](#local-is-for-development-only). An unknown provider name stops
++it everywhere.
+ 
+ `.env.example` sets `STORAGE_PROVIDER=local` and lists the other variables, commented out.
+ 
+@@ -58,7 +62,7 @@ type. A file whose content is not on the allowlist is refused with a 400.
+ - The stored file name is rebuilt: the original name's stem reduced to letters, digits,
+   underscores and hyphens, a random suffix, and the detected type's extension. The original name
+   is kept only as the `originalName` label. On `local` the suffix is a full random UUID, because
+-  `/uploads` has no access check and the name is all that keeps a file's URL from being guessed.
++  `/uploads` serves a public file to anyone who has its URL.
+ - Every provider applies the folder rule and the name rebuild itself when it builds an object
+   key, so they hold for code that calls a provider directly.
+ - The `local` provider also resolves every path it writes, reads, deletes or links and refuses
+@@ -69,18 +73,65 @@ type. A file whose content is not on the allowlist is refused with a 400.
+ Files stored before these rules existed are not touched and stay readable: reading, linking and
+ deleting check only that the file is inside the storage root, not the upload rules.
+ 
+-**Admin data browser.** A stored file's `provider`, `providerFileId`, `url` and `publicUrl` are
+-read-only in generated CRUD (`/// @crudReadOnly`): they are written only by an upload. Because
++**Admin data browser.** A stored file's `provider`, `providerFileId`, `url`, `publicUrl`
++and `isPublic` are read-only in generated CRUD (`/// @crudReadOnly`): they are written only by an upload. Because
+ three of them are required, a `StoredFile` cannot be created from the data browser, which says so
+ on its create page; the other fields stay editable.
+ 
++## Public and private files
++
++`StoredFile.isPublic` records whether a file was uploaded for anyone to see. Avatars and
++organization logos are; everything sent through `uploadFile` is not.
++
++**Public files** have an address that does not change, in `url` and `publicUrl`, for an `<img>`. Where
++the provider has permanent public URLs (a CDN, Cloudinary, ImageKit, GCS) it is the provider's. On a
++private S3 bucket it is the API's own route, `GET /api/files/<StoredFile id>`:
++
++- It answers `302` to a presigned URL that works for 5 minutes, with
++  `Cache-Control: private, max-age=240`, so a browser reuses the redirect but never an expired one.
++- It needs no session. The id is a random UUID, and anyone who has it can see the file.
++- An unknown id and a file that is not public get the same 404.
++
++The stored address starts with the API's public origin, so `API_URL` must be set to it. Outside
++local development the API refuses to start on a private bucket without one.
++
++**Files from before the column.** The migration marks the files in use as an avatar or a logo, and the
++ones a cloud provider gave a public URL. An avatar uploaded while the previous release was still
++serving during that deploy is missed. Run this once the old instances have stopped; running it again
++is harmless:
++
++```sql
++UPDATE "StoredFile" AS file SET "isPublic" = true
++WHERE EXISTS (SELECT 1 FROM "User" WHERE "User"."avatarId" = file."id")
++   OR EXISTS (SELECT 1 FROM "Organization" WHERE "Organization"."logoId" = file."id");
++```
++
++An installation that already kept files in a private S3 bucket has object URLs stored, which answer 403.
++Point its public files at the route, with your API's public origin in place of the example:
++
++```sql
++UPDATE "StoredFile"
++SET "url" = 'https://api.example.com/api/files/' || "id",
++    "publicUrl" = 'https://api.example.com/api/files/' || "id"
++WHERE "provider" = 'S3' AND "isPublic";
++```
++
++Do not run the second one on a bucket whose files are read through a CDN.
++
++**Private files** are read through the `getSignedUrl(uploadId, expiresIn)` query, for the file's owner
++or a member of its organization. `expiresIn` is in seconds, from 60 seconds to 24 hours, 1 hour by
++default. Their `url` is not a way to open them.
++
+ ## `local` is for development only
+ 
+ `local` writes files to the API container's own disk and serves them from `/uploads`. On Railway
+ (and any host that rebuilds the container on deploy) that disk is thrown away on every redeploy and
+-restart, so every uploaded file is lost, while the database still points at it. The API logs a
+-warning at startup when `local` is active. Pick one of the other providers for any deployed
+-environment.
++restart, so every uploaded file is lost, while the database still points at it. Pick one of the other providers
++for any deployed environment.
++
++Outside `NODE_ENV=development` and `test` the API refuses to start when `STORAGE_PROVIDER` is unset or
++`local`, and `pnpm prisma:deploy` stops before it migrates. Set `STORAGE_ALLOW_LOCAL=true` where losing
++uploads is fine (a preview environment) or where `LOCAL_STORAGE_PATH` is a persistent volume.
+ 
+ Files under `/uploads` are served with `X-Content-Type-Options: nosniff` and their own
+ `Content-Security-Policy` (`default-src 'none'; sandbox`). PNG, JPEG, GIF, WebP and AVIF files are
+@@ -89,9 +140,9 @@ served inline, so an `<img>` shows them; every other file is a download
+ not) is refused without the filesystem being touched, and one that a symbolic link places outside
+ it, or whose link cannot be resolved, is refused too. Both get the API's ordinary not-found
+ response, the same as a missing file, so the route says nothing about what exists elsewhere.
+-Dotfiles and directory indexes are not served. The route has no
+-access check: anyone with a file's URL can fetch it, including a file that was not uploaded as
+-public.
++Dotfiles and directory indexes are not served. The route serves a file only when it is public or when
++the link is signed (`getSignedUrl` adds an expiry and a signature keyed with `JWT_SECRET`); anything
++else gets that same not-found response.
+ 
+ ## S3 and S3-compatible storage
+ 
+@@ -101,6 +152,16 @@ endpoint. Set `AWS_S3_FORCE_PATH_STYLE=true` only for a service that needs path-
+ (`https://host/bucket/key`), such as MinIO; leave it `false` for virtual-hosted ones
+ (`https://bucket.host/key`). `AWS_S3_CDN_URL`, when set, is used as the base of returned file URLs.
+ 
++**Private or public bucket.** The bucket is treated as private unless `AWS_S3_CDN_URL` is set.
++`AWS_S3_PRIVATE=true` or `false` overrides that. On a private bucket the API sends no ACL, never stores
++or returns an object's own URL, and serves public files through `/api/files/<id>`. That also works on a
++bucket that allows public reads, so nothing has to change for one. Set `AWS_S3_PRIVATE=false` only to
++keep putting permanent object URLs in an `<img>` without a CDN; the bucket must then accept the
++`public-read` ACL. Files uploaded earlier keep the URL they were stored with.
++
++With `AWS_S3_ENDPOINT` set, the client sends checksums only where S3 requires them. The SDK's default
++would put the checksum of an empty body into a presigned upload URL, which some services then reject.
++
+ ### Railway Storage Buckets
+ 
+ A Railway bucket is S3-compatible. Create one in the project, then set these on the API service,
+@@ -120,21 +181,7 @@ AWS_S3_FORCE_PATH_STYLE=false
+ Railway buckets use virtual-hosted URLs, so path style stays off. A bucket created before Railway
+ switched to virtual-hosted URLs may need path style; its Credentials tab says which.
+ 
+-**Railway buckets are private-only.** There is no public read access: an object uploaded with
+-`isPublic: true` (avatars are; the provider sends a `public-read` ACL) still cannot be fetched by a
+-browser, and the URL the API stores for it (`<endpoint>/<bucket>/<key>`) answers with an access
+-error. Test an upload against the bucket before relying on it. The template currently assumes
+-uploads it marks public have a public URL that the web app can put straight in an `<img>`. Before
+-using a private bucket for files the browser displays, change how they are served, either:
+-
+-- **Presigned URLs:** `StorageService.getSignedUrl` (the `getSignedUrl(uploadId, expiresIn)`
+-  GraphQL query) returns a time-limited URL for a file the user may read (`expiresIn` in seconds, clamped to 60 seconds through 24 hours, default 1 hour). The web app requests
+-  one when it renders the file, instead of using the stored `url`, and requests a new one when it
+-  expires. For `s3` this needs the provider to sign a download (`GetObjectCommand`); before
+-  upgrade note `2026-12-08-s3-signed-url-download` it signed an upload, and the URL refused a GET.
+-- **An API route:** an authenticated API endpoint that checks access, reads the object from the
+-  bucket and streams it, or redirects to a fresh presigned URL. The browser then only ever sees an
+-  API URL.
+-
+-Until that is done, use a provider with public read for public files (AWS S3 or R2 with a public
+-bucket or CDN, Cloudinary, ImageKit, GCS).
++Railway buckets are private only: there is no public read access, and a `public-read` ACL is accepted
++and ignored. Leave `AWS_S3_CDN_URL` unset and the API serves avatars and logos through
++`/api/files/<id>` (see "Public and private files"). Files an installation kept on `local` before the
++switch are already gone, so users upload them again; there is nothing to migrate.
+diff --git a/libs/api/config/src/index.ts b/libs/api/config/src/index.ts
+index 9e75db8..70e1edf 100644
+--- a/libs/api/config/src/index.ts
++++ b/libs/api/config/src/index.ts
+@@ -8,4 +8,5 @@ export * from './lib/public-url.service'
+ export * from './lib/redact-config'
+ export * from './lib/redact-url'
+ export * from './lib/secrets'
++export * from './lib/storage-config'
+ export * from './lib/validation'
+diff --git a/libs/api/config/src/lib/secrets.spec.ts b/libs/api/config/src/lib/secrets.spec.ts
+index cf60060..e386c42 100644
+--- a/libs/api/config/src/lib/secrets.spec.ts
++++ b/libs/api/config/src/lib/secrets.spec.ts
+@@ -369,7 +369,11 @@ describe('the secrets configuration() hands out', () => {
+ 
+ describe('validationSchema: secrets', () => {
+   const validate = (env: Record<string, string>) =>
+-    validationSchema.validate(env, { allowUnknown: true, abortEarly: false })
++    // With a storage provider a deployment accepts (storage-config.spec.ts covers that rule).
++    validationSchema.validate(
++      { STORAGE_PROVIDER: 'gcs', ...env },
++      { allowUnknown: true, abortEarly: false },
++    )
+ 
+   it('stops startup in production on a placeholder, naming the variable', () => {
+     const { error } = validate({
+diff --git a/libs/api/config/src/lib/storage-config.spec.ts b/libs/api/config/src/lib/storage-config.spec.ts
+new file mode 100644
+index 0000000..5ff83c2
+--- /dev/null
++++ b/libs/api/config/src/lib/storage-config.spec.ts
+@@ -0,0 +1,99 @@
++import { isPrivateS3Bucket, storageConfigErrors, storageProviderName } from './storage-config'
++import { validationSchema } from './validation'
++
++const own = 'a-secret-of-this-installation-'.repeat(3)
++
++describe('storageConfigErrors', () => {
++  it.each([
++    {},
++    { STORAGE_PROVIDER: '' },
++    { STORAGE_PROVIDER: 'local' },
++    { STORAGE_PROVIDER: ' Local ' },
++  ])('refuses local storage in a deployment: %j', env => {
++    expect(storageConfigErrors({ NODE_ENV: 'production', ...env }, 'production')).toEqual([
++      expect.stringContaining('STORAGE_ALLOW_LOCAL=true'),
++    ])
++  })
++
++  it('refuses it in a production build whatever NODE_ENV says, and when NODE_ENV is unknown', () => {
++    expect(storageConfigErrors({ NODE_ENV: 'development' }, 'production')).toHaveLength(1)
++    expect(storageConfigErrors({ NODE_ENV: 'staging' }, null)).toHaveLength(1)
++  })
++
++  it.each(['development', 'test'])('allows it under NODE_ENV=%s', NODE_ENV => {
++    expect(storageConfigErrors({ NODE_ENV }, null)).toEqual([])
++  })
++
++  it('allows it in a deployment that accepts the loss, spelled exactly true', () => {
++    const env = { NODE_ENV: 'production', STORAGE_PROVIDER: 'local' }
++    expect(storageConfigErrors({ ...env, STORAGE_ALLOW_LOCAL: 'true' }, 'production')).toEqual([])
++    expect(storageConfigErrors({ ...env, STORAGE_ALLOW_LOCAL: '1' }, 'production')).toHaveLength(1)
++  })
++
++  it.each(['s3', 'gcs', 'cloudinary', 'imagekit', 'S3'])('allows %s in a deployment', name => {
++    const env = { STORAGE_PROVIDER: name, API_URL: 'https://api.example.com' }
++    expect(storageConfigErrors(env, 'production')).toEqual([])
++  })
++
++  it.each([undefined, '', 'http://localhost:3000', 'http://0.0.0.0:8080'])(
++    'refuses a private bucket in a deployment whose API_URL is %j',
++    API_URL => {
++      const env = { STORAGE_PROVIDER: 's3', API_URL }
++      expect(storageConfigErrors(env, 'production')).toEqual([
++        expect.stringContaining('API_URL is not set to a public address'),
++      ])
++      expect(storageConfigErrors({ ...env, NODE_ENV: 'development' }, null)).toEqual([])
++      const cdn = { ...env, AWS_S3_CDN_URL: 'https://cdn.example.com' }
++      expect(storageConfigErrors(cdn, 'production')).toEqual([])
++    },
++  )
++
++  it('refuses an AWS_S3_PRIVATE that is not true or false, before migrations too', () => {
++    const env = { STORAGE_PROVIDER: 's3', API_URL: 'https://api.example.com' }
++    expect(storageConfigErrors({ ...env, AWS_S3_PRIVATE: 'yes' }, 'production')).toEqual([
++      expect.stringContaining('AWS_S3_PRIVATE'),
++    ])
++    expect(storageConfigErrors({ ...env, AWS_S3_PRIVATE: ' FALSE ' }, 'production')).toEqual([])
++  })
++
++  it('takes a bucket for private unless it has a CDN, or AWS_S3_PRIVATE says otherwise', () => {
++    expect(isPrivateS3Bucket()).toBe(true)
++    expect(isPrivateS3Bucket('', 'https://cdn.example.com')).toBe(false)
++    expect(isPrivateS3Bucket('TRUE', 'https://cdn.example.com')).toBe(true)
++    expect(isPrivateS3Bucket('false')).toBe(false)
++  })
++
++  it('refuses an unknown provider everywhere instead of falling back to local', () => {
++    expect(storageConfigErrors({ NODE_ENV: 'development', STORAGE_PROVIDER: 's4' }, null)).toEqual([
++      expect.stringContaining('STORAGE_PROVIDER must be one of'),
++    ])
++  })
++
++  it('reads an unset or blank provider as local', () => {
++    expect(storageProviderName({})).toBe('local')
++    expect(storageProviderName({ STORAGE_PROVIDER: ' ' })).toBe('local')
++  })
++})
++
++describe('the startup check', () => {
++  const validate = (env: Record<string, string>) =>
++    validationSchema.validate(
++      { NODE_ENV: 'production', JWT_SECRET: own, API_URL: 'https://api.example.com', ...env },
++      { allowUnknown: true, abortEarly: false },
++    )
++
++  it('stops the API on local storage in production', () => {
++    expect(validate({}).error?.message).toContain('STORAGE_PROVIDER is not set or is "local"')
++    expect(validate({ STORAGE_PROVIDER: 's3' }).error).toBeUndefined()
++  })
++
++  it('gives every reader the same spelling of the provider', () => {
++    expect(validate({ STORAGE_PROVIDER: ' S3 ' }).value.STORAGE_PROVIDER).toBe('s3')
++  })
++
++  it('refuses an AWS_S3_PRIVATE that is not true or false', () => {
++    expect(validate({ STORAGE_PROVIDER: 's3', AWS_S3_PRIVATE: 'yes' }).error?.message).toContain(
++      'AWS_S3_PRIVATE',
++    )
++  })
++})
+diff --git a/libs/api/config/src/lib/storage-config.ts b/libs/api/config/src/lib/storage-config.ts
+new file mode 100644
+index 0000000..8836757
+--- /dev/null
++++ b/libs/api/config/src/lib/storage-config.ts
+@@ -0,0 +1,70 @@
++import { isPublicApiOrigin, normalizeApiOrigin } from './api-url'
++import { secretsAreEnforced } from './secrets'
++
++/** The values STORAGE_PROVIDER accepts. Add a project's own provider here as well as in StorageFactory. */
++export const STORAGE_PROVIDER_NAMES = ['local', 's3', 'gcs', 'cloudinary', 'imagekit'] as const
++
++/** The configured provider's name; `local` when STORAGE_PROVIDER is unset or blank. */
++export function storageProviderName(env: NodeJS.ProcessEnv = process.env): string {
++  return env['STORAGE_PROVIDER']?.trim().toLowerCase() || 'local'
++}
++
++/**
++ * Whether objects in the S3 bucket have no permanent public URL: what AWS_S3_PRIVATE says, or, when
++ * it is unset, true unless AWS_S3_CDN_URL is set.
++ */
++export function isPrivateS3Bucket(privateFlag?: string, cdnUrl?: string): boolean {
++  const flag = privateFlag?.trim().toLowerCase()
++  return flag ? flag === 'true' : !cdnUrl?.trim()
++}
++
++/**
++ * Why the API must not start with this storage configuration; empty when it may.
++ *
++ * `local` writes to the container's own disk, which a host throws away on every deploy and
++ * restart, so outside local development (the rule the secrets follow, see secretsAreEnforced) it
++ * is refused, also when it is only the default. STORAGE_ALLOW_LOCAL=true accepts the loss: for a
++ * preview environment, or a host whose LOCAL_STORAGE_PATH is a persistent volume.
++ *
++ * A private S3 bucket needs a public API_URL there too: every avatar is stored with an address on the
++ * API (`/api/files/<id>`), and without one that address would be http://localhost for good.
++ *
++ * `builtNodeEnv` is for specs and the preflight; leave it out elsewhere.
++ */
++export function storageConfigErrors(
++  env: NodeJS.ProcessEnv = process.env,
++  builtNodeEnv?: string | null,
++): string[] {
++  const provider = storageProviderName(env)
++  if (!(STORAGE_PROVIDER_NAMES as readonly string[]).includes(provider)) {
++    return [`STORAGE_PROVIDER must be one of: ${STORAGE_PROVIDER_NAMES.join(', ')}.`]
++  }
++  if (!['', 'true', 'false'].includes(env['AWS_S3_PRIVATE']?.trim().toLowerCase() ?? '')) {
++    return ['AWS_S3_PRIVATE must be true or false, or unset.']
++  }
++  if (
++    provider === 'local' &&
++    env['STORAGE_ALLOW_LOCAL']?.trim().toLowerCase() !== 'true' &&
++    secretsAreEnforced(env, builtNodeEnv)
++  ) {
++    return [
++      'STORAGE_PROVIDER is not set or is "local", which keeps uploads on the container disk and ' +
++        'loses them on every deploy. Set it to s3, gcs, cloudinary or imagekit with that ' +
++        "provider's variables (docs/storage.md). For an environment whose uploads may be lost, " +
++        'or whose LOCAL_STORAGE_PATH is a persistent volume, set STORAGE_ALLOW_LOCAL=true.',
++    ]
++  }
++  if (
++    provider === 's3' &&
++    isPrivateS3Bucket(env['AWS_S3_PRIVATE'], env['AWS_S3_CDN_URL']) &&
++    !isPublicApiOrigin(normalizeApiOrigin(env['API_URL'])) &&
++    secretsAreEnforced(env, builtNodeEnv)
++  ) {
++    return [
++      'API_URL is not set to a public address, and STORAGE_PROVIDER is s3 with a private bucket. ' +
++        'Avatars and logos are stored with an address on the API, so set API_URL to its public ' +
++        'origin, such as https://api.example.com (docs/storage.md).',
++    ]
++  }
++  return []
++}
+diff --git a/libs/api/config/src/lib/validation.ts b/libs/api/config/src/lib/validation.ts
+index fcb3997..1ffe5f8 100644
+--- a/libs/api/config/src/lib/validation.ts
++++ b/libs/api/config/src/lib/validation.ts
+@@ -2,6 +2,7 @@ import * as Joi from 'joi'
+ import { DEFAULT_SESSION_COOKIE_NAME } from './cookie-name'
+ import { defaultApiOrigin, defaultOrigin, isHttpOrigin, normalizeApiOrigin } from './api-url'
+ import { secretsReport } from './secrets'
++import { storageConfigErrors } from './storage-config'
+ 
+ export const validationSchema = Joi.object({
+   NODE_ENV: Joi.string().valid('development', 'production', 'test'),
+@@ -72,6 +73,11 @@ export const validationSchema = Joi.object({
+   MCP_TOKEN_TTL_DAYS: Joi.number().integer().min(1).max(3650),
+   // Requests one user may make to /api/mcp per minute, per API instance. Unset or 0: no limit.
+   MCP_RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(0),
++  // The accepted names, and the refusal of `local` in a deployment, are in storage-config.ts. Here
++  // only the spelling is normalized, so every reader sees the same lower-case name.
++  STORAGE_PROVIDER: Joi.string().trim().lowercase().allow(''),
++  // Unset: private unless AWS_S3_CDN_URL is set (see S3StorageService).
++  AWS_S3_PRIVATE: Joi.string().trim().lowercase().valid('true', 'false', ''),
+ })
+   // JWT_SECRET, API_COOKIE_SECRET and TWO_FACTOR_ENCRYPTION_KEY (secrets.ts). Outside
+   // NODE_ENV=development and test, a missing JWT_SECRET or a placeholder value published with the
+@@ -86,4 +92,10 @@ export const validationSchema = Joi.object({
+       ? helpers.error('secrets.refused', { problems: errors.join(' ') })
+       : values
+   }, 'placeholder secrets')
+-  .messages({ 'secrets.refused': '{{#problems}}' })
++  .custom((values: NodeJS.ProcessEnv, helpers) => {
++    const errors = storageConfigErrors(values)
++    return errors.length > 0
++      ? helpers.error('storage.refused', { problems: errors.join(' ') })
++      : values
++  }, 'storage provider')
++  .messages({ 'secrets.refused': '{{#problems}}', 'storage.refused': '{{#problems}}' })
+diff --git a/libs/api/core/models/src/lib/models/models.ts b/libs/api/core/models/src/lib/models/models.ts
+index ad3dbba..6fa8f06 100644
+--- a/libs/api/core/models/src/lib/models/models.ts
++++ b/libs/api/core/models/src/lib/models/models.ts
+@@ -713,6 +713,9 @@ export class StoredFile {
+   @Field(() => String, { nullable: true })
+   publicUrl?: string | null
+ 
++  @Field(() => Boolean)
++  isPublic!: boolean
++
+   @Field(() => Int, { nullable: true })
+   width?: number | null
+ 
+diff --git a/libs/api/custom/src/lib/plugins/storage/index.ts b/libs/api/custom/src/lib/plugins/storage/index.ts
+index 1a8fbe6..41057da 100644
+--- a/libs/api/custom/src/lib/plugins/storage/index.ts
++++ b/libs/api/custom/src/lib/plugins/storage/index.ts
+@@ -2,5 +2,6 @@ export * from './storage.module'
+ export * from './storage.factory'
+ export * from './storage.service'
+ export * from './storage.resolver'
++export * from './stored-file.controller'
+ export * from './dto/upload-file.input'
+ export * from './models/upload.model' // exports UploadedFile
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.factory.ts b/libs/api/custom/src/lib/plugins/storage/storage.factory.ts
+index bb223bd..1a73222 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.factory.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.factory.ts
+@@ -65,7 +65,8 @@ export class StorageFactory {
+       return this.cachedProvider
+     }
+ 
+-    const provider = this.configService.get<string>('STORAGE_PROVIDER', 'local').toLowerCase()
++    const provider =
++      this.configService.get<string>('STORAGE_PROVIDER', 'local').toLowerCase() || 'local'
+ 
+     this.logger.log(`Initializing storage provider: ${provider}`)
+ 
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.module.ts b/libs/api/custom/src/lib/plugins/storage/storage.module.ts
+index 7cfc6b1..9b575e0 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.module.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.module.ts
+@@ -3,6 +3,7 @@ import { StorageModule as IntegrationsStorageModule } from '@nestled-template/ap
+ import { StorageFactory } from './storage.factory'
+ import { StorageService } from './storage.service'
+ import { StorageResolver } from './storage.resolver'
++import { StoredFileController } from './stored-file.controller'
+ 
+ /**
+  * Storage Plugin Module
+@@ -11,6 +12,7 @@ import { StorageResolver } from './storage.resolver'
+  */
+ @Module({
+   imports: [IntegrationsStorageModule],
++  controllers: [StoredFileController],
+   providers: [StorageFactory, StorageService, StorageResolver],
+   exports: [StorageService],
+ })
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts b/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+index cb3ccd9..eab9ea5 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.service.spec.ts
+@@ -1,12 +1,17 @@
+ import { Test, TestingModule } from '@nestjs/testing'
+ import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common'
+-import { clampSignedUrlExpiry, StorageService } from './storage.service'
++import {
++  clampSignedUrlExpiry,
++  PUBLIC_FILE_URL_EXPIRY_SECONDS,
++  StorageService,
++} from './storage.service'
+ import { StorageProvider } from '@nestled-template/api/prisma'
+ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+ import { StorageFactory } from './storage.factory'
+ import { Readable } from 'node:stream'
+ import { ConfigService } from '@nestjs/config'
+-import { UnsafeStoragePathError } from '@nestled-template/api/integrations'
++import { signLocalUpload, UnsafeStoragePathError } from '@nestled-template/api/integrations'
++import { PublicUrlService } from '@nestled-template/api/config'
+ 
+ // Real file signatures: the service decides a file's type from its bytes.
+ const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
+@@ -41,6 +46,7 @@ describe('StorageService', () => {
+       storedFile: {
+         create: jest.fn(),
+         findUnique: jest.fn(),
++        findFirst: jest.fn(),
+         findMany: jest.fn(),
+         delete: jest.fn(),
+       },
+@@ -73,6 +79,12 @@ describe('StorageService', () => {
+             provide: ConfigService,
+             useValue: new ConfigService(configValues),
+           },
++          {
++            provide: PublicUrlService,
++            useValue: new PublicUrlService(
++              new ConfigService({ apiUrl: 'https://api.example.com' }),
++            ),
++          },
+         ],
+       }).compile()
+       return module.get<StorageService>(StorageService)
+@@ -715,12 +727,16 @@ describe('StorageService', () => {
+     })
+   })
+   describe('getSignedUrl', () => {
++    const privateFile = { isPublic: false, mimeType: 'application/pdf' }
++
+     it('should return signed URL for a file', async () => {
+       const mockStoredFile = {
+         id: 'stored-123',
+         providerFileId: 'file-123',
+         filename: 'private.pdf',
+         provider: StorageProvider.LOCAL,
++        isPublic: false,
++        mimeType: 'application/pdf',
+         userId: 'owner-1',
+         organizationId: null,
+       }
+@@ -732,13 +748,15 @@ describe('StorageService', () => {
+       const result = await service.getSignedUrl('stored-123', 'owner-1')
+       expect(result).toBe('https://storage.example.com/file-123?signature=abc123&expires=3600')
+       expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('local')
+-      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 3600)
++      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 3600, privateFile)
+     })
+     it('should return signed URL with custom expiration', async () => {
+       mockPrisma.storedFile.findUnique.mockResolvedValue({
+         id: 'stored-123',
+         providerFileId: 'file-123',
+         provider: StorageProvider.LOCAL,
++        isPublic: false,
++        mimeType: 'application/pdf',
+         userId: 'owner-1',
+         organizationId: null,
+       } as any)
+@@ -746,7 +764,7 @@ describe('StorageService', () => {
+       mockStorageProvider.getSignedUrl.mockResolvedValue('https://signed-url.com')
+       await service.getSignedUrl('stored-123', 'owner-1', 7200)
+       expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('local')
+-      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 7200)
++      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', 7200, privateFile)
+     })
+     it.each([
+       ['a lifetime over 24 hours', 10 * 365 * 24 * 3600, 86400],
+@@ -760,6 +778,8 @@ describe('StorageService', () => {
+         id: 'stored-123',
+         providerFileId: 'file-123',
+         provider: StorageProvider.LOCAL,
++        isPublic: false,
++        mimeType: 'application/pdf',
+         userId: 'owner-1',
+         organizationId: null,
+       } as any)
+@@ -768,7 +788,28 @@ describe('StorageService', () => {
+ 
+       await service.getSignedUrl('stored-123', 'owner-1', requested)
+ 
+-      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', signed)
++      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('file-123', signed, privateFile)
++    })
++    it('signs a public file as public, so Cloudinary picks its delivery type', async () => {
++      mockPrisma.storedFile.findUnique.mockResolvedValue({
++        id: 'stored-123',
++        providerFileId: 'avatars/me',
++        provider: StorageProvider.CLOUDINARY,
++        isPublic: true,
++        mimeType: 'image/png',
++        userId: 'owner-1',
++        organizationId: null,
++      } as any)
++      mockStorageFactory.getProviderByName = jest.fn().mockReturnValue(mockStorageProvider)
++      mockStorageProvider.getSignedUrl.mockResolvedValue('https://signed-url.com')
++
++      await service.getSignedUrl('stored-123', 'owner-1')
++
++      expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('cloudinary')
++      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith('avatars/me', 3600, {
++        isPublic: true,
++        mimeType: 'image/png',
++      })
+     })
+     it('clampSignedUrlExpiry keeps values inside the bounds and drops fractions', () => {
+       expect(clampSignedUrlExpiry(60)).toBe(60)
+@@ -857,6 +898,105 @@ describe('StorageService', () => {
+       await expect(service.getSignedUrl('orphan', 'anyone')).rejects.toThrow('Upload not found')
+     })
+   })
++  describe('file URLs', () => {
++    beforeEach(() => mockPrisma.storedFile.create.mockResolvedValue({ id: 'stored-1' }))
++    const stored = () => mockPrisma.storedFile.create.mock.calls[0][0].data
++    const uploaded = (extra: object) =>
++      mockStorageProvider.upload.mockResolvedValue({
++        provider: 's3',
++        providerFileId: 'user_avatars/u1/me.png',
++        filename: 'me.png',
++        mimeType: 'image/png',
++        size: 12,
++        ...extra,
++      })
++
++    it('stores the file route for a public file in a private bucket', async () => {
++      uploaded({})
++      await service.uploadFile(upload('me.png', PNG_BYTES), 'u1', { isPublic: true })
++
++      const route = `https://api.example.com/api/files/${stored().id}`
++      expect(stored()).toMatchObject({ isPublic: true, url: route, publicUrl: route })
++    })
++
++    it('gives a private file there no public URL', async () => {
++      uploaded({})
++      await service.uploadFile(upload('me.png', PNG_BYTES), 'u1')
++      expect(stored()).toMatchObject({
++        isPublic: false,
++        url: `https://api.example.com/api/files/${stored().id}`,
++        publicUrl: null,
++      })
++    })
++
++    it('keeps the permanent URL of a provider that has one', async () => {
++      const url = 'https://cdn.example.com/me.png'
++      uploaded({ url, publicUrl: url })
++      await service.uploadFile(upload('me.png', PNG_BYTES), 'u1', { isPublic: true })
++      expect(stored()).toMatchObject({ url, publicUrl: url })
++    })
++  })
++
++  describe('getPublicFileUrl', () => {
++    const file = {
++      provider: StorageProvider.S3,
++      providerFileId: 'user_avatars/u1/me.png',
++      mimeType: 'image/png',
++    }
++
++    it('signs a short-lived URL for a public file', async () => {
++      mockPrisma.storedFile.findUnique.mockResolvedValue({ ...file, isPublic: true })
++      mockStorageProvider.getSignedUrl.mockResolvedValue('https://signed.example.com')
++
++      expect(await service.getPublicFileUrl('file-1')).toBe('https://signed.example.com')
++      expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('s3')
++      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith(
++        file.providerFileId,
++        PUBLIC_FILE_URL_EXPIRY_SECONDS,
++        { isPublic: true, mimeType: 'image/png' },
++      )
++    })
++
++    it('answers a private file exactly like an unknown id, and signs nothing', async () => {
++      mockPrisma.storedFile.findUnique.mockResolvedValue({ ...file, isPublic: false })
++      const refused = await service.getPublicFileUrl('file-1').catch(error => error)
++      mockPrisma.storedFile.findUnique.mockResolvedValue(null)
++      const unknown = await service.getPublicFileUrl('file-2').catch(error => error)
++
++      expect(refused).toBeInstanceOf(NotFoundException)
++      expect(unknown.getResponse()).toEqual(refused.getResponse())
++      expect(mockStorageProvider.getSignedUrl).not.toHaveBeenCalled()
++    })
++  })
++
++  describe('mayServeLocalUpload', () => {
++    const filePath = 'user_files/u1/a.png'
++    beforeEach(async () => {
++      configValues['JWT_SECRET'] = 'spec-key'
++      service = await compile()
++    })
++
++    it('serves a file that is public', async () => {
++      mockPrisma.storedFile.findFirst.mockResolvedValue({ id: 'file-1' })
++      expect(await service.mayServeLocalUpload(filePath, {})).toBe(true)
++      expect(mockPrisma.storedFile.findFirst.mock.calls[0][0].where).toEqual({
++        provider: StorageProvider.LOCAL,
++        providerFileId: filePath,
++        isPublic: true,
++      })
++    })
++
++    it('serves any other file only with a link signed for it', async () => {
++      mockPrisma.storedFile.findFirst.mockResolvedValue(null)
++      const query = Object.fromEntries(
++        new URLSearchParams(signLocalUpload('spec-key', filePath, 60)),
++      )
++      expect(await service.mayServeLocalUpload(filePath, query)).toBe(true)
++      expect(await service.mayServeLocalUpload('user_files/u2/b.png', query)).toBe(false)
++      expect(await service.mayServeLocalUpload(filePath, {})).toBe(false)
++    })
++  })
++
+   describe('Provider mapping', () => {
+     it('should map LOCAL provider correctly', async () => {
+       const mockFileUpload = {
+diff --git a/libs/api/custom/src/lib/plugins/storage/storage.service.ts b/libs/api/custom/src/lib/plugins/storage/storage.service.ts
+index c423acc..7bfffad 100644
+--- a/libs/api/custom/src/lib/plugins/storage/storage.service.ts
++++ b/libs/api/custom/src/lib/plugins/storage/storage.service.ts
+@@ -6,9 +6,12 @@ import {
+   NotFoundException,
+ } from '@nestjs/common'
+ import { ConfigService } from '@nestjs/config'
++import { randomUUID } from 'node:crypto'
++import { PublicUrlService } from '@nestled-template/api/config'
+ import {
+   assertSafeStorageFolder,
+   detectStorageFileType,
++  isSignedLocalUpload,
+   parseStorageFileTypeList,
+   safeStorageFilenameStem,
+   STORAGE_IMAGE_TYPE_IDS,
+@@ -37,6 +40,13 @@ export const SIGNED_URL_MIN_EXPIRY_SECONDS = 60
+ export const SIGNED_URL_MAX_EXPIRY_SECONDS = 24 * 60 * 60
+ export const SIGNED_URL_DEFAULT_EXPIRY_SECONDS = 60 * 60
+ 
++/**
++ * The public file route's redirect: how long the signed URL behind it works, and how long a browser
++ * may reuse the redirect. The gap is the least time a reused redirect still has left.
++ */
++export const PUBLIC_FILE_URL_EXPIRY_SECONDS = 5 * 60
++export const PUBLIC_FILE_REDIRECT_MAX_AGE_SECONDS = 4 * 60
++
+ /** A requested signed URL lifetime clamped to 60 s..24 h; 1 h when absent or not a number. */
+ export function clampSignedUrlExpiry(expiresIn: number | null | undefined): number {
+   if (expiresIn === null || expiresIn === undefined || !Number.isFinite(expiresIn)) {
+@@ -81,7 +91,8 @@ export class StorageService {
+   constructor(
+     private readonly prisma: ApiCoreDataAccessService,
+     private readonly storageFactory: StorageFactory,
+-    configService: ConfigService,
++    private readonly configService: ConfigService,
++    private readonly publicUrl: PublicUrlService,
+   ) {
+     // Unset or blank means the default: raster images, which is all the template itself uploads.
+     // An unknown name throws here, at startup, instead of quietly allowing less or more.
+@@ -146,6 +157,7 @@ export class StorageService {
+     }
+ 
+     const storageProvider = this.storageFactory.getStorageProvider()
++    const isPublic = options?.isPublic ?? false
+ 
+     // Upload to storage provider. A provider refuses a path it cannot use safely (a folder that
+     // leaves the storage root through a link, for one): that is the caller's 400, with no detail.
+@@ -154,7 +166,7 @@ export class StorageService {
+         filename: `${safeStorageFilenameStem(filename)}.${fileType.extension}`,
+         mimeType: fileType.mimeType,
+         folder,
+-        isPublic: options?.isPublic ?? false,
++        isPublic,
+         userId,
+         organizationId: options?.organizationId,
+         metadata: options?.metadata,
+@@ -166,9 +178,18 @@ export class StorageService {
+         throw error
+       })
+ 
++    // A private bucket has no permanent object URL, so the row keeps the API's own file route,
++    // which needs the row's id. For a file that is not public that route answers 404: it is read
++    // through getSignedUrl.
++    const id = randomUUID()
++    const fileRoute = this.publicUrl.apiUrl(`/files/${id}`)
++    const url = uploadResult.url ?? fileRoute
++
+     // Persist to database
+     const upload = await this.prisma.storedFile.create({
+       data: {
++        id,
++        isPublic,
+         provider: this.mapProviderNameToEnum(uploadResult.provider),
+         providerFileId: uploadResult.providerFileId,
+         folder: uploadResult.folder,
+@@ -176,8 +197,8 @@ export class StorageService {
+         originalName: displayName(filename),
+         mimeType: uploadResult.mimeType,
+         size: uploadResult.size,
+-        url: uploadResult.url,
+-        publicUrl: uploadResult.publicUrl,
++        url,
++        publicUrl: isPublic ? (uploadResult.publicUrl ?? url) : null,
+         width: uploadResult.width,
+         height: uploadResult.height,
+         metadata: uploadResult.metadata,
+@@ -489,7 +510,41 @@ export class StorageService {
+ 
+     const providerName = upload.provider.toLowerCase()
+     const storageProvider = this.storageFactory.getProviderByName(providerName)
+-    return storageProvider.getSignedUrl(upload.providerFileId, clampSignedUrlExpiry(expiresIn))
++    return storageProvider.getSignedUrl(upload.providerFileId, clampSignedUrlExpiry(expiresIn), {
++      isPublic: upload.isPublic,
++      mimeType: upload.mimeType,
++    })
++  }
++
++  /**
++   * A short-lived URL for a file that was uploaded as public (avatars, logos), for anyone who has
++   * its id. Not found for an unknown id and for a file that is not public, with the same answer.
++   */
++  async getPublicFileUrl(storedFileId: string): Promise<string> {
++    const file = await this.prisma.storedFile.findUnique({
++      where: { id: storedFileId },
++      select: { isPublic: true, mimeType: true, provider: true, providerFileId: true },
++    })
++    if (!file?.isPublic) throw new NotFoundException('File not found')
++
++    return this.storageFactory
++      .getProviderByName(file.provider.toLowerCase())
++      .getSignedUrl(file.providerFileId, PUBLIC_FILE_URL_EXPIRY_SECONDS, {
++        isPublic: true,
++        mimeType: file.mimeType,
++      })
++  }
++
++  /** Whether the local `/uploads` route may serve this file: a signed link, or a public file. */
++  async mayServeLocalUpload(filePath: string, query: Record<string, unknown>): Promise<boolean> {
++    const secret = this.configService.get<string>('JWT_SECRET')
++    if (isSignedLocalUpload(secret, filePath, query)) return true
++
++    const file = await this.prisma.storedFile.findFirst({
++      where: { provider: StorageProvider.LOCAL, providerFileId: filePath, isPublic: true },
++      select: { id: true },
++    })
++    return file !== null
+   }
+ 
+   /**
+diff --git a/libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts b/libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts
+index 8950954..30d1f2f 100644
+--- a/libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts
++++ b/libs/api/custom/src/lib/plugins/storage/stored-file-crud.spec.ts
+@@ -7,7 +7,7 @@ import { DATABASE_MODELS } from '@nestled-template/api/generated-crud/data-acces
+  * Generic admin CRUD must not be able to point a row at another object: the plugin's delete and
+  * signed-URL paths act on whatever the row names.
+  */
+-const LOCATION_FIELDS = ['provider', 'providerFileId', 'url', 'publicUrl']
++const LOCATION_FIELDS = ['provider', 'providerFileId', 'url', 'publicUrl', 'isPublic']
+ 
+ describe('StoredFile generated CRUD', () => {
+   it('marks the location fields read-only for the data browser', () => {
+diff --git a/libs/api/custom/src/lib/plugins/storage/stored-file.controller.spec.ts b/libs/api/custom/src/lib/plugins/storage/stored-file.controller.spec.ts
+new file mode 100644
+index 0000000..a899734
+--- /dev/null
++++ b/libs/api/custom/src/lib/plugins/storage/stored-file.controller.spec.ts
+@@ -0,0 +1,48 @@
++import type { AddressInfo } from 'node:net'
++import { NotFoundException, type INestApplication } from '@nestjs/common'
++import { Test } from '@nestjs/testing'
++import { PUBLIC_FILE_URL_EXPIRY_SECONDS, StorageService } from './storage.service'
++import { StoredFileController } from './stored-file.controller'
++
++describe('GET /files/:storedFileId', () => {
++  const getPublicFileUrl = jest.fn()
++  let app: INestApplication
++  let origin: string
++
++  beforeAll(async () => {
++    const module = await Test.createTestingModule({
++      controllers: [StoredFileController],
++      providers: [{ provide: StorageService, useValue: { getPublicFileUrl } }],
++    }).compile()
++    app = module.createNestApplication({ logger: false })
++    await app.listen(0, '127.0.0.1')
++    origin = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`
++  })
++  afterAll(() => app.close())
++
++  const open = (id: string) => fetch(`${origin}/files/${id}`, { redirect: 'manual' })
++
++  it('redirects to the signed URL, cached for less time than it works', async () => {
++    getPublicFileUrl.mockResolvedValue('https://bucket.example.com/a.png?X-Amz-Signature=s')
++    const response = await open('file-1')
++
++    expect(getPublicFileUrl).toHaveBeenCalledWith('file-1')
++    expect(response.status).toBe(302)
++    expect(response.headers.get('location')).toBe(
++      'https://bucket.example.com/a.png?X-Amz-Signature=s',
++    )
++    const cache = /^private, max-age=(\d+)$/.exec(response.headers.get('cache-control') ?? '')
++    expect(Number(cache?.[1])).toBeGreaterThan(0)
++    expect(Number(cache?.[1])).toBeLessThan(PUBLIC_FILE_URL_EXPIRY_SECONDS)
++    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
++    expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox")
++  })
++
++  it('answers 404, without cache headers, when there is no such public file', async () => {
++    getPublicFileUrl.mockRejectedValue(new NotFoundException('File not found'))
++    const response = await open('file-2')
++    expect(response.status).toBe(404)
++    expect(response.headers.get('cache-control')).toBeNull()
++    expect(response.headers.get('location')).toBeNull()
++  })
++})
+diff --git a/libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts b/libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts
+new file mode 100644
+index 0000000..1abd195
+--- /dev/null
++++ b/libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts
+@@ -0,0 +1,27 @@
++import { Controller, Get, Param, Res } from '@nestjs/common'
++import type { Response } from 'express'
++import { Public } from '@nestled-template/api/utils'
++import { LOCAL_UPLOADS_CONTENT_SECURITY_POLICY } from '@nestled-template/api/integrations'
++import { PUBLIC_FILE_REDIRECT_MAX_AGE_SECONDS, StorageService } from './storage.service'
++
++/**
++ * The permanent address of a public stored file: `GET /api/files/:storedFileId`. It redirects to a
++ * URL signed for a few minutes, so an avatar or a logo keeps one address that works in an `<img>`
++ * while the bucket behind it stays private. No session: only files uploaded as public are served,
++ * and every other id is a 404.
++ */
++@Public()
++@Controller('files')
++export class StoredFileController {
++  constructor(private readonly storageService: StorageService) {}
++
++  @Get(':storedFileId')
++  async open(@Param('storedFileId') storedFileId: string, @Res() res: Response): Promise<void> {
++    const url = await this.storageService.getPublicFileUrl(storedFileId)
++
++    res.setHeader('Cache-Control', `private, max-age=${PUBLIC_FILE_REDIRECT_MAX_AGE_SECONDS}`)
++    res.setHeader('X-Content-Type-Options', 'nosniff')
++    res.setHeader('Content-Security-Policy', LOCAL_UPLOADS_CONTENT_SECURITY_POLICY)
++    res.redirect(302, url)
++  }
++}
+diff --git a/libs/api/custom/src/lib/shared/organization-role.spec.ts b/libs/api/custom/src/lib/shared/organization-role.spec.ts
+index 76271b7..41cb697 100644
+--- a/libs/api/custom/src/lib/shared/organization-role.spec.ts
++++ b/libs/api/custom/src/lib/shared/organization-role.spec.ts
+@@ -54,6 +54,8 @@ describe('ORGANIZATION_MEMBER_USER_SELECT', () => {
+       'avatar',
+       'emails',
+     ])
++    // Non-null in GraphQL: leaving it out would null the avatar of whoever asks for it.
++    expect(ORGANIZATION_MEMBER_USER_SELECT.avatar.select.isPublic).toBe(true)
+     expect(ORGANIZATION_MEMBER_USER_SELECT.emails.select).toEqual({
+       id: true,
+       email: true,
+diff --git a/libs/api/custom/src/lib/shared/organization-role.ts b/libs/api/custom/src/lib/shared/organization-role.ts
+index 918fbb0..0880fa4 100644
+--- a/libs/api/custom/src/lib/shared/organization-role.ts
++++ b/libs/api/custom/src/lib/shared/organization-role.ts
+@@ -68,6 +68,7 @@ export const ORGANIZATION_MEMBER_USER_SELECT = {
+       id: true,
+       url: true,
+       publicUrl: true,
++      isPublic: true,
+       filename: true,
+       mimeType: true,
+       createdAt: true,
+diff --git a/libs/api/generated-crud/data-access/src/lib/database-models.ts b/libs/api/generated-crud/data-access/src/lib/database-models.ts
+index 828a31b..1705033 100644
+--- a/libs/api/generated-crud/data-access/src/lib/database-models.ts
++++ b/libs/api/generated-crud/data-access/src/lib/database-models.ts
+@@ -3353,6 +3353,22 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         documentation: '@crudReadOnly',
+         isCrudReadOnly: true,
+       },
++      {
++        name: 'isPublic',
++        kind: 'scalar',
++        type: 'Boolean',
++        isOptional: false,
++        isId: false,
++        isUnique: false,
++        isList: false,
++        isReadOnly: true,
++        hasDefaultValue: true,
++        default: false,
++        isGenerated: false,
++        isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
++      },
+       {
+         name: 'width',
+         kind: 'scalar',
+diff --git a/libs/api/generated-crud/data-access/src/lib/dto/index.ts b/libs/api/generated-crud/data-access/src/lib/dto/index.ts
+index 4fb9600..d99d9ff 100644
+--- a/libs/api/generated-crud/data-access/src/lib/dto/index.ts
++++ b/libs/api/generated-crud/data-access/src/lib/dto/index.ts
+@@ -772,6 +772,9 @@ export class StoredFileFilterInput3 {
+   @Field(() => StringFilterInput, { nullable: true })
+   publicUrl?: StringFilterInput
+ 
++  @Field(() => BooleanFilterInput, { nullable: true })
++  isPublic?: BooleanFilterInput
++
+   @Field(() => IntFilterInput, { nullable: true })
+   width?: IntFilterInput
+ 
+@@ -1267,6 +1270,9 @@ export class StoredFileRelationFilterInput2 {
+   @Field(() => StringFilterInput, { nullable: true })
+   publicUrl?: StringFilterInput
+ 
++  @Field(() => BooleanFilterInput, { nullable: true })
++  isPublic?: BooleanFilterInput
++
+   @Field(() => IntFilterInput, { nullable: true })
+   width?: IntFilterInput
+ 
+@@ -2287,6 +2293,9 @@ export class StoredFileFilterInput2 {
+   @Field(() => StringFilterInput, { nullable: true })
+   publicUrl?: StringFilterInput
+ 
++  @Field(() => BooleanFilterInput, { nullable: true })
++  isPublic?: BooleanFilterInput
++
+   @Field(() => IntFilterInput, { nullable: true })
+   width?: IntFilterInput
+ 
+@@ -2959,6 +2968,9 @@ export class StoredFileRelationFilterInput {
+   @Field(() => StringFilterInput, { nullable: true })
+   publicUrl?: StringFilterInput
+ 
++  @Field(() => BooleanFilterInput, { nullable: true })
++  isPublic?: BooleanFilterInput
++
+   @Field(() => IntFilterInput, { nullable: true })
+   width?: IntFilterInput
+ 
+@@ -4119,6 +4131,9 @@ export class StoredFileFilterInput {
+   @Field(() => StringFilterInput, { nullable: true })
+   publicUrl?: StringFilterInput
+ 
++  @Field(() => BooleanFilterInput, { nullable: true })
++  isPublic?: BooleanFilterInput
++
+   @Field(() => IntFilterInput, { nullable: true })
+   width?: IntFilterInput
+ 
+@@ -6214,6 +6229,9 @@ export class ListStoredFileInput extends CorePagingInput {
+   @Field({ nullable: true })
+   publicUrl?: string
+ 
++  @Field({ nullable: true })
++  isPublic?: boolean
++
+   @Field(() => Int, { nullable: true })
+   width?: number
+ 
+diff --git a/libs/api/integrations/src/lib/storage/index.ts b/libs/api/integrations/src/lib/storage/index.ts
+index c9c51ed..deaa4b0 100644
+--- a/libs/api/integrations/src/lib/storage/index.ts
++++ b/libs/api/integrations/src/lib/storage/index.ts
+@@ -1,5 +1,6 @@
+ export * from './file-types'
+ export * from './interfaces'
++export * from './local-upload-signature'
+ export * from './local-uploads-static'
+ export * from './providers'
+ export * from './storage-path'
+diff --git a/libs/api/integrations/src/lib/storage/interfaces/storage-service.interface.ts b/libs/api/integrations/src/lib/storage/interfaces/storage-service.interface.ts
+index a800afd..f8e7788 100644
+--- a/libs/api/integrations/src/lib/storage/interfaces/storage-service.interface.ts
++++ b/libs/api/integrations/src/lib/storage/interfaces/storage-service.interface.ts
+@@ -1,6 +1,13 @@
+ import { UploadOptions } from './upload-options.interface'
+ import { UploadResult } from './upload-result.interface'
+ 
++export interface SignedUrlOptions {
++  /** The file was uploaded as public. A provider that stores public files differently signs it so. */
++  isPublic?: boolean
++  /** The stored file's type. Cloudinary's URL names the resource type (image, video or raw). */
++  mimeType?: string
++}
++
+ /**
+  * Abstract interface for file storage providers
+  * Implement this interface to add support for new storage backends
+@@ -9,7 +16,11 @@ export interface IStorageService {
+   upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult>
+   delete(providerFileId: string): Promise<void>
+   getUrl(providerFileId: string): Promise<string>
+-  getSignedUrl(providerFileId: string, expiresIn: number): Promise<string>
++  getSignedUrl(
++    providerFileId: string,
++    expiresIn: number,
++    options?: SignedUrlOptions,
++  ): Promise<string>
+   exists(providerFileId: string): Promise<boolean>
+   getProviderName(): string
+ }
+diff --git a/libs/api/integrations/src/lib/storage/interfaces/upload-result.interface.ts b/libs/api/integrations/src/lib/storage/interfaces/upload-result.interface.ts
+index 5255550..9d20d61 100644
+--- a/libs/api/integrations/src/lib/storage/interfaces/upload-result.interface.ts
++++ b/libs/api/integrations/src/lib/storage/interfaces/upload-result.interface.ts
+@@ -2,7 +2,8 @@ export interface UploadResult {
+   id: string
+   provider: string
+   providerFileId: string
+-  url: string
++  /** The file's permanent URL. Left out when the provider has none (a private bucket). */
++  url?: string
+   publicUrl?: string
+   filename: string
+   mimeType: string
+diff --git a/libs/api/integrations/src/lib/storage/local-upload-signature.spec.ts b/libs/api/integrations/src/lib/storage/local-upload-signature.spec.ts
+new file mode 100644
+index 0000000..1e6fac1
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/local-upload-signature.spec.ts
+@@ -0,0 +1,43 @@
++import { isSignedLocalUpload, signLocalUpload } from './local-upload-signature'
++
++const SECRET = 'spec-signing-key'
++const FILE = 'user_files/u1/report.pdf'
++const NOW = 1_800_000_000_000
++
++describe('local upload links', () => {
++  const query = (filePath = FILE, secret = SECRET) =>
++    Object.fromEntries(new URLSearchParams(signLocalUpload(secret, filePath, 60, NOW)))
++
++  it('opens the file it was signed for until it expires', () => {
++    expect(isSignedLocalUpload(SECRET, FILE, query(), NOW)).toBe(true)
++    expect(isSignedLocalUpload(SECRET, FILE, query(), NOW + 59_000)).toBe(true)
++    expect(isSignedLocalUpload(SECRET, FILE, query(), NOW + 60_000)).toBe(false)
++  })
++
++  it('opens no other file, and is not valid under another key', () => {
++    expect(isSignedLocalUpload(SECRET, 'user_files/u2/report.pdf', query(), NOW)).toBe(false)
++    expect(isSignedLocalUpload(SECRET, FILE, query(FILE, 'another-key'), NOW)).toBe(false)
++  })
++
++  it('cannot have its expiry extended', () => {
++    const extended = { ...query(), expires: String(NOW / 1000 + 99_999) }
++    expect(isSignedLocalUpload(SECRET, FILE, extended, NOW)).toBe(false)
++  })
++
++  it.each([
++    undefined,
++    {},
++    { expires: '1800000060' },
++    { signature: 'x' },
++    { expires: 'never', signature: 'x' },
++    { expires: ['1800000060'], signature: ['x'] },
++    { expires: '1800000060', signature: '' },
++  ])('refuses the query %j', given => {
++    expect(isSignedLocalUpload(SECRET, FILE, given, NOW)).toBe(false)
++  })
++
++  it('accepts nothing when there is no key', () => {
++    expect(isSignedLocalUpload(undefined, FILE, query(), NOW)).toBe(false)
++    expect(isSignedLocalUpload('', FILE, query(FILE, 'x'), NOW)).toBe(false)
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/local-upload-signature.ts b/libs/api/integrations/src/lib/storage/local-upload-signature.ts
+new file mode 100644
+index 0000000..53b5f99
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/local-upload-signature.ts
+@@ -0,0 +1,43 @@
++import { createHmac, timingSafeEqual } from 'node:crypto'
++
++/**
++ * Signed links to files in local storage, so a private file behaves as it does on a cloud
++ * provider: readable only through a link that expires. The signature covers the stored path and
++ * the expiry, keyed with JWT_SECRET under its own label so it is never valid as anything else.
++ */
++const LABEL = 'nestled-local-upload'
++
++function signature(secret: string, filePath: string, expires: number): string {
++  return createHmac('sha256', secret).update(`${LABEL}\n${expires}\n${filePath}`).digest('hex')
++}
++
++/** The query string (without `?`) that makes `filePath` readable for `expiresIn` seconds. */
++export function signLocalUpload(
++  secret: string,
++  filePath: string,
++  expiresIn: number,
++  now = Date.now(),
++): string {
++  const expires = Math.floor(now / 1000) + expiresIn
++  return new URLSearchParams({
++    expires: String(expires),
++    signature: signature(secret, filePath, expires),
++  }).toString()
++}
++
++/** Whether the request's query carries an unexpired signature for exactly this file. */
++export function isSignedLocalUpload(
++  secret: string | undefined,
++  filePath: string,
++  query: Record<string, unknown> | undefined,
++  now = Date.now(),
++): boolean {
++  const given = query?.['signature']
++  const expires = query?.['expires']
++  if (!secret || typeof given !== 'string' || typeof expires !== 'string') return false
++  if (!/^\d{1,12}$/.test(expires) || Number(expires) * 1000 <= now) return false
++
++  const expected = Buffer.from(signature(secret, filePath, Number(expires)))
++  const actual = Buffer.from(given)
++  return actual.length === expected.length && timingSafeEqual(actual, expected)
++}
+diff --git a/libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts b/libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts
+index a0f8b11..1dfe5ff 100644
+--- a/libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts
++++ b/libs/api/integrations/src/lib/storage/local-uploads-static.spec.ts
+@@ -54,6 +54,7 @@ describe('the local uploads route', () => {
+   let directory: string
+   let server: Server
+   let origin: string
++  const asked: string[] = []
+ 
+   const get = (url: string, init?: RequestInit) =>
+     fetch(`${origin}${url}`, { redirect: 'manual', ...init })
+@@ -83,6 +84,8 @@ describe('the local uploads route', () => {
+     const avatars = path.join(directory, 'user_avatars', 'u1')
+     await fs.mkdir(avatars, { recursive: true })
+     await fs.writeFile(path.join(avatars, 'a.png'), 'png-bytes')
++    await fs.writeFile(path.join(avatars, 'private.png'), 'private-bytes')
++    await fs.writeFile(path.join(avatars, 'broken.png'), 'broken-bytes')
+     await fs.writeFile(path.join(avatars, 'old.html'), '<script>1</script>')
+     await fs.writeFile(path.join(avatars, 'old.svg'), '<svg/>')
+     await fs.writeFile(path.join(avatars, 'index.html'), '<p>index</p>')
+@@ -117,7 +120,12 @@ describe('the local uploads route', () => {
+         crossOriginResourcePolicy: { policy: 'cross-origin' },
+       }),
+     )
+-    mountLocalUploads(app, express.static, directory)
++    // Everything is readable except the private file, which needs the query the access check accepts.
++    mountLocalUploads(app, express.static, directory, async (filePath, query) => {
++      asked.push(filePath)
++      if (filePath.endsWith('/broken.png')) throw new Error('lookup failed')
++      return filePath !== 'user_avatars/u1/private.png' || query['signature'] === 'valid'
++    })
+     app.get('/other', (_req, res) => res.send('ok'))
+     // The application's ordinary not-found answer, the same for every path (as the API's is).
+     app.use((_req, res) => {
+@@ -134,6 +142,28 @@ describe('the local uploads route', () => {
+     await fs.rm(sandbox, { recursive: true, force: true })
+   })
+ 
++  it('answers a file the caller may not read exactly like a missing one', async () => {
++    const missing = await raw('/uploads/user_avatars/u1/missing.png')
++    expect(await raw('/uploads/user_avatars/u1/private.png')).toEqual(missing)
++    expect(await raw('/uploads/user_avatars/u1/private.png?signature=wrong')).toEqual(missing)
++
++    const signed = await get('/uploads/user_avatars/u1/private.png?signature=valid')
++    expect(signed.status).toBe(200)
++    expect(await signed.text()).toBe('private-bytes')
++  })
++
++  it('asks about the stored path, however the request spells it', async () => {
++    asked.length = 0
++    await raw('/uploads/user_avatars/x/..%2fu1/%70rivate.png')
++    expect(asked).toEqual(['user_avatars/u1/private.png'])
++  })
++
++  it('never serves a file when the access check fails', async () => {
++    const response = await raw('/uploads/user_avatars/u1/broken.png')
++    expect(response.status).toBe(500)
++    expect(response.body).not.toContain('broken-bytes')
++  })
++
+   it('leaves the application-wide policy on other routes', async () => {
+     const response = await get('/other')
+     expect(response.headers.get('content-security-policy')).toContain("'unsafe-inline'")
+@@ -306,7 +336,7 @@ describe('apps/api/src/main.ts', () => {
+       path.join(__dirname, '../../../../../../apps/api/src/main.ts'),
+       'utf8',
+     )
+-    expect(source).toContain('mountLocalUploads(app, express.static, uploadsPath)')
++    expect(source).toContain('mountLocalUploads(app, express.static, uploadsPath, ')
+     // No second, unguarded static mount.
+     expect(source.match(/express\.static/g)).toHaveLength(1)
+   })
+diff --git a/libs/api/integrations/src/lib/storage/local-uploads-static.ts b/libs/api/integrations/src/lib/storage/local-uploads-static.ts
+index 26a899a..9999270 100644
+--- a/libs/api/integrations/src/lib/storage/local-uploads-static.ts
++++ b/libs/api/integrations/src/lib/storage/local-uploads-static.ts
+@@ -81,24 +81,54 @@ export async function isServableUpload(
+ }
+ 
+ /**
+- * The handler for the local uploads route. A request that isServableUpload refuses is passed
++ * Whether this request may read the stored file: it is public, or the query carries a valid
++ * signature for it. `filePath` is the file's StoredFile.providerFileId.
++ */
++export type LocalUploadAccess = (
++  filePath: string,
++  query: Record<string, unknown>,
++) => Promise<boolean>
++
++/** The request path as the `/`-separated path inside the root that uploads are stored under. */
++function storedPath(root: string, requestPath: string): string {
++  const resolvedRoot = path.resolve(root)
++  const requested = path.resolve(resolvedRoot, `.${path.sep}${decodeURIComponent(requestPath)}`)
++  return path.relative(resolvedRoot, requested).split(path.sep).join('/')
++}
++
++/**
++ * The handler for the local uploads route. A request that isServableUpload or `mayServe` refuses is passed
+  * straight on (`next()`), which is exactly what serve-static does for a file that is not there:
+  * the client gets the application's ordinary not-found response either way, so a refusal says
+  * nothing about what exists outside the directory or behind a link.
+  */
+-export function localUploadsHandler(root: string, serve: UploadsHandler): UploadsHandler {
+-  return async (req: { path: string }, res: unknown, next: (error?: unknown) => void) => {
+-    if (await isServableUpload(root, req.path)) {
+-      serve(req, res, next)
+-    } else {
+-      next()
++export function localUploadsHandler(
++  root: string,
++  serve: UploadsHandler,
++  mayServe: LocalUploadAccess,
++): UploadsHandler {
++  return async (
++    req: { path: string; query?: Record<string, unknown> },
++    res: unknown,
++    next: (error?: unknown) => void,
++  ) => {
++    let allowed: boolean
++    try {
++      allowed =
++        (await isServableUpload(root, req.path)) &&
++        (await mayServe(storedPath(root, req.path), req.query ?? {}))
++    } catch (error) {
++      next(error)
++      return
+     }
++    if (allowed) serve(req, res, next)
++    else next()
+   }
+ }
+ 
+ /**
+  * Mounts the route that serves local uploads: serve-static with localUploadsStaticOptions, behind
+- * localUploadsHandler. `serveStatic` is `express.static`, passed in so this library does not
++ * localUploadsHandler. `mayServe` decides who may read a file. `serveStatic` is `express.static`, passed in so this library does not
+  * choose the server's express instance.
+  */
+ export function mountLocalUploads(
+@@ -108,8 +138,12 @@ export function mountLocalUploads(
+     options: ReturnType<typeof localUploadsStaticOptions>,
+   ) => UploadsHandler,
+   uploadsPath: string,
++  mayServe: LocalUploadAccess,
+   route = '/uploads',
+ ): void {
+   const root = path.resolve(uploadsPath)
+-  app.use(route, localUploadsHandler(root, serveStatic(root, localUploadsStaticOptions())))
++  app.use(
++    route,
++    localUploadsHandler(root, serveStatic(root, localUploadsStaticOptions()), mayServe),
++  )
+ }
+diff --git a/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.spec.ts b/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.spec.ts
+new file mode 100644
+index 0000000..d088333
+--- /dev/null
++++ b/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.spec.ts
+@@ -0,0 +1,35 @@
++import { ConfigService } from '@nestjs/config'
++import { CloudinaryStorageService } from './cloudinary-storage.service'
++
++describe('CloudinaryStorageService.getSignedUrl', () => {
++  const service = new CloudinaryStorageService(
++    new ConfigService({
++      STORAGE_PROVIDER: 'cloudinary',
++      CLOUDINARY_CLOUD_NAME: 'cloud',
++      CLOUDINARY_API_KEY: 'key',
++      CLOUDINARY_API_SECRET: 'secret',
++    }),
++  )
++
++  // upload() stores a public file with delivery type `upload` and any other with `authenticated`;
++  // a link signed for the other type names an asset that does not exist.
++  it('signs a public file as the `upload` type it was stored with', async () => {
++    const options = { isPublic: true, mimeType: 'image/png' }
++    const url = new URL(await service.getSignedUrl('avatars/me', 300, options))
++    expect(url.pathname).toMatch(/^\/cloud\/image\/upload\/s--[^/]+--\//)
++    expect(url.pathname).not.toContain('/authenticated/')
++  })
++
++  it('signs any other file as `authenticated`', async () => {
++    const url = new URL(
++      await service.getSignedUrl('files/report', 300, { mimeType: 'application/pdf' }),
++    )
++    expect(url.pathname).toMatch(/^\/cloud\/raw\/authenticated\/s--[^/]+--\//)
++  })
++
++  it('names the resource type the file was uploaded as, never `auto`', async () => {
++    const video = new URL(await service.getSignedUrl('clips/a', 300, { mimeType: 'video/mp4' }))
++    expect(video.pathname).toMatch(/^\/cloud\/video\/authenticated\//)
++    expect(await service.getSignedUrl('legacy/a', 300)).not.toContain('/auto/')
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts
+index e91db80..99c18a9 100644
+--- a/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/cloudinary-storage.service.ts
+@@ -1,7 +1,7 @@
+ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+ import { ConfigService } from '@nestjs/config'
+ import { v2 as cloudinary } from 'cloudinary'
+-import { IStorageService, UploadOptions, UploadResult } from '../interfaces'
++import { IStorageService, SignedUrlOptions, UploadOptions, UploadResult } from '../interfaces'
+ import { safeStorageObjectParts } from '../storage-path'
+ import { v4 as uuidv4 } from 'uuid'
+ 
+@@ -44,19 +44,10 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
+     const apiKey = this.configService.get<string>('CLOUDINARY_API_KEY')
+     const apiSecret = this.configService.get<string>('CLOUDINARY_API_SECRET')
+ 
+-    // Only validate credentials if Cloudinary is the active storage provider
+-    if (storageProvider === 'cloudinary' && (!cloudName || !apiKey || !apiSecret)) {
+-      throw new Error(
+-        'Cloudinary credentials not configured. Required: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET',
+-      )
+-    }
+-
+-    // Skip initialization if not the active provider
+-    if (storageProvider !== 'cloudinary') {
+-      return
+-    }
+-
++    // Configured but not the provider for new uploads: still set up, because files stored with it
++    // earlier are read and deleted through it. Only the provider in use must be configured.
+     if (!cloudName || !apiKey || !apiSecret) {
++      if (!this.isActiveProvider) return
+       throw new Error(
+         'Cloudinary credentials not configured. Required: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET',
+       )
+@@ -160,15 +151,21 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
+     })
+   }
+ 
+-  async getSignedUrl(providerFileId: string, expiresIn: number): Promise<string> {
++  async getSignedUrl(
++    providerFileId: string,
++    expiresIn: number,
++    options: SignedUrlOptions = {},
++  ): Promise<string> {
+     // Cloudinary signed URLs use a different approach
+     // expiresIn is in seconds
+     const expirationTimestamp = Math.floor(Date.now() / 1000) + expiresIn
+ 
+     return cloudinary.url(providerFileId, {
+       secure: true,
+-      resource_type: 'auto',
+-      type: 'authenticated',
++      // Delivery URLs need the resource type the file was uploaded as (`auto` is for uploads only).
++      resource_type: options.mimeType ? this.getResourceType(options.mimeType) : 'image',
++      // The delivery type the file was uploaded with (see upload): a public file is `upload`.
++      type: options.isPublic ? 'upload' : 'authenticated',
+       sign_url: true,
+       expires_at: expirationTimestamp,
+     })
+diff --git a/libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts
+index 7c4c687..31cbb4e 100644
+--- a/libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/gcs-storage.service.ts
+@@ -39,17 +39,10 @@ export class GcsStorageService implements IStorageService, OnModuleInit {
+     const keyFilename = this.configService.get<string>('GCS_KEY_FILE')
+     this.cdnUrl = this.configService.get<string>('GCS_CDN_URL')
+ 
+-    // Only validate credentials if GCS is the active storage provider
+-    if (storageProvider === 'gcs' && (!projectId || !bucketName)) {
+-      throw new Error('Google Cloud Storage not configured. Required: GCS_PROJECT_ID, GCS_BUCKET')
+-    }
+-
+-    // Skip initialization if not the active provider
+-    if (storageProvider !== 'gcs') {
+-      return
+-    }
+-
++    // Configured but not the provider for new uploads: still set up, because files stored with it
++    // earlier are read and deleted through it. Only the provider in use must be configured.
+     if (!projectId || !bucketName) {
++      if (!this.isActiveProvider) return
+       throw new Error('Google Cloud Storage not configured. Required: GCS_PROJECT_ID, GCS_BUCKET')
+     }
+ 
+diff --git a/libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts
+index 0a1c7ea..e6a42b0 100644
+--- a/libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/imagekit-storage.service.ts
+@@ -35,19 +35,10 @@ export class ImageKitStorageService implements IStorageService, OnModuleInit {
+     const privateKey = this.configService.get<string>('IMAGEKIT_PRIVATE_KEY')
+     const urlEndpoint = this.configService.get<string>('IMAGEKIT_URL_ENDPOINT')
+ 
+-    // Only validate credentials if ImageKit is the active storage provider
+-    if (storageProvider === 'imagekit' && (!publicKey || !privateKey || !urlEndpoint)) {
+-      throw new Error(
+-        'ImageKit credentials not configured. Required: IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT',
+-      )
+-    }
+-
+-    // Skip initialization if not the active provider
+-    if (storageProvider !== 'imagekit') {
+-      return
+-    }
+-
++    // Configured but not the provider for new uploads: still set up, because files stored with it
++    // earlier are read and deleted through it. Only the provider in use must be configured.
+     if (!publicKey || !privateKey || !urlEndpoint) {
++      if (!this.isActiveProvider) return
+       throw new Error(
+         'ImageKit credentials not configured. Required: IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT',
+       )
+diff --git a/libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts b/libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts
+index b280050..5c5776f 100644
+--- a/libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts
++++ b/libs/api/integrations/src/lib/storage/providers/local-storage.service.spec.ts
+@@ -3,10 +3,11 @@ import type { PublicUrlService } from '@nestled-template/api/config'
+ import * as fs from 'node:fs/promises'
+ import * as os from 'node:os'
+ import * as path from 'node:path'
++import { isSignedLocalUpload } from '../local-upload-signature'
+ import { UnsafeStoragePathError } from '../storage-path'
+ import { LocalStorageService } from './local-storage.service'
+ 
+-// New files carry a full random UUID: the route that serves them has no access check.
++// New files carry a full random UUID: the route serves a public file to anyone with its URL.
+ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+ 
+ describe('LocalStorageService', () => {
+@@ -23,7 +24,11 @@ describe('LocalStorageService', () => {
+     sandbox = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'local-storage-')))
+     root = path.join(sandbox, 'api', 'uploads')
+     service = new LocalStorageService(
+-      new ConfigService({ LOCAL_STORAGE_PATH: root, STORAGE_PROVIDER: 'local' }),
++      new ConfigService({
++        LOCAL_STORAGE_PATH: root,
++        STORAGE_PROVIDER: 'local',
++        JWT_SECRET: 'spec-key',
++      }),
+       { origin: () => 'https://api.example.test' } as unknown as PublicUrlService,
+     )
+     await service.onModuleInit()
+@@ -48,6 +53,13 @@ describe('LocalStorageService', () => {
+       expect(await fs.readFile(path.join(root, result.providerFileId), 'utf8')).toBe('bytes')
+     })
+ 
++    it('gives only a public file a public URL', async () => {
++      const file = { filename: 'a.png', mimeType: 'image/png' }
++      const shared = await service.upload(Buffer.from('x'), { ...file, isPublic: true })
++      expect(shared.publicUrl).toBe(shared.url)
++      expect((await service.upload(Buffer.from('x'), file)).publicUrl).toBeUndefined()
++    })
++
+     it('writes to the root when there is no folder', async () => {
+       const result = await service.upload(Buffer.from('x'), {
+         filename: 'a.png',
+@@ -212,14 +224,41 @@ describe('LocalStorageService', () => {
+ 
+       expect(await service.exists(legacyId)).toBe(true)
+       expect(await service.getUrl(legacyId)).toBe(`https://api.example.test/uploads/${legacyId}`)
+-      expect(await service.getSignedUrl(legacyId, 60)).toBe(
+-        `https://api.example.test/uploads/${legacyId}`,
++      expect(await service.getSignedUrl(legacyId, 60)).toMatch(
++        /^https:\/\/api\.example\.test\/uploads\/old%20folder\/sub\.dir\/my%20file%20\(1\)\.html\?expires=\d+&signature=[0-9a-f]{64}$/,
+       )
+ 
+       await service.delete(legacyId)
+       expect(await service.exists(legacyId)).toBe(false)
+     })
+ 
++    it('signs an unusually spelled key the way the route reads it back', async () => {
++      await fs.mkdir(path.join(root, 'reports'))
++      await fs.writeFile(path.join(root, 'reports/q1.png'), 'legacy')
++
++      const link = new URL(await service.getSignedUrl('reports//q1.png', 60))
++
++      expect(link.pathname).toBe('/uploads/reports/q1.png')
++      const query = Object.fromEntries(link.searchParams)
++      expect(isSignedLocalUpload('spec-key', 'reports/q1.png', query)).toBe(true)
++    })
++
++    it.each(['a#b.png', 'a?b=1.png', 'a%20b.png', 'a b.png'])(
++      'links %j so the route reads back the same file and signature',
++      async name => {
++        await fs.mkdir(path.join(root, 'legacy'))
++        await fs.writeFile(path.join(root, 'legacy', name), 'legacy')
++
++        const link = new URL(await service.getSignedUrl(`legacy/${name}`, 60))
++
++        expect(link.hash).toBe('')
++        expect(decodeURIComponent(link.pathname)).toBe(`/uploads/legacy/${name}`)
++        const query = Object.fromEntries(link.searchParams)
++        expect(Object.keys(query).sort()).toEqual(['expires', 'signature'])
++        expect(isSignedLocalUpload('spec-key', `legacy/${name}`, query)).toBe(true)
++      },
++    )
++
+     it('delete ignores a file that is already gone', async () => {
+       await expect(service.delete('missing/file.png')).resolves.toBeUndefined()
+     })
+diff --git a/libs/api/integrations/src/lib/storage/providers/local-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/local-storage.service.ts
+index 872f06d..b25cd52 100644
+--- a/libs/api/integrations/src/lib/storage/providers/local-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/local-storage.service.ts
+@@ -8,6 +8,7 @@ import {
+   safeStorageObjectParts,
+   UnsafeStoragePathError,
+ } from '../storage-path'
++import { signLocalUpload } from '../local-upload-signature'
+ import * as fs from 'node:fs/promises'
+ import * as path from 'node:path'
+ import { v4 as uuidv4 } from 'uuid'
+@@ -116,7 +117,7 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
+   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+     // The folder and file name become a filesystem path, so neither is taken as given, whoever
+     // the caller is: the folder must pass the allowlist and the name is rebuilt from safe parts.
+-    // The files are served without an access check, so the name carries a full random UUID.
++    // A public file is served to anyone who has its URL, so the name carries a full random UUID.
+     const { folder, stem, extension } = safeStorageObjectParts(options)
+     const uniqueFilename = `${stem}-${uuidv4()}${extension}`
+     const relativeFilePath = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
+@@ -144,7 +145,7 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
+       provider: 'local',
+       providerFileId: relativeFilePath,
+       url: `${this.baseUrl}/uploads/${relativeFilePath}`,
+-      publicUrl: `${this.baseUrl}/uploads/${relativeFilePath}`,
++      publicUrl: options.isPublic ? `${this.baseUrl}/uploads/${relativeFilePath}` : undefined,
+       filename: uniqueFilename,
+       mimeType: options.mimeType,
+       size: stats.size,
+@@ -172,8 +173,19 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
+     return `${this.baseUrl}/uploads/${providerFileId}`
+   }
+ 
+-  async getSignedUrl(providerFileId: string, _expiresIn: number): Promise<string> {
+-    return this.getUrl(providerFileId) // Local storage doesn't support true signed URLs
++  async getSignedUrl(providerFileId: string, expiresIn: number): Promise<string> {
++    const secret = this.configService.get<string>('JWT_SECRET')
++    if (!secret) throw new Error('JWT_SECRET is not set, so a local file link cannot be signed')
++    // Signed as the route reads it back: an older key may hold `a//b`, which is requested as `a/b`.
++    const filePath = path
++      .relative(path.resolve(this.storagePath), this.resolveStoredPath(providerFileId))
++      .split(path.sep)
++      .join('/')
++    await this.assertNoLinkOutOfRoot(this.resolveStoredPath(filePath))
++    // The route decodes the path it is asked for, so each segment is encoded: a `#`, `?` or `%` in a
++    // file name would otherwise cut the link short or name another file.
++    const urlPath = filePath.split('/').map(encodeURIComponent).join('/')
++    return `${this.baseUrl}/uploads/${urlPath}?${signLocalUpload(secret, filePath, expiresIn)}`
+   }
+ 
+   async exists(providerFileId: string): Promise<boolean> {
+diff --git a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts
+index 53ec7fd..8e26efa 100644
+--- a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts
++++ b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.spec.ts
+@@ -1,4 +1,5 @@
+ import { ConfigService } from '@nestjs/config'
++import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+ import { S3StorageService } from './s3-storage.service'
+ 
+ const env: Record<string, string> = {
+@@ -21,3 +22,76 @@ describe('S3StorageService.getSignedUrl', () => {
+     expect(url.searchParams.get('x-id')).toBe('GetObject')
+   })
+ })
++
++describe('S3StorageService when another provider takes the new uploads', () => {
++  it('still signs files stored in the bucket earlier', async () => {
++    const service = new S3StorageService(new ConfigService({ ...env, STORAGE_PROVIDER: 'gcs' }))
++    expect(await service.getSignedUrl('avatars/me.png', 300)).toContain('X-Amz-Signature=')
++  })
++
++  it('needs no credentials', () => {
++    expect(
++      () => new S3StorageService(new ConfigService({ STORAGE_PROVIDER: 'local' })),
++    ).not.toThrow()
++    expect(() => new S3StorageService(new ConfigService({ STORAGE_PROVIDER: 's3' }))).toThrow(
++      /AWS S3 credentials not configured/,
++    )
++  })
++})
++
++describe('S3StorageService bucket access', () => {
++  const ENDPOINT = 'https://storage.example.com'
++  const image = { filename: 'me.png', mimeType: 'image/png', folder: 'user_avatars/u1' }
++  let send: jest.SpyInstance
++
++  beforeEach(() => {
++    send = jest.spyOn(S3Client.prototype, 'send').mockResolvedValue({} as never)
++  })
++  afterEach(() => send.mockRestore())
++
++  const build = (extra: Record<string, string> = {}) =>
++    new S3StorageService(new ConfigService({ ...env, ...extra }))
++  const sentInput = () => (send.mock.calls[0][0] as PutObjectCommand).input
++
++  it.each([
++    ['by default', {}],
++    [
++      'with AWS_S3_PRIVATE=true, also when a CDN is set',
++      { AWS_S3_PRIVATE: 'true', AWS_S3_CDN_URL: 'https://cdn.example.com' },
++    ],
++  ])('is private %s: no ACL and no object URL, even for a public file', async (_name, extra) => {
++    const service = build({ AWS_S3_ENDPOINT: ENDPOINT, ...extra })
++    const result = await service.upload(Buffer.from('x'), { ...image, isPublic: true })
++
++    expect(sentInput()).not.toHaveProperty('ACL')
++    expect(result.url).toBeUndefined()
++    expect(result.publicUrl).toBeUndefined()
++    await expect(service.getUrl(result.providerFileId)).rejects.toThrow(/getSignedUrl/)
++  })
++
++  it('keeps permanent URLs and ACLs for a bucket behind a CDN', async () => {
++    const result = await build({ AWS_S3_CDN_URL: 'https://cdn.example.com' }).upload(
++      Buffer.from('x'),
++      { ...image, isPublic: true },
++    )
++    expect(sentInput().ACL).toBe('public-read')
++    expect(result.publicUrl).toBe(`https://cdn.example.com/${result.providerFileId}`)
++  })
++
++  it('keeps them with AWS_S3_PRIVATE=false', async () => {
++    const result = await build({ AWS_S3_PRIVATE: 'false' }).upload(Buffer.from('x'), image)
++    expect(sentInput().ACL).toBe('private')
++    expect(result.url).toBe(
++      `https://test-bucket.s3.us-east-1.amazonaws.com/${result.providerFileId}`,
++    )
++  })
++
++  it('signs a virtual-hosted URL in the region of an S3-compatible endpoint', async () => {
++    const service = build({ AWS_S3_ENDPOINT: ENDPOINT, AWS_S3_REGION: 'iad' })
++    const url = new URL(await service.getSignedUrl('user_avatars/u1/me.png', 300))
++
++    expect(url.host).toBe('test-bucket.storage.example.com')
++    expect(url.pathname).toBe('/user_avatars/u1/me.png')
++    expect(url.searchParams.get('X-Amz-Credential')).toContain('/iad/s3/')
++  })
++})
+diff --git a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+index 94209a8..a3a4ae6 100644
+--- a/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
++++ b/libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts
+@@ -1,5 +1,6 @@
+ import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+ import { ConfigService } from '@nestjs/config'
++import { isPrivateS3Bucket } from '@nestled-template/api/config'
+ import {
+   S3Client,
+   PutObjectCommand,
+@@ -25,6 +26,12 @@ import { v4 as uuidv4 } from 'uuid'
+  * Optional:
+  * - AWS_S3_ENDPOINT (for S3-compatible services)
+  * - AWS_S3_FORCE_PATH_STYLE (true for MinIO)
++ * - AWS_S3_CDN_URL (base of permanent file URLs, for a bucket with public read)
++ * - AWS_S3_PRIVATE (true/false; unset means private unless AWS_S3_CDN_URL is set)
++ *
++ * On a private bucket no ACL is ever sent and no object URL is ever returned: `url` and
++ * `publicUrl` are left out of the upload result, and the only way to read an object is
++ * getSignedUrl. StorageService then stores the API's own file route as the URL.
+  */
+ @Injectable()
+ export class S3StorageService implements IStorageService, OnModuleInit {
+@@ -33,6 +40,7 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+   private readonly bucket!: string
+   private readonly region: string
+   private readonly cdnUrl?: string
++  private readonly isPrivateBucket: boolean
+   private readonly isActiveProvider: boolean
+ 
+   constructor(private readonly configService: ConfigService) {
+@@ -44,21 +52,16 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+     this.region = this.configService.get<string>('AWS_S3_REGION', 'us-east-1')
+     const endpoint = this.configService.get<string>('AWS_S3_ENDPOINT')
+     const forcePathStyle = this.configService.get<string>('AWS_S3_FORCE_PATH_STYLE') === 'true'
+-    this.cdnUrl = this.configService.get<string>('AWS_S3_CDN_URL')
+-
+-    // Only validate credentials if S3 is the active storage provider
+-    if (storageProvider === 's3' && (!accessKeyId || !secretAccessKey || !bucket)) {
+-      throw new Error(
+-        'AWS S3 credentials not configured. Required: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET',
+-      )
+-    }
+-
+-    // Skip initialization if not the active provider
+-    if (storageProvider !== 's3') {
+-      return
+-    }
+-
++    this.cdnUrl = this.configService.get<string>('AWS_S3_CDN_URL')?.trim() || undefined
++    this.isPrivateBucket = isPrivateS3Bucket(
++      this.configService.get<string>('AWS_S3_PRIVATE'),
++      this.cdnUrl,
++    )
++
++    // Configured but not the provider for new uploads: still set up, because files stored with it
++    // earlier are read and deleted through it. Only the provider in use must be configured.
+     if (!accessKeyId || !secretAccessKey || !bucket) {
++      if (!this.isActiveProvider) return
+       throw new Error(
+         'AWS S3 credentials not configured. Required: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET',
+       )
+@@ -74,12 +77,21 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+       },
+       endpoint,
+       forcePathStyle,
++      // The SDK otherwise adds a CRC32 checksum to every upload, and to a presigned upload URL it
++      // is the checksum of an empty body. Not every S3-compatible service accepts either.
++      ...(endpoint && {
++        requestChecksumCalculation: 'WHEN_REQUIRED' as const,
++        responseChecksumValidation: 'WHEN_REQUIRED' as const,
++      }),
+     })
+   }
+ 
+   async onModuleInit() {
+     if (!this.isActiveProvider) return
+-    this.logger.log(`S3 Storage initialized: bucket=${this.bucket}, region=${this.region}`)
++    this.logger.log(
++      `S3 Storage initialized: bucket=${this.bucket}, region=${this.region}, ` +
++        `access=${this.isPrivateBucket ? 'private (signed URLs only)' : 'public URLs'}`,
++    )
+   }
+ 
+   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
+@@ -95,7 +107,7 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+       Key: key,
+       Body: buffer,
+       ContentType: options.mimeType,
+-      ACL: options.isPublic ? 'public-read' : 'private',
++      ...(!this.isPrivateBucket && { ACL: options.isPublic ? 'public-read' : 'private' }),
+       Metadata: {
+         ...(options.userId && { userId: options.userId }),
+         ...(options.organizationId && { organizationId: options.organizationId }),
+@@ -107,7 +119,7 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+ 
+     await this.s3Client.send(command)
+ 
+-    const url = await this.getUrl(key)
++    const url = this.isPrivateBucket ? undefined : await this.getUrl(key)
+     const publicUrl = options.isPublic ? url : undefined
+ 
+     return {
+@@ -141,6 +153,10 @@ export class S3StorageService implements IStorageService, OnModuleInit {
+   }
+ 
+   async getUrl(providerFileId: string): Promise<string> {
++    if (this.isPrivateBucket) {
++      throw new Error('A private bucket has no permanent object URLs: use getSignedUrl')
++    }
++
+     // Use CDN URL if configured
+     if (this.cdnUrl) {
+       return `${this.cdnUrl}/${providerFileId}`
+diff --git a/libs/api/prisma/src/lib/migrations/20261220120000_stored_file_is_public/migration.sql b/libs/api/prisma/src/lib/migrations/20261220120000_stored_file_is_public/migration.sql
+new file mode 100644
+index 0000000..8f4f3cf
+--- /dev/null
++++ b/libs/api/prisma/src/lib/migrations/20261220120000_stored_file_is_public/migration.sql
+@@ -0,0 +1,12 @@
++-- Whether a stored file was uploaded for anyone to see. Additive with a default: safe to apply
++-- while the previous API serves.
++ALTER TABLE "StoredFile" ADD COLUMN "isPublic" BOOLEAN NOT NULL DEFAULT false;
++
++-- Files stored before this column: the ones in use as an avatar or a logo, and the ones a provider
++-- gave a public URL. LOCAL is left out of the second rule because it recorded a public URL for
++-- every file, private ones included.
++UPDATE "StoredFile" AS file
++SET "isPublic" = true
++WHERE (file."publicUrl" IS NOT NULL AND file."provider" <> 'LOCAL')
++   OR EXISTS (SELECT 1 FROM "User" WHERE "User"."avatarId" = file."id")
++   OR EXISTS (SELECT 1 FROM "Organization" WHERE "Organization"."logoId" = file."id");
+diff --git a/libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql b/libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
+new file mode 100644
+index 0000000..00abe66
+--- /dev/null
++++ b/libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
+@@ -0,0 +1,37 @@
++-- The local /uploads route looks a public file up by its path as it reads it back from a request:
++-- `a//b`, `./a/b` and `a/x/../b` arrive as `a/b`. Older rows can hold such a spelling, so they are
++-- rewritten to it once, by the same rules: empty and `.` segments go, `..` removes the segment
++-- before it. A key that would leave the storage root is left alone; the route never serves it. The
++-- file on disk is the same, and `url` is left alone: its address still works.
++DO $$
++DECLARE
++  row_to_fix record;
++  segment text;
++  canonical text[];
++BEGIN
++  FOR row_to_fix IN
++    SELECT "id", "providerFileId" AS key
++    FROM "StoredFile"
++    WHERE "provider" = 'LOCAL'
++      AND ("providerFileId" ~ '//' OR "providerFileId" ~ '(^|/)\.\.?(/|$)' OR "providerFileId" LIKE '/%')
++  LOOP
++    canonical := ARRAY[]::text[];
++    FOREACH segment IN ARRAY string_to_array(row_to_fix.key, '/') LOOP
++      IF segment = '' OR segment = '.' THEN
++        CONTINUE;
++      ELSIF segment = '..' THEN
++        IF cardinality(canonical) = 0 THEN
++          canonical := NULL;
++          EXIT;
++        END IF;
++        canonical := canonical[1:cardinality(canonical) - 1];
++      ELSE
++        canonical := canonical || segment;
++      END IF;
++    END LOOP;
++
++    IF cardinality(canonical) > 0 THEN
++      UPDATE "StoredFile" SET "providerFileId" = array_to_string(canonical, '/') WHERE "id" = row_to_fix."id";
++    END IF;
++  END LOOP;
++END $$;
+diff --git a/libs/api/prisma/src/lib/schemas/schema.prisma b/libs/api/prisma/src/lib/schemas/schema.prisma
+index bcd7bd0..fa00176 100644
+--- a/libs/api/prisma/src/lib/schemas/schema.prisma
++++ b/libs/api/prisma/src/lib/schemas/schema.prisma
+@@ -488,6 +488,10 @@ model StoredFile {
+   url       String
+   /// @crudReadOnly
+   publicUrl String?
++  // Uploaded for anyone to see (an avatar, a logo). The file route and the local `/uploads` route
++  // serve only these without a signature, so it is written only by the upload.
++  /// @crudReadOnly
++  isPublic  Boolean @default(false)
+ 
+   // Image metadata (if applicable)
+   width  Int?
+diff --git a/libs/shared/sdk/src/__admin/stored-file/stored-file-fragments.graphql b/libs/shared/sdk/src/__admin/stored-file/stored-file-fragments.graphql
+index a21cdb2..642dd8a 100644
+--- a/libs/shared/sdk/src/__admin/stored-file/stored-file-fragments.graphql
++++ b/libs/shared/sdk/src/__admin/stored-file/stored-file-fragments.graphql
+@@ -11,6 +11,7 @@ fragment __AdminStoredFileSummary on StoredFile {
+   size
+   url
+   publicUrl
++  isPublic
+   width
+   height
+   metadata
+diff --git a/libs/shared/sdk/src/generated/graphql.ts b/libs/shared/sdk/src/generated/graphql.ts
+index c3004e7..16096f6 100644
+--- a/libs/shared/sdk/src/generated/graphql.ts
++++ b/libs/shared/sdk/src/generated/graphql.ts
+@@ -1561,6 +1561,7 @@ export type ListStoredFileInput = {
+   folder?: InputMaybe<Scalars['String']['input']>
+   height?: InputMaybe<Scalars['Int']['input']>
+   id?: InputMaybe<Scalars['String']['input']>
++  isPublic?: InputMaybe<Scalars['Boolean']['input']>
+   metadata?: InputMaybe<Scalars['JSON']['input']>
+   mimeType?: InputMaybe<Scalars['String']['input']>
+   orderBy?: InputMaybe<Scalars['String']['input']>
+@@ -3776,6 +3777,7 @@ export type StoredFile = {
+   folder?: Maybe<Scalars['String']['output']>
+   height?: Maybe<Scalars['Int']['output']>
+   id: Scalars['String']['output']
++  isPublic: Scalars['Boolean']['output']
+   metadata?: Maybe<Scalars['JSON']['output']>
+   mimeType: Scalars['String']['output']
+   organization?: Maybe<Organization>
+@@ -3803,6 +3805,7 @@ export type StoredFileFilterInput = {
+   folder?: InputMaybe<StringFilterInput>
+   height?: InputMaybe<IntFilterInput>
+   id?: InputMaybe<StringFilterInput>
++  isPublic?: InputMaybe<BooleanFilterInput>
+   mimeType?: InputMaybe<StringFilterInput>
+   organization?: InputMaybe<OrganizationRelationFilterInput>
+   organizationId?: InputMaybe<StringFilterInput>
+@@ -3829,6 +3832,7 @@ export type StoredFileFilterInput2 = {
+   folder?: InputMaybe<StringFilterInput>
+   height?: InputMaybe<IntFilterInput>
+   id?: InputMaybe<StringFilterInput>
++  isPublic?: InputMaybe<BooleanFilterInput>
+   mimeType?: InputMaybe<StringFilterInput>
+   organization?: InputMaybe<OrganizationRelationFilterInput2>
+   organizationId?: InputMaybe<StringFilterInput>
+@@ -3852,6 +3856,7 @@ export type StoredFileFilterInput3 = {
+   folder?: InputMaybe<StringFilterInput>
+   height?: InputMaybe<IntFilterInput>
+   id?: InputMaybe<StringFilterInput>
++  isPublic?: InputMaybe<BooleanFilterInput>
+   mimeType?: InputMaybe<StringFilterInput>
+   organizationId?: InputMaybe<StringFilterInput>
+   originalName?: InputMaybe<StringFilterInput>
+@@ -3888,6 +3893,7 @@ export type StoredFileRelationFilterInput = {
+   id?: InputMaybe<StringFilterInput>
+   is?: InputMaybe<StoredFileFilterInput2>
+   isNot?: InputMaybe<StoredFileFilterInput2>
++  isPublic?: InputMaybe<BooleanFilterInput>
+   mimeType?: InputMaybe<StringFilterInput>
+   organization?: InputMaybe<OrganizationRelationFilterInput2>
+   organizationId?: InputMaybe<StringFilterInput>
+@@ -3913,6 +3919,7 @@ export type StoredFileRelationFilterInput2 = {
+   id?: InputMaybe<StringFilterInput>
+   is?: InputMaybe<StoredFileFilterInput3>
+   isNot?: InputMaybe<StoredFileFilterInput3>
++  isPublic?: InputMaybe<BooleanFilterInput>
+   mimeType?: InputMaybe<StringFilterInput>
+   organizationId?: InputMaybe<StringFilterInput>
+   originalName?: InputMaybe<StringFilterInput>
+@@ -7273,6 +7280,7 @@ export type __AdminStoredFileSummaryFragment = {
+   size: number
+   url: string
+   publicUrl?: string | null
++  isPublic: boolean
+   width?: number | null
+   height?: number | null
+   metadata?: any | null
+@@ -7298,6 +7306,7 @@ export type __AdminStoredFileDetailsFragment = {
+   size: number
+   url: string
+   publicUrl?: string | null
++  isPublic: boolean
+   width?: number | null
+   height?: number | null
+   metadata?: any | null
+@@ -7329,6 +7338,7 @@ export type __AdminCreateStoredFileMutation = {
+     size: number
+     url: string
+     publicUrl?: string | null
++    isPublic: boolean
+     width?: number | null
+     height?: number | null
+     metadata?: any | null
+@@ -7371,6 +7381,7 @@ export type __AdminUpdateStoredFileMutation = {
+     size: number
+     url: string
+     publicUrl?: string | null
++    isPublic: boolean
+     width?: number | null
+     height?: number | null
+     metadata?: any | null
+@@ -7403,6 +7414,7 @@ export type __AdminStoredFileQuery = {
+     size: number
+     url: string
+     publicUrl?: string | null
++    isPublic: boolean
+     width?: number | null
+     height?: number | null
+     metadata?: any | null
+@@ -7435,6 +7447,7 @@ export type __AdminStoredFilesQuery = {
+     size: number
+     url: string
+     publicUrl?: string | null
++    isPublic: boolean
+     width?: number | null
+     height?: number | null
+     metadata?: any | null
+@@ -12663,6 +12676,7 @@ export const __AdminStoredFileSummaryFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
+@@ -12738,6 +12752,7 @@ export const __AdminStoredFileDetailsFragmentDoc = {
+           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
+@@ -21546,6 +21561,7 @@ export const __AdminCreateStoredFile = {
+           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
+@@ -21720,6 +21736,7 @@ export const __AdminUpdateStoredFile = {
+           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
+@@ -21838,6 +21855,7 @@ export const __AdminStoredFile = {
+           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
+@@ -21968,6 +21986,7 @@ export const __AdminStoredFiles = {
+           { kind: 'Field', name: { kind: 'Name', value: 'size' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'publicUrl' } },
++          { kind: 'Field', name: { kind: 'Name', value: 'isPublic' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'width' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'height' } },
+           { kind: 'Field', name: { kind: 'Name', value: 'metadata' } },
+diff --git a/libs/shared/sdk/src/lib/database-models.ts b/libs/shared/sdk/src/lib/database-models.ts
+index 828a31b..1705033 100644
+--- a/libs/shared/sdk/src/lib/database-models.ts
++++ b/libs/shared/sdk/src/lib/database-models.ts
+@@ -3353,6 +3353,22 @@ export const DATABASE_MODELS: DatabaseModel[] = [
+         documentation: '@crudReadOnly',
+         isCrudReadOnly: true,
+       },
++      {
++        name: 'isPublic',
++        kind: 'scalar',
++        type: 'Boolean',
++        isOptional: false,
++        isId: false,
++        isUnique: false,
++        isList: false,
++        isReadOnly: true,
++        hasDefaultValue: true,
++        default: false,
++        isGenerated: false,
++        isUpdatedAt: false,
++        documentation: '@crudReadOnly',
++        isCrudReadOnly: true,
++      },
+       {
+         name: 'width',
+         kind: 'scalar',
+diff --git a/scripts/secrets-preflight.spec.mjs b/scripts/secrets-preflight.spec.mjs
+index 8f274db..c0369c8 100644
+--- a/scripts/secrets-preflight.spec.mjs
++++ b/scripts/secrets-preflight.spec.mjs
+@@ -1,6 +1,7 @@
+ import assert from 'node:assert/strict'
+ import { spawnSync } from 'node:child_process'
+-import { readFileSync } from 'node:fs'
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
++import { tmpdir } from 'node:os'
+ import { dirname, join } from 'node:path'
+ import { describe, it } from 'node:test'
+ import { fileURLToPath } from 'node:url'
+@@ -8,9 +9,9 @@ import { fileURLToPath } from 'node:url'
+ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+ const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts
+ 
+-// Every variable the check reads is set here, empty unless a case gives it a value, so nothing
+-// comes from the machine's environment or a local .env (dotenv never replaces a variable that is
+-// already set, even to an empty string).
++// The child gets only the variables set here, and DOTENV_CONFIG_PATH names a file that does not
++// exist, so nothing comes from the machine's environment or a developer's .env. A case that gives
++// its own DOTENV_CONFIG_PATH reads that file.
+ function preflight(env) {
+   return spawnSync(
+     process.execPath,
+@@ -25,6 +26,8 @@ function preflight(env) {
+       encoding: 'utf8',
+       env: {
+         PATH: process.env.PATH,
++        DOTENV_CONFIG_PATH: join(root, 'scripts', 'no-such-file.env'),
++        STORAGE_PROVIDER: 'gcs',
+         JWT_SECRET: '',
+         API_COOKIE_SECRET: '',
+         TWO_FACTOR_ENCRYPTION_KEY: '',
+@@ -83,6 +86,33 @@ describe('the secrets preflight', () => {
+     assert.equal(run.status, 0, run.stderr)
+   })
+ 
++  // A release that would refuse to start on local storage must stop before its migrations too.
++  it('stops on local storage, unless the environment accepts losing uploads', () => {
++    const production = { NODE_ENV: 'production', JWT_SECRET: own }
++    for (const STORAGE_PROVIDER of ['', 'local']) {
++      const run = preflight({ ...production, STORAGE_PROVIDER })
++      assert.equal(run.status, 1, run.stdout)
++      assert.match(run.stderr, /STORAGE_PROVIDER is not set or is "local"/)
++      const allowed = preflight({ ...production, STORAGE_PROVIDER, STORAGE_ALLOW_LOCAL: 'true' })
++      assert.equal(allowed.status, 0, allowed.stderr)
++    }
++  })
++
++  // Guards the helper above: a .env in the checkout must not decide what these cases test.
++  it('reads no .env but the one a case names', () => {
++    const directory = mkdtempSync(join(tmpdir(), 'preflight-'))
++    const file = join(directory, '.env')
++    writeFileSync(file, 'NODE_ENV=development\n')
++    try {
++      const named = preflight({ DOTENV_CONFIG_PATH: file })
++      assert.match(named.stdout, /Preflight skipped/)
++      const unnamed = preflight({})
++      assert.equal(unnamed.status, 1, unnamed.stdout)
++    } finally {
++      rmSync(directory, { recursive: true, force: true })
++    }
++  })
++
+   it('is skipped on a developer machine, saying so', () => {
+     for (const NODE_ENV of ['development', 'test']) {
+       const run = preflight({ NODE_ENV, JWT_SECRET: 'JWT_SECRET' })
+diff --git a/scripts/secrets-preflight.ts b/scripts/secrets-preflight.ts
+index 1aed98f..ca79335 100644
+--- a/scripts/secrets-preflight.ts
++++ b/scripts/secrets-preflight.ts
+@@ -2,7 +2,9 @@
+  * Checks the API's secrets by the rules the deployed API starts with, and exits non-zero on a
+  * configuration it would refuse: a missing JWT_SECRET, or a placeholder value published with the
+  * template in JWT_SECRET, API_COOKIE_SECRET or TWO_FACTOR_ENCRYPTION_KEY
+- * (libs/api/config/src/lib/secrets.ts).
++ * (libs/api/config/src/lib/secrets.ts). It also refuses a storage configuration the API would not
++ * start with: an unknown STORAGE_PROVIDER, `local` without STORAGE_ALLOW_LOCAL=true, or a private S3 bucket
++ * without a public API_URL (libs/api/config/src/lib/storage-config.ts).
+  *
+  * `pnpm prisma:deploy`, the documented pre-deploy command, runs it first, so such a deploy stops
+  * BEFORE its migrations are applied rather than after them, when the new release fails to start
+@@ -19,6 +21,7 @@
+  */
+ import 'dotenv/config'
+ import { secretsReport } from '../libs/api/config/src/lib/secrets'
++import { storageConfigErrors } from '../libs/api/config/src/lib/storage-config'
+ 
+ /** Variables a hosting platform sets in its build and run environments, and a laptop does not. */
+ const HOSTING_SIGNALS = [
+@@ -50,7 +53,10 @@ if (local) {
+   )
+ } else {
+   // 'production' is what the deployed build has compiled in: the rules apply whatever NODE_ENV is.
+-  const { errors } = secretsReport(process.env, 'production')
++  const errors = [
++    ...secretsReport(process.env, 'production').errors,
++    ...storageConfigErrors(process.env, 'production'),
++  ]
+   if (errors.length > 0) {
+     for (const error of errors) console.error(`[Secrets] ${error}`)
+     console.error(
