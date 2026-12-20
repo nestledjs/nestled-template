@@ -1,12 +1,17 @@
 import { Test, TestingModule } from '@nestjs/testing'
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common'
-import { clampSignedUrlExpiry, StorageService } from './storage.service'
+import {
+  clampSignedUrlExpiry,
+  PUBLIC_FILE_URL_EXPIRY_SECONDS,
+  StorageService,
+} from './storage.service'
 import { StorageProvider } from '@nestled-template/api/prisma'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { StorageFactory } from './storage.factory'
 import { Readable } from 'node:stream'
 import { ConfigService } from '@nestjs/config'
-import { UnsafeStoragePathError } from '@nestled-template/api/integrations'
+import { signLocalUpload, UnsafeStoragePathError } from '@nestled-template/api/integrations'
+import { PublicUrlService } from '@nestled-template/api/config'
 
 // Real file signatures: the service decides a file's type from its bytes.
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
@@ -41,6 +46,7 @@ describe('StorageService', () => {
       storedFile: {
         create: jest.fn(),
         findUnique: jest.fn(),
+        findFirst: jest.fn(),
         findMany: jest.fn(),
         delete: jest.fn(),
       },
@@ -72,6 +78,12 @@ describe('StorageService', () => {
           {
             provide: ConfigService,
             useValue: new ConfigService(configValues),
+          },
+          {
+            provide: PublicUrlService,
+            useValue: new PublicUrlService(
+              new ConfigService({ apiUrl: 'https://api.example.com' }),
+            ),
           },
         ],
       }).compile()
@@ -857,6 +869,100 @@ describe('StorageService', () => {
       await expect(service.getSignedUrl('orphan', 'anyone')).rejects.toThrow('Upload not found')
     })
   })
+  describe('file URLs', () => {
+    beforeEach(() => mockPrisma.storedFile.create.mockResolvedValue({ id: 'stored-1' }))
+    const stored = () => mockPrisma.storedFile.create.mock.calls[0][0].data
+    const uploaded = (extra: object) =>
+      mockStorageProvider.upload.mockResolvedValue({
+        provider: 's3',
+        providerFileId: 'user_avatars/u1/me.png',
+        filename: 'me.png',
+        mimeType: 'image/png',
+        size: 12,
+        ...extra,
+      })
+
+    it('stores the file route for a public file in a private bucket', async () => {
+      uploaded({})
+      await service.uploadFile(upload('me.png', PNG_BYTES), 'u1', { isPublic: true })
+
+      const route = `https://api.example.com/api/files/${stored().id}`
+      expect(stored()).toMatchObject({ isPublic: true, url: route, publicUrl: route })
+    })
+
+    it('gives a private file there no public URL', async () => {
+      uploaded({})
+      await service.uploadFile(upload('me.png', PNG_BYTES), 'u1')
+      expect(stored()).toMatchObject({
+        isPublic: false,
+        url: `https://api.example.com/api/files/${stored().id}`,
+        publicUrl: null,
+      })
+    })
+
+    it('keeps the permanent URL of a provider that has one', async () => {
+      const url = 'https://cdn.example.com/me.png'
+      uploaded({ url, publicUrl: url })
+      await service.uploadFile(upload('me.png', PNG_BYTES), 'u1', { isPublic: true })
+      expect(stored()).toMatchObject({ url, publicUrl: url })
+    })
+  })
+
+  describe('getPublicFileUrl', () => {
+    const file = { provider: StorageProvider.S3, providerFileId: 'user_avatars/u1/me.png' }
+
+    it('signs a short-lived URL for a public file', async () => {
+      mockPrisma.storedFile.findUnique.mockResolvedValue({ ...file, isPublic: true })
+      mockStorageProvider.getSignedUrl.mockResolvedValue('https://signed.example.com')
+
+      expect(await service.getPublicFileUrl('file-1')).toBe('https://signed.example.com')
+      expect(mockStorageFactory.getProviderByName).toHaveBeenCalledWith('s3')
+      expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith(
+        file.providerFileId,
+        PUBLIC_FILE_URL_EXPIRY_SECONDS,
+      )
+    })
+
+    it('answers a private file exactly like an unknown id, and signs nothing', async () => {
+      mockPrisma.storedFile.findUnique.mockResolvedValue({ ...file, isPublic: false })
+      const refused = await service.getPublicFileUrl('file-1').catch(error => error)
+      mockPrisma.storedFile.findUnique.mockResolvedValue(null)
+      const unknown = await service.getPublicFileUrl('file-2').catch(error => error)
+
+      expect(refused).toBeInstanceOf(NotFoundException)
+      expect(unknown.getResponse()).toEqual(refused.getResponse())
+      expect(mockStorageProvider.getSignedUrl).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('mayServeLocalUpload', () => {
+    const filePath = 'user_files/u1/a.png'
+    beforeEach(async () => {
+      configValues['JWT_SECRET'] = 'spec-key'
+      service = await compile()
+    })
+
+    it('serves a file that is public', async () => {
+      mockPrisma.storedFile.findFirst.mockResolvedValue({ id: 'file-1' })
+      expect(await service.mayServeLocalUpload(filePath, {})).toBe(true)
+      expect(mockPrisma.storedFile.findFirst.mock.calls[0][0].where).toEqual({
+        provider: StorageProvider.LOCAL,
+        providerFileId: filePath,
+        isPublic: true,
+      })
+    })
+
+    it('serves any other file only with a link signed for it', async () => {
+      mockPrisma.storedFile.findFirst.mockResolvedValue(null)
+      const query = Object.fromEntries(
+        new URLSearchParams(signLocalUpload('spec-key', filePath, 60)),
+      )
+      expect(await service.mayServeLocalUpload(filePath, query)).toBe(true)
+      expect(await service.mayServeLocalUpload('user_files/u2/b.png', query)).toBe(false)
+      expect(await service.mayServeLocalUpload(filePath, {})).toBe(false)
+    })
+  })
+
   describe('Provider mapping', () => {
     it('should map LOCAL provider correctly', async () => {
       const mockFileUpload = {

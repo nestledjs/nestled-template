@@ -488,6 +488,10 @@ model StoredFile {
   url       String
   /// @crudReadOnly
   publicUrl String?
+  // Uploaded for anyone to see (an avatar, a logo). The file route and the local `/uploads` route
+  // serve only these without a signature, so it is written only by the upload.
+  /// @crudReadOnly
+  isPublic  Boolean @default(false)
 
   // Image metadata (if applicable)
   width  Int?

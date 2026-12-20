@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
+import { isPrivateS3Bucket } from '@nestled-template/api/config'
 import {
   S3Client,
   PutObjectCommand,
@@ -25,6 +26,12 @@ import { v4 as uuidv4 } from 'uuid'
  * Optional:
  * - AWS_S3_ENDPOINT (for S3-compatible services)
  * - AWS_S3_FORCE_PATH_STYLE (true for MinIO)
+ * - AWS_S3_CDN_URL (base of permanent file URLs, for a bucket with public read)
+ * - AWS_S3_PRIVATE (true/false; unset means private unless AWS_S3_CDN_URL is set)
+ *
+ * On a private bucket no ACL is ever sent and no object URL is ever returned: `url` and
+ * `publicUrl` are left out of the upload result, and the only way to read an object is
+ * getSignedUrl. StorageService then stores the API's own file route as the URL.
  */
 @Injectable()
 export class S3StorageService implements IStorageService, OnModuleInit {
@@ -33,6 +40,7 @@ export class S3StorageService implements IStorageService, OnModuleInit {
   private readonly bucket!: string
   private readonly region: string
   private readonly cdnUrl?: string
+  private readonly isPrivateBucket: boolean
   private readonly isActiveProvider: boolean
 
   constructor(private readonly configService: ConfigService) {
@@ -44,21 +52,16 @@ export class S3StorageService implements IStorageService, OnModuleInit {
     this.region = this.configService.get<string>('AWS_S3_REGION', 'us-east-1')
     const endpoint = this.configService.get<string>('AWS_S3_ENDPOINT')
     const forcePathStyle = this.configService.get<string>('AWS_S3_FORCE_PATH_STYLE') === 'true'
-    this.cdnUrl = this.configService.get<string>('AWS_S3_CDN_URL')
+    this.cdnUrl = this.configService.get<string>('AWS_S3_CDN_URL')?.trim() || undefined
+    this.isPrivateBucket = isPrivateS3Bucket(
+      this.configService.get<string>('AWS_S3_PRIVATE'),
+      this.cdnUrl,
+    )
 
-    // Only validate credentials if S3 is the active storage provider
-    if (storageProvider === 's3' && (!accessKeyId || !secretAccessKey || !bucket)) {
-      throw new Error(
-        'AWS S3 credentials not configured. Required: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET',
-      )
-    }
-
-    // Skip initialization if not the active provider
-    if (storageProvider !== 's3') {
-      return
-    }
-
+    // Configured but not the provider for new uploads: still set up, because files stored with it
+    // earlier are read and deleted through it. Only the provider in use must be configured.
     if (!accessKeyId || !secretAccessKey || !bucket) {
+      if (!this.isActiveProvider) return
       throw new Error(
         'AWS S3 credentials not configured. Required: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET',
       )
@@ -74,12 +77,21 @@ export class S3StorageService implements IStorageService, OnModuleInit {
       },
       endpoint,
       forcePathStyle,
+      // The SDK otherwise adds a CRC32 checksum to every upload, and to a presigned upload URL it
+      // is the checksum of an empty body. Not every S3-compatible service accepts either.
+      ...(endpoint && {
+        requestChecksumCalculation: 'WHEN_REQUIRED' as const,
+        responseChecksumValidation: 'WHEN_REQUIRED' as const,
+      }),
     })
   }
 
   async onModuleInit() {
     if (!this.isActiveProvider) return
-    this.logger.log(`S3 Storage initialized: bucket=${this.bucket}, region=${this.region}`)
+    this.logger.log(
+      `S3 Storage initialized: bucket=${this.bucket}, region=${this.region}, ` +
+        `access=${this.isPrivateBucket ? 'private (signed URLs only)' : 'public URLs'}`,
+    )
   }
 
   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
@@ -95,7 +107,7 @@ export class S3StorageService implements IStorageService, OnModuleInit {
       Key: key,
       Body: buffer,
       ContentType: options.mimeType,
-      ACL: options.isPublic ? 'public-read' : 'private',
+      ...(!this.isPrivateBucket && { ACL: options.isPublic ? 'public-read' : 'private' }),
       Metadata: {
         ...(options.userId && { userId: options.userId }),
         ...(options.organizationId && { organizationId: options.organizationId }),
@@ -107,7 +119,7 @@ export class S3StorageService implements IStorageService, OnModuleInit {
 
     await this.s3Client.send(command)
 
-    const url = await this.getUrl(key)
+    const url = this.isPrivateBucket ? undefined : await this.getUrl(key)
     const publicUrl = options.isPublic ? url : undefined
 
     return {
@@ -141,6 +153,10 @@ export class S3StorageService implements IStorageService, OnModuleInit {
   }
 
   async getUrl(providerFileId: string): Promise<string> {
+    if (this.isPrivateBucket) {
+      throw new Error('A private bucket has no permanent object URLs: use getSignedUrl')
+    }
+
     // Use CDN URL if configured
     if (this.cdnUrl) {
       return `${this.cdnUrl}/${providerFileId}`

@@ -6,9 +6,12 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
+import { randomUUID } from 'node:crypto'
+import { PublicUrlService } from '@nestled-template/api/config'
 import {
   assertSafeStorageFolder,
   detectStorageFileType,
+  isSignedLocalUpload,
   parseStorageFileTypeList,
   safeStorageFilenameStem,
   STORAGE_IMAGE_TYPE_IDS,
@@ -36,6 +39,13 @@ import { FileUpload } from 'graphql-upload-minimal'
 export const SIGNED_URL_MIN_EXPIRY_SECONDS = 60
 export const SIGNED_URL_MAX_EXPIRY_SECONDS = 24 * 60 * 60
 export const SIGNED_URL_DEFAULT_EXPIRY_SECONDS = 60 * 60
+
+/**
+ * The public file route's redirect: how long the signed URL behind it works, and how long a browser
+ * may reuse the redirect. The gap is the least time a reused redirect still has left.
+ */
+export const PUBLIC_FILE_URL_EXPIRY_SECONDS = 5 * 60
+export const PUBLIC_FILE_REDIRECT_MAX_AGE_SECONDS = 4 * 60
 
 /** A requested signed URL lifetime clamped to 60 s..24 h; 1 h when absent or not a number. */
 export function clampSignedUrlExpiry(expiresIn: number | null | undefined): number {
@@ -81,7 +91,8 @@ export class StorageService {
   constructor(
     private readonly prisma: ApiCoreDataAccessService,
     private readonly storageFactory: StorageFactory,
-    configService: ConfigService,
+    private readonly configService: ConfigService,
+    private readonly publicUrl: PublicUrlService,
   ) {
     // Unset or blank means the default: raster images, which is all the template itself uploads.
     // An unknown name throws here, at startup, instead of quietly allowing less or more.
@@ -146,6 +157,7 @@ export class StorageService {
     }
 
     const storageProvider = this.storageFactory.getStorageProvider()
+    const isPublic = options?.isPublic ?? false
 
     // Upload to storage provider. A provider refuses a path it cannot use safely (a folder that
     // leaves the storage root through a link, for one): that is the caller's 400, with no detail.
@@ -154,7 +166,7 @@ export class StorageService {
         filename: `${safeStorageFilenameStem(filename)}.${fileType.extension}`,
         mimeType: fileType.mimeType,
         folder,
-        isPublic: options?.isPublic ?? false,
+        isPublic,
         userId,
         organizationId: options?.organizationId,
         metadata: options?.metadata,
@@ -166,9 +178,18 @@ export class StorageService {
         throw error
       })
 
+    // A private bucket has no permanent object URL, so the row keeps the API's own file route,
+    // which needs the row's id. For a file that is not public that route answers 404: it is read
+    // through getSignedUrl.
+    const id = randomUUID()
+    const fileRoute = this.publicUrl.apiUrl(`/files/${id}`)
+    const url = uploadResult.url ?? fileRoute
+
     // Persist to database
     const upload = await this.prisma.storedFile.create({
       data: {
+        id,
+        isPublic,
         provider: this.mapProviderNameToEnum(uploadResult.provider),
         providerFileId: uploadResult.providerFileId,
         folder: uploadResult.folder,
@@ -176,8 +197,8 @@ export class StorageService {
         originalName: displayName(filename),
         mimeType: uploadResult.mimeType,
         size: uploadResult.size,
-        url: uploadResult.url,
-        publicUrl: uploadResult.publicUrl,
+        url,
+        publicUrl: isPublic ? (uploadResult.publicUrl ?? url) : null,
         width: uploadResult.width,
         height: uploadResult.height,
         metadata: uploadResult.metadata,
@@ -490,6 +511,34 @@ export class StorageService {
     const providerName = upload.provider.toLowerCase()
     const storageProvider = this.storageFactory.getProviderByName(providerName)
     return storageProvider.getSignedUrl(upload.providerFileId, clampSignedUrlExpiry(expiresIn))
+  }
+
+  /**
+   * A short-lived URL for a file that was uploaded as public (avatars, logos), for anyone who has
+   * its id. Not found for an unknown id and for a file that is not public, with the same answer.
+   */
+  async getPublicFileUrl(storedFileId: string): Promise<string> {
+    const file = await this.prisma.storedFile.findUnique({
+      where: { id: storedFileId },
+      select: { isPublic: true, provider: true, providerFileId: true },
+    })
+    if (!file?.isPublic) throw new NotFoundException('File not found')
+
+    return this.storageFactory
+      .getProviderByName(file.provider.toLowerCase())
+      .getSignedUrl(file.providerFileId, PUBLIC_FILE_URL_EXPIRY_SECONDS)
+  }
+
+  /** Whether the local `/uploads` route may serve this file: a signed link, or a public file. */
+  async mayServeLocalUpload(filePath: string, query: Record<string, unknown>): Promise<boolean> {
+    const secret = this.configService.get<string>('JWT_SECRET')
+    if (isSignedLocalUpload(secret, filePath, query)) return true
+
+    const file = await this.prisma.storedFile.findFirst({
+      where: { provider: StorageProvider.LOCAL, providerFileId: filePath, isPublic: true },
+      select: { id: true },
+    })
+    return file !== null
   }
 
   /**

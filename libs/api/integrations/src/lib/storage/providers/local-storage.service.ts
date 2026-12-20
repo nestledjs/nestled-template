@@ -8,6 +8,7 @@ import {
   safeStorageObjectParts,
   UnsafeStoragePathError,
 } from '../storage-path'
+import { signLocalUpload } from '../local-upload-signature'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { v4 as uuidv4 } from 'uuid'
@@ -116,7 +117,7 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
     // The folder and file name become a filesystem path, so neither is taken as given, whoever
     // the caller is: the folder must pass the allowlist and the name is rebuilt from safe parts.
-    // The files are served without an access check, so the name carries a full random UUID.
+    // A public file is served to anyone who has its URL, so the name carries a full random UUID.
     const { folder, stem, extension } = safeStorageObjectParts(options)
     const uniqueFilename = `${stem}-${uuidv4()}${extension}`
     const relativeFilePath = folder ? `${folder}/${uniqueFilename}` : uniqueFilename
@@ -144,7 +145,7 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
       provider: 'local',
       providerFileId: relativeFilePath,
       url: `${this.baseUrl}/uploads/${relativeFilePath}`,
-      publicUrl: `${this.baseUrl}/uploads/${relativeFilePath}`,
+      publicUrl: options.isPublic ? `${this.baseUrl}/uploads/${relativeFilePath}` : undefined,
       filename: uniqueFilename,
       mimeType: options.mimeType,
       size: stats.size,
@@ -172,8 +173,16 @@ export class LocalStorageService implements IStorageService, OnModuleInit {
     return `${this.baseUrl}/uploads/${providerFileId}`
   }
 
-  async getSignedUrl(providerFileId: string, _expiresIn: number): Promise<string> {
-    return this.getUrl(providerFileId) // Local storage doesn't support true signed URLs
+  async getSignedUrl(providerFileId: string, expiresIn: number): Promise<string> {
+    const secret = this.configService.get<string>('JWT_SECRET')
+    if (!secret) throw new Error('JWT_SECRET is not set, so a local file link cannot be signed')
+    // Signed as the route reads it back: an older key may hold `a//b`, which is requested as `a/b`.
+    const filePath = path
+      .relative(path.resolve(this.storagePath), this.resolveStoredPath(providerFileId))
+      .split(path.sep)
+      .join('/')
+    const url = await this.getUrl(filePath)
+    return `${url}?${signLocalUpload(secret, filePath, expiresIn)}`
   }
 
   async exists(providerFileId: string): Promise<boolean> {

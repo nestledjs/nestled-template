@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -8,9 +9,9 @@ import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts
 
-// Every variable the check reads is set here, empty unless a case gives it a value, so nothing
-// comes from the machine's environment or a local .env (dotenv never replaces a variable that is
-// already set, even to an empty string).
+// The child gets only the variables set here, and DOTENV_CONFIG_PATH names a file that does not
+// exist, so nothing comes from the machine's environment or a developer's .env. A case that gives
+// its own DOTENV_CONFIG_PATH reads that file.
 function preflight(env) {
   return spawnSync(
     process.execPath,
@@ -25,6 +26,8 @@ function preflight(env) {
       encoding: 'utf8',
       env: {
         PATH: process.env.PATH,
+        DOTENV_CONFIG_PATH: join(root, 'scripts', 'no-such-file.env'),
+        STORAGE_PROVIDER: 'gcs',
         JWT_SECRET: '',
         API_COOKIE_SECRET: '',
         TWO_FACTOR_ENCRYPTION_KEY: '',
@@ -81,6 +84,33 @@ describe('the secrets preflight', () => {
       TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: 'change-this-to-a-random-32-character-key',
     })
     assert.equal(run.status, 0, run.stderr)
+  })
+
+  // A release that would refuse to start on local storage must stop before its migrations too.
+  it('stops on local storage, unless the environment accepts losing uploads', () => {
+    const production = { NODE_ENV: 'production', JWT_SECRET: own }
+    for (const STORAGE_PROVIDER of ['', 'local']) {
+      const run = preflight({ ...production, STORAGE_PROVIDER })
+      assert.equal(run.status, 1, run.stdout)
+      assert.match(run.stderr, /STORAGE_PROVIDER is not set or is "local"/)
+      const allowed = preflight({ ...production, STORAGE_PROVIDER, STORAGE_ALLOW_LOCAL: 'true' })
+      assert.equal(allowed.status, 0, allowed.stderr)
+    }
+  })
+
+  // Guards the helper above: a .env in the checkout must not decide what these cases test.
+  it('reads no .env but the one a case names', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'preflight-'))
+    const file = join(directory, '.env')
+    writeFileSync(file, 'NODE_ENV=development\n')
+    try {
+      const named = preflight({ DOTENV_CONFIG_PATH: file })
+      assert.match(named.stdout, /Preflight skipped/)
+      const unnamed = preflight({})
+      assert.equal(unnamed.status, 1, unnamed.stdout)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   it('is skipped on a developer machine, saying so', () => {

@@ -2,7 +2,9 @@
  * Checks the API's secrets by the rules the deployed API starts with, and exits non-zero on a
  * configuration it would refuse: a missing JWT_SECRET, or a placeholder value published with the
  * template in JWT_SECRET, API_COOKIE_SECRET or TWO_FACTOR_ENCRYPTION_KEY
- * (libs/api/config/src/lib/secrets.ts).
+ * (libs/api/config/src/lib/secrets.ts). It also refuses a storage configuration the API would not
+ * start with: an unknown STORAGE_PROVIDER, `local` without STORAGE_ALLOW_LOCAL=true, or a private S3 bucket
+ * without a public API_URL (libs/api/config/src/lib/storage-config.ts).
  *
  * `pnpm prisma:deploy`, the documented pre-deploy command, runs it first, so such a deploy stops
  * BEFORE its migrations are applied rather than after them, when the new release fails to start
@@ -19,6 +21,7 @@
  */
 import 'dotenv/config'
 import { secretsReport } from '../libs/api/config/src/lib/secrets'
+import { storageConfigErrors } from '../libs/api/config/src/lib/storage-config'
 
 /** Variables a hosting platform sets in its build and run environments, and a laptop does not. */
 const HOSTING_SIGNALS = [
@@ -50,7 +53,10 @@ if (local) {
   )
 } else {
   // 'production' is what the deployed build has compiled in: the rules apply whatever NODE_ENV is.
-  const { errors } = secretsReport(process.env, 'production')
+  const errors = [
+    ...secretsReport(process.env, 'production').errors,
+    ...storageConfigErrors(process.env, 'production'),
+  ]
   if (errors.length > 0) {
     for (const error of errors) console.error(`[Secrets] ${error}`)
     console.error(

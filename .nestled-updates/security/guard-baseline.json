@@ -167,5 +167,8 @@
     "mintAdminDataToken": ["AccessPolicyGuard", "GqlAuthAdminGuard"],
     "adminRevokeApiToken": ["AccessPolicyGuard", "GqlAuthAdminGuard"],
     "adminApiTokens": ["AccessPolicyGuard", "GqlAuthAdminGuard"]
+  },
+  "libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts": {
+    "open": []
   }
 }

@@ -44,19 +44,10 @@ export class CloudinaryStorageService implements IStorageService, OnModuleInit {
     const apiKey = this.configService.get<string>('CLOUDINARY_API_KEY')
     const apiSecret = this.configService.get<string>('CLOUDINARY_API_SECRET')
 
-    // Only validate credentials if Cloudinary is the active storage provider
-    if (storageProvider === 'cloudinary' && (!cloudName || !apiKey || !apiSecret)) {
-      throw new Error(
-        'Cloudinary credentials not configured. Required: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET',
-      )
-    }
-
-    // Skip initialization if not the active provider
-    if (storageProvider !== 'cloudinary') {
-      return
-    }
-
+    // Configured but not the provider for new uploads: still set up, because files stored with it
+    // earlier are read and deleted through it. Only the provider in use must be configured.
     if (!cloudName || !apiKey || !apiSecret) {
+      if (!this.isActiveProvider) return
       throw new Error(
         'Cloudinary credentials not configured. Required: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET',
       )

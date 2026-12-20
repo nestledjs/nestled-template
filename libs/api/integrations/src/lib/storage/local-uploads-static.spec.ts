@@ -54,6 +54,7 @@ describe('the local uploads route', () => {
   let directory: string
   let server: Server
   let origin: string
+  const asked: string[] = []
 
   const get = (url: string, init?: RequestInit) =>
     fetch(`${origin}${url}`, { redirect: 'manual', ...init })
@@ -83,6 +84,8 @@ describe('the local uploads route', () => {
     const avatars = path.join(directory, 'user_avatars', 'u1')
     await fs.mkdir(avatars, { recursive: true })
     await fs.writeFile(path.join(avatars, 'a.png'), 'png-bytes')
+    await fs.writeFile(path.join(avatars, 'private.png'), 'private-bytes')
+    await fs.writeFile(path.join(avatars, 'broken.png'), 'broken-bytes')
     await fs.writeFile(path.join(avatars, 'old.html'), '<script>1</script>')
     await fs.writeFile(path.join(avatars, 'old.svg'), '<svg/>')
     await fs.writeFile(path.join(avatars, 'index.html'), '<p>index</p>')
@@ -117,7 +120,12 @@ describe('the local uploads route', () => {
         crossOriginResourcePolicy: { policy: 'cross-origin' },
       }),
     )
-    mountLocalUploads(app, express.static, directory)
+    // Everything is readable except the private file, which needs the query the access check accepts.
+    mountLocalUploads(app, express.static, directory, async (filePath, query) => {
+      asked.push(filePath)
+      if (filePath.endsWith('/broken.png')) throw new Error('lookup failed')
+      return filePath !== 'user_avatars/u1/private.png' || query['signature'] === 'valid'
+    })
     app.get('/other', (_req, res) => res.send('ok'))
     // The application's ordinary not-found answer, the same for every path (as the API's is).
     app.use((_req, res) => {
@@ -132,6 +140,28 @@ describe('the local uploads route', () => {
   afterAll(async () => {
     await new Promise(resolve => server.close(resolve))
     await fs.rm(sandbox, { recursive: true, force: true })
+  })
+
+  it('answers a file the caller may not read exactly like a missing one', async () => {
+    const missing = await raw('/uploads/user_avatars/u1/missing.png')
+    expect(await raw('/uploads/user_avatars/u1/private.png')).toEqual(missing)
+    expect(await raw('/uploads/user_avatars/u1/private.png?signature=wrong')).toEqual(missing)
+
+    const signed = await get('/uploads/user_avatars/u1/private.png?signature=valid')
+    expect(signed.status).toBe(200)
+    expect(await signed.text()).toBe('private-bytes')
+  })
+
+  it('asks about the stored path, however the request spells it', async () => {
+    asked.length = 0
+    await raw('/uploads/user_avatars/x/..%2fu1/%70rivate.png')
+    expect(asked).toEqual(['user_avatars/u1/private.png'])
+  })
+
+  it('never serves a file when the access check fails', async () => {
+    const response = await raw('/uploads/user_avatars/u1/broken.png')
+    expect(response.status).toBe(500)
+    expect(response.body).not.toContain('broken-bytes')
   })
 
   it('leaves the application-wide policy on other routes', async () => {
@@ -306,7 +336,7 @@ describe('apps/api/src/main.ts', () => {
       path.join(__dirname, '../../../../../../apps/api/src/main.ts'),
       'utf8',
     )
-    expect(source).toContain('mountLocalUploads(app, express.static, uploadsPath)')
+    expect(source).toContain('mountLocalUploads(app, express.static, uploadsPath, ')
     // No second, unguarded static mount.
     expect(source.match(/express\.static/g)).toHaveLength(1)
   })

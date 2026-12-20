@@ -1,0 +1,147 @@
+id: 2026-12-20-private-bucket-storage
+title: >-
+  Storage: avatars and logos work from a private bucket, private local files need a signed link, and
+  a deployed API refuses to start on local storage
+priority: high
+area: api
+type: security
+delivery: code-patch
+
+intent: >
+  BEFORE DEPLOYING, look up STORAGE_PROVIDER on the API service of every deployed environment. Where
+  it is unset or `local`, the new release does not start, and the pre-deploy command
+  (`pnpm prisma:deploy`) stops before it migrates. Set a real provider there first, or
+  STORAGE_ALLOW_LOCAL=true where losing uploads is acceptable (a preview environment) or where
+  LOCAL_STORAGE_PATH is a persistent volume. See "What operators set" below.
+
+  Check API_URL too: with STORAGE_PROVIDER=s3 and no AWS_S3_CDN_URL, the release also needs API_URL set
+  to the API's public origin (https://api.example.com), and does not start without it.
+
+  Four defects. (a) With STORAGE_PROVIDER=s3 and a private bucket (some S3-compatible services offer
+  nothing else), an avatar or logo was stored with the object's own URL, which answers 403, so every
+  image was broken. (b) The local provider's `/uploads` route served any stored file, private ones
+  included, to anyone with its URL. (c) An API with no STORAGE_PROVIDER ran on the container's disk
+  in production and lost every upload on the next deploy, with only a warning in the log. (d) An
+  unknown STORAGE_PROVIDER fell back to local.
+
+  1. Schema. `StoredFile.isPublic Boolean @default(false)`, marked `/// @crudReadOnly`, with migration
+  20261220120000_stored_file_is_public. The migration marks existing files public when they are
+  somebody's avatar or an organization's logo, or when a provider other than LOCAL gave them a
+  publicUrl (LOCAL recorded one for private files too). Additive, safe while the old API serves. Run
+  `pnpm db-update` for the generated files.
+
+  2. S3 provider (libs/api/integrations/src/lib/storage/providers/s3-storage.service.ts). The bucket
+  is private when AWS_S3_PRIVATE=true, or when that is unset and AWS_S3_CDN_URL is unset. On a
+  private bucket the provider sends no ACL, returns no `url` or `publicUrl` from `upload`
+  (`UploadResult.url` is now optional), and `getUrl` throws. With AWS_S3_ENDPOINT set, checksums are
+  sent only when required, so a presigned upload URL also works on services that reject the SDK's
+  default checksum.
+
+  3. A permanent address for public files: `GET /api/files/:storedFileId`
+  (libs/api/custom/src/lib/plugins/storage/stored-file.controller.ts, `@Public()`, and `/api/files`
+  in VALID_API_PREFIXES in apps/api/src/main.ts). It answers 302 to a URL signed for 5 minutes, with
+  `Cache-Control: private, max-age=240`, `nosniff` and the sandbox CSP. An unknown id and a file that
+  is not public get the same 404. StorageService creates the row with its own id and stores this
+  route as `url` and `publicUrl` when the provider returns no URL; a private file's `publicUrl` is
+  null. The route is declared in .nestled-updates/security/public-operations.json and in the guard
+  baseline.
+
+  4. Local storage. `mountLocalUploads` takes an access check: `/uploads` serves a file only when
+  isPublic is true or the link is signed (StorageService.mayServeLocalUpload). The local provider's
+  getSignedUrl now adds an expiry and an HMAC keyed with JWT_SECRET
+  (libs/api/integrations/src/lib/storage/local-upload-signature.ts). A refusal looks like a missing
+  file.
+
+  Each cloud provider is now set up whenever its credentials are present, not only when
+  STORAGE_PROVIDER names it, so files stored with the previous provider stay readable and deletable
+  after a switch.
+
+  5. Startup (libs/api/config/src/lib/storage-config.ts, called from validation.ts and from
+  scripts/secrets-preflight.ts). Outside local development, by the same rule the secrets follow,
+  `local` or no provider is refused unless STORAGE_ALLOW_LOCAL=true, and so is a private S3 bucket
+  without a public API_URL. An unknown provider is refused
+  everywhere.
+
+  6. scripts/secrets-preflight.spec.mjs no longer reads the developer's .env, which changed its
+  result.
+
+  What operators set. For a private Railway bucket, on the API service, with `<bucket>` the bucket's
+  name in the project: STORAGE_PROVIDER=s3, AWS_S3_ENDPOINT=${{<bucket>.ENDPOINT}},
+  AWS_S3_BUCKET=${{<bucket>.BUCKET}}, AWS_ACCESS_KEY_ID=${{<bucket>.ACCESS_KEY_ID}},
+  AWS_SECRET_ACCESS_KEY=${{<bucket>.SECRET_ACCESS_KEY}}, AWS_S3_REGION=${{<bucket>.REGION}}. No flag
+  is needed. API_URL must be the API's public origin, because it is part of the stored address. An
+  installation already on S3 without AWS_S3_CDN_URL needs no new setting besides API_URL: new avatars go through the
+  route and earlier ones keep their stored URL. If its bucket is private those earlier URLs answer
+  403; docs/storage.md ("Files from before the column") has the SQL that points them at the route,
+  and a second, repeatable statement for avatars uploaded while the old release was still serving
+  during the deploy. An installation that was on local storage in
+  production has avatar URLs whose files are already gone: users upload them again.
+
+why: >
+  Uploaded files have to survive a deploy, and a file nobody marked public should never be readable
+  by anyone who happens to have its address.
+
+affectedPaths:
+  - .env.example
+  - .nestled-updates/security/guard-baseline.json
+  - .nestled-updates/security/public-operations.json
+  - api-schema.graphql
+  - apps/api-e2e/src/security/uploads.spec.ts
+  - apps/api-e2e/src/support/extra-api.ts
+  - apps/api-e2e/src/support/global-setup.ts
+  - apps/api/src/main.ts
+  - docs/storage.md
+  - docs/template/README.md
+  - libs/api/config/src/index.ts
+  - libs/api/config/src/lib/storage-config.ts
+  - libs/api/config/src/lib/storage-config.spec.ts
+  - libs/api/config/src/lib/validation.ts
+  - libs/api/core/models/**
+  - libs/api/custom/src/lib/plugins/storage/**
+  - libs/api/custom/src/lib/shared/organization-role.ts
+  - libs/api/custom/src/lib/shared/organization-role.spec.ts
+  - libs/api/generated-crud/**
+  - libs/api/integrations/src/lib/storage/**
+  - libs/api/prisma/src/lib/migrations/20261220120000_stored_file_is_public/migration.sql
+  - libs/api/prisma/src/lib/schemas/schema.prisma
+  - libs/shared/sdk/src/**
+  - scripts/secrets-preflight.ts
+  - scripts/secrets-preflight.spec.mjs
+
+skipIf:
+  - >-
+    The app stores no files (no storage plugin, no StoredFile model and no `/uploads` route): record
+    `not-applicable`.
+
+agentHints:
+  - >-
+    An app with its own storage provider adds its name to STORAGE_PROVIDER_NAMES in
+    storage-config.ts, or the API refuses to start.
+  - >-
+    Search the app for other readers of `StoredFile.url`, `UploadResult.url` and the provider's
+    `getUrl`. Code that shows a private file through `url` must ask getSignedUrl instead. A feature
+    that uploads files for everyone to see (covers, audio) must pass `isPublic: true`, and its
+    existing rows may need `isPublic` set in the app's own migration.
+  - >-
+    `isPublic` is non-null in GraphQL. Every hand-written Prisma `select` of a StoredFile that a
+    resolver returns must include it, as ORGANIZATION_MEMBER_USER_SELECT now does, or asking for it
+    nulls the whole file.
+  - >-
+    An app whose own code depends on an object's permanent S3 URL sets AWS_S3_PRIVATE=false and keeps
+    the earlier behaviour.
+  - >-
+    If the web app sends its own Content-Security-Policy, `img-src` must allow the API origin and
+    the bucket's host, because the redirect is followed under that policy.
+  - >-
+    If the app's signed-in pages or a CDN rewrite `/api/files`, do not cache its redirects longer
+    than their max-age.
+  - >-
+    Do not hand-edit generated files: add the field to the app's own schema.prisma and run
+    `pnpm db-update`. Rename the migration if the app already has a later one.
+
+verification:
+  - pnpm typecheck
+  - pnpm exec nx test config --skip-nx-cache
+  - pnpm exec nx test integrations --skip-nx-cache
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - node --test scripts/secrets-preflight.spec.mjs

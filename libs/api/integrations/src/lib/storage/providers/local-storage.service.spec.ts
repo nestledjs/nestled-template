@@ -3,10 +3,11 @@ import type { PublicUrlService } from '@nestled-template/api/config'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { isSignedLocalUpload } from '../local-upload-signature'
 import { UnsafeStoragePathError } from '../storage-path'
 import { LocalStorageService } from './local-storage.service'
 
-// New files carry a full random UUID: the route that serves them has no access check.
+// New files carry a full random UUID: the route serves a public file to anyone with its URL.
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 
 describe('LocalStorageService', () => {
@@ -23,7 +24,11 @@ describe('LocalStorageService', () => {
     sandbox = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'local-storage-')))
     root = path.join(sandbox, 'api', 'uploads')
     service = new LocalStorageService(
-      new ConfigService({ LOCAL_STORAGE_PATH: root, STORAGE_PROVIDER: 'local' }),
+      new ConfigService({
+        LOCAL_STORAGE_PATH: root,
+        STORAGE_PROVIDER: 'local',
+        JWT_SECRET: 'spec-key',
+      }),
       { origin: () => 'https://api.example.test' } as unknown as PublicUrlService,
     )
     await service.onModuleInit()
@@ -46,6 +51,13 @@ describe('LocalStorageService', () => {
       expect(result.folder).toBe('user_avatars/u1')
       expect(result.size).toBe(5)
       expect(await fs.readFile(path.join(root, result.providerFileId), 'utf8')).toBe('bytes')
+    })
+
+    it('gives only a public file a public URL', async () => {
+      const file = { filename: 'a.png', mimeType: 'image/png' }
+      const shared = await service.upload(Buffer.from('x'), { ...file, isPublic: true })
+      expect(shared.publicUrl).toBe(shared.url)
+      expect((await service.upload(Buffer.from('x'), file)).publicUrl).toBeUndefined()
     })
 
     it('writes to the root when there is no folder', async () => {
@@ -212,12 +224,23 @@ describe('LocalStorageService', () => {
 
       expect(await service.exists(legacyId)).toBe(true)
       expect(await service.getUrl(legacyId)).toBe(`https://api.example.test/uploads/${legacyId}`)
-      expect(await service.getSignedUrl(legacyId, 60)).toBe(
-        `https://api.example.test/uploads/${legacyId}`,
+      expect(await service.getSignedUrl(legacyId, 60)).toMatch(
+        /^https:\/\/api\.example\.test\/uploads\/old folder\/sub\.dir\/my file \(1\)\.html\?expires=\d+&signature=[0-9a-f]{64}$/,
       )
 
       await service.delete(legacyId)
       expect(await service.exists(legacyId)).toBe(false)
+    })
+
+    it('signs an unusually spelled key the way the route reads it back', async () => {
+      await fs.mkdir(path.join(root, 'reports'))
+      await fs.writeFile(path.join(root, 'reports/q1.png'), 'legacy')
+
+      const link = new URL(await service.getSignedUrl('reports//q1.png', 60))
+
+      expect(link.pathname).toBe('/uploads/reports/q1.png')
+      const query = Object.fromEntries(link.searchParams)
+      expect(isSignedLocalUpload('spec-key', 'reports/q1.png', query)).toBe(true)
     })
 
     it('delete ignores a file that is already gone', async () => {

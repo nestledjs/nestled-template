@@ -39,17 +39,10 @@ export class GcsStorageService implements IStorageService, OnModuleInit {
     const keyFilename = this.configService.get<string>('GCS_KEY_FILE')
     this.cdnUrl = this.configService.get<string>('GCS_CDN_URL')
 
-    // Only validate credentials if GCS is the active storage provider
-    if (storageProvider === 'gcs' && (!projectId || !bucketName)) {
-      throw new Error('Google Cloud Storage not configured. Required: GCS_PROJECT_ID, GCS_BUCKET')
-    }
-
-    // Skip initialization if not the active provider
-    if (storageProvider !== 'gcs') {
-      return
-    }
-
+    // Configured but not the provider for new uploads: still set up, because files stored with it
+    // earlier are read and deleted through it. Only the provider in use must be configured.
     if (!projectId || !bucketName) {
+      if (!this.isActiveProvider) return
       throw new Error('Google Cloud Storage not configured. Required: GCS_PROJECT_ID, GCS_BUCKET')
     }
 

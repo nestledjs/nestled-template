@@ -15,7 +15,7 @@ import * as path from 'node:path'
 import helmet from 'helmet'
 import { NextFunction, Request, Response } from 'express'
 
-import { mcpRootWellKnownRewrite } from '@nestled-template/api/custom'
+import { mcpRootWellKnownRewrite, StorageService } from '@nestled-template/api/custom'
 import { mountLocalUploads } from '@nestled-template/api/integrations'
 import { AppModule } from './app.module'
 
@@ -36,6 +36,7 @@ const VALID_API_PREFIXES = [
   '/api/webhooks/stripe', // Stripe webhook
   '/api/auth', // OAuth controller (google/github)
   '/api/mcp', // MCP OAuth and tool endpoints
+  '/api/files', // Public stored files (redirects to a signed URL)
   '/uploads', // Static file uploads
 ]
 
@@ -235,8 +236,11 @@ async function bootstrap() {
     const uploadsPath = configService.config.get<string>('LOCAL_STORAGE_PATH') || './uploads'
     // Uploaded bytes never run on the API origin: nosniff, a sandboxed CSP for this route, a
     // download for everything that is not a plain raster image, and no link out of the directory
-    // (see mountLocalUploads).
-    mountLocalUploads(app, express.static, uploadsPath)
+    // (see mountLocalUploads). Only public files and signed links are served.
+    const storage = app.get(StorageService, { strict: false })
+    mountLocalUploads(app, express.static, uploadsPath, (filePath, query) =>
+      storage.mayServeLocalUpload(filePath, query),
+    )
     Logger.log(`📁 Serving static files from: ${path.resolve(uploadsPath)}`)
   }
 
