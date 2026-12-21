@@ -1,0 +1,76 @@
+id: 2026-12-20-separate-confirmation-code-and-blank-2fa-key
+title: >-
+  Auth: a verification email no longer cancels a pending confirmation code, and a blank previous 2FA
+  key works
+priority: normal
+area: api
+type: correctness
+delivery: code-patch
+applyAfter:
+  - 2026-12-20-private-bucket-storage
+
+intent: >
+  Two defects in the auth plugin. (a) The code that confirms a sensitive change on an account with no
+  password, and the code that verifies an email address, were stored in the same columns, so minting
+  one cancelled the other. The public resend form also mailed accounts that were already verified, so
+  anyone who knew the address of an account without a password could keep cancelling its confirmation
+  code and filling its inbox. (b) An installation that had run with a blank TWO_FACTOR_ENCRYPTION_KEY
+  and followed the key-change procedure (set TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY to the old, blank
+  value) locked its 2FA users out: the blank previous key was dropped without a word.
+
+  1. Schema. Three columns on User, each `/// @graphqlOmit`: confirmationCodeHash,
+  confirmationCodeExpires and confirmationCodeAttempts, with migration
+  20261220130000_confirmation_code_columns. Additive. A confirmation code that is pending during the
+  deploy has to be requested again (it lives 15 minutes).
+
+  2. libs/api/custom/src/lib/plugins/auth/auth.service.ts. requestAccountConfirmationCode and
+  redeemAccountConfirmationCode use those columns, with their own recordWrongConfirmationCode.
+  changeEmail and claimUnprovenAccount clear them. The daily cap on wrong codes is still shared
+  between the two codes. The tag on the stored hash and isAccountConfirmationCodeHash are gone: the
+  column now says which code it is.
+
+  3. resendVerificationEmail and resendMyVerificationEmail send nothing, and answer true as before,
+  when the account is already verified: primary address verified, emailValidated, and
+  accountVerifiedAt set. An account where those disagree is still mailed.
+
+  4. libs/api/config/src/lib/secrets.ts. A TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY that is set but blank is
+  kept as a key that only decrypts, with its own startup notice. Nothing is ever encrypted with a
+  blank key. `.env.example` and the header of scripts/rotate-two-factor-key.ts say when to set it.
+
+why: >
+  A stranger must not be able to cancel somebody's confirmation code, and following the documented key
+  change must not lock anyone out.
+
+affectedPaths:
+  - .env.example
+  - apps/api-e2e/src/auth/account-confirmation.spec.ts
+  - apps/api-e2e/src/auth/provider-sign-in-existing-account.spec.ts
+  - apps/api-e2e/src/support/verification.ts
+  - libs/api/config/src/lib/secrets.ts
+  - libs/api/config/src/lib/secrets.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/**
+  - libs/api/prisma/src/lib/migrations/20261220130000_confirmation_code_columns/migration.sql
+  - libs/api/prisma/src/lib/schemas/schema.prisma
+  - scripts/rotate-two-factor-key.ts
+
+skipIf:
+  - >-
+    The app has no requestAccountConfirmationCode (it did not take
+    2026-12-09-auth-2fa-limits-oauth-proof-and-reauth): apply that note first.
+
+agentHints:
+  - >-
+    Search the app's own code and specs for isAccountConfirmationCodeHash and for anything that
+    writes or clears emailVerificationCodeHash. Code that invalidates every pending code of an
+    account must clear the confirmationCode columns too.
+  - >-
+    An app whose own flow calls resendVerificationEmail for verified accounts now sends nothing
+    there.
+  - >-
+    An app that has set TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY to nothing by accident only gets a startup
+    notice; remove the variable.
+
+verification:
+  - pnpm typecheck
+  - pnpm exec nx test config --skip-nx-cache
+  - pnpm exec nx test api-custom --skip-nx-cache

@@ -231,6 +231,21 @@ describe('secretsReport', () => {
     ])
     expect(report.warnings.join(' ')).not.toContain('change-this')
   })
+
+  it('says what a blank TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY does', () => {
+    const report = secretsReport(
+      production({
+        JWT_SECRET: REAL,
+        TWO_FACTOR_ENCRYPTION_KEY: OTHER,
+        TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: '',
+      }),
+    )
+
+    expect(report.errors).toEqual([])
+    expect(report.warnings).toEqual([
+      expect.stringContaining('TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY is set but blank'),
+    ])
+  })
 })
 
 describe('applyDevelopmentSecretDefaults', () => {
@@ -347,9 +362,19 @@ describe('the secrets configuration() hands out', () => {
         TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: 'older',
       }),
     ).toEqual(['older', ' '])
-    expect(twoFactorPreviousEncryptionKeys({ TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: '  ' })).toEqual(
-      [],
-    )
+    expect(twoFactorPreviousEncryptionKeys({})).toEqual([])
+    // A key that was blank is the old key when a real one replaces it.
+    for (const blank of ['', '  ']) {
+      const env = { TWO_FACTOR_ENCRYPTION_KEY: OTHER, TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: blank }
+      expect(twoFactorPreviousEncryptionKeys(env)).toEqual([blank])
+      expect(twoFactorEncryptionKey(env)).toBe(OTHER)
+    }
+    expect(
+      twoFactorPreviousEncryptionKeys({
+        TWO_FACTOR_ENCRYPTION_KEY: '',
+        TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: '',
+      }),
+    ).toEqual([''])
 
     process.env['TWO_FACTOR_ENCRYPTION_KEY'] = OTHER
     process.env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY'] = 'older'
@@ -371,7 +396,7 @@ describe('validationSchema: secrets', () => {
   const validate = (env: Record<string, string>) =>
     // With a storage provider a deployment accepts (storage-config.spec.ts covers that rule).
     validationSchema.validate(
-      { STORAGE_PROVIDER: 'gcs', ...env },
+      { STORAGE_PROVIDER: 'gcs', GCS_PROJECT_ID: 'project', GCS_BUCKET: 'bucket', ...env },
       { allowUnknown: true, abortEarly: false },
     )
 

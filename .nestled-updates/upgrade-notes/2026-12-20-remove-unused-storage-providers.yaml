@@ -1,0 +1,81 @@
+id: 2026-12-20-remove-unused-storage-providers
+title: >-
+  Storage: remove the providers this app does not use, with their packages
+priority: low
+area: api
+type: cleanup
+delivery: code-patch
+applyAfter:
+  - 2026-12-20-private-bucket-storage
+
+intent: >
+  There is no patch: which providers go is different in every app. The template keeps all five (local,
+  s3, gcs, cloudinary, imagekit) so a new app can choose. An app that has chosen carries the others
+  as code and packages that only bring dependency alerts and updates.
+
+  1. Decide what stays. Read STORAGE_PROVIDER on the API service of every deployed environment. Then
+  ask each of those databases which providers hold files:
+  `SELECT "provider", count(*) FROM "StoredFile" GROUP BY 1`. Keep the provider in use, every provider
+  that still holds files anyone needs, and `local` for development. Also keep a provider the team is
+  about to move to.
+
+  2. For each of the others remove: its service in libs/api/integrations/src/lib/storage/providers
+  and the export in index.ts; its entries in storage.module.ts; its constructor argument and both
+  `case` lines in the app's StorageFactory; its name in STORAGE_PROVIDER_NAMES
+  (libs/api/config/src/lib/storage-config.ts); its block in `.env.example`; and its row in docs/storage.md.
+
+  Then the tests that name it: its cases in cloud-storage-keys.spec.ts, storage.factory.spec.ts and
+  storage-config.spec.ts ("allows %s in a deployment"), and its own spec (s3-storage.service.spec.ts
+  for s3). secrets.spec.ts and scripts/secrets-preflight.spec.mjs use `gcs` as their example of an
+  accepted provider; when gcs goes, use one that stays, and for s3 also set a public API_URL there.
+  When s3 goes, remove its private-bucket check and isPrivateS3Bucket from storage-config.ts, with
+  their specs and AWS_S3_PRIVATE in validation.ts.
+
+  3. Remove its packages once nothing else imports them (search the whole repository first, the web
+  app and scripts included): `@google-cloud/storage` for gcs; `cloudinary`, `@cloudinary/react` and
+  `@cloudinary/url-gen` for cloudinary; `imagekit` for imagekit; `@aws-sdk/client-s3` and
+  `@aws-sdk/s3-request-presigner` for s3. Run `pnpm install` and commit the lockfile.
+
+  4. Leave the `StorageProvider` enum in schema.prisma alone. Removing a value needs a migration and
+  gains nothing.
+
+  5. Once the release is live, the removed providers' variables can be deleted from each environment.
+
+why: >
+  Every provider brings a large SDK. The unused ones still raise security alerts and need updates,
+  and their code has to be changed along with the one that is used.
+
+affectedPaths:
+  - .env.example
+  - docs/storage.md
+  - libs/api/config/src/lib/secrets.spec.ts
+  - libs/api/config/src/lib/storage-config.ts
+  - libs/api/config/src/lib/storage-config.spec.ts
+  - libs/api/config/src/lib/validation.ts
+  - libs/api/custom/src/lib/plugins/storage/storage.factory.ts
+  - libs/api/custom/src/lib/plugins/storage/storage.factory.spec.ts
+  - libs/api/integrations/src/lib/storage/**
+  - package.json
+  - pnpm-lock.yaml
+  - scripts/secrets-preflight.spec.mjs
+
+skipIf:
+  - The app already carries only the providers it uses.
+  - The app has no template storage plugin. Record `not-applicable`.
+
+agentHints:
+  - >-
+    After the removal an old row of a removed provider falls back to the configured provider with a
+    warning in the log, and its file cannot be opened. That is why step 1 counts rows first.
+  - >-
+    An app may use one of these SDKs outside the storage plugin (image transformations, an import
+    script, a backup job). Keep the package then, and remove only the storage provider.
+
+verification:
+  - pnpm install --frozen-lockfile
+  - pnpm typecheck
+  - pnpm exec nx test config --skip-nx-cache
+  - pnpm exec nx test integrations --skip-nx-cache
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - node --test scripts/secrets-preflight.spec.mjs
+  - pnpm build:api

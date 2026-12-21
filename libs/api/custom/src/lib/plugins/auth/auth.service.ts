@@ -89,7 +89,6 @@ import {
   generateVerificationCode,
   hashAccountConfirmationCode,
   hashVerificationCode,
-  isAccountConfirmationCodeHash,
   normalizeVerificationCode,
   verificationCodeExpiry,
   verificationCodeHashesMatch,
@@ -150,6 +149,22 @@ const EMAIL_VERIFIED_FIELDS = {
   emailVerificationCodeAttempts: 0,
   keepAccountTokenId: null,
 } satisfies Prisma.UserUpdateManyMutationInput
+
+/**
+ * Whether nothing about the account is waiting for verification: its primary address is verified,
+ * and both flags on the account agree. An account where they disagree can still ask for the email.
+ */
+function alreadyVerified(user: {
+  emailValidated?: boolean | null
+  accountVerifiedAt?: Date | null
+  emails?: { primary?: boolean | null; verified?: boolean | null }[] | null
+}): boolean {
+  return (
+    user.emailValidated === true &&
+    !!user.accountVerifiedAt &&
+    user.emails?.find(entry => entry.primary)?.verified === true
+  )
+}
 
 type VerificationMethod = 'link' | 'code' | 'keep-link'
 
@@ -1032,6 +1047,13 @@ export class AuthService {
     // PRIMARY one, so sendVerificationEmail refuses anything else — otherwise proving control of a
     // secondary address would verify an address nobody proved. Same silent success as the
     // unknown-address branch.
+    //
+    // A verified account has nothing to verify. Sending anyway would let anyone who knows an
+    // address fill its inbox, so this answers like the unknown-address branch too.
+    if (alreadyVerified(user)) {
+      await this.addBruteForceDelay()
+      return true
+    }
     let sent = true
     await this.sendWithoutRevealing(async () => {
       sent = await this.sendVerificationEmail(user, normalizedEmail, {
@@ -1063,6 +1085,8 @@ export class AuthService {
     if (!user || !primaryEmail) {
       throw new BadRequestException('No primary email found for this account')
     }
+    // Verified meanwhile, in another tab for one: there is nothing left to send.
+    if (alreadyVerified(user)) return true
 
     // False only if the primary changed between the read above and the mint — a concurrent
     // changeEmail(), which has already mailed the new address its own link.
@@ -1188,11 +1212,8 @@ export class AuthService {
       },
     })
     const storedHash = stored?.emailVerificationCodeHash
-    // A stored confirmation code (see hashAccountConfirmationCode) is not this path's: it is
-    // neither tried nor counted against, so guesses here cannot use it up.
     const usable =
       !!storedHash &&
-      !isAccountConfirmationCodeHash(storedHash) &&
       !!stored.emailVerificationCodeExpires &&
       stored.emailVerificationCodeExpires.getTime() > Date.now() &&
       stored.emailVerificationCodeAttempts < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS
@@ -1595,14 +1616,9 @@ export class AuthService {
     const email = normalizeEmail(primary)
     const code = generateVerificationCode()
     const stored = await this.storeForPrimary(user.id, email, {
-      emailVerificationCodeHash: hashAccountConfirmationCode(
-        this.signingSecret(),
-        user.id,
-        email,
-        code,
-      ),
-      emailVerificationCodeExpires: verificationCodeExpiry(),
-      emailVerificationCodeAttempts: 0,
+      confirmationCodeHash: hashAccountConfirmationCode(this.signingSecret(), user.id, email, code),
+      confirmationCodeExpires: verificationCodeExpiry(),
+      confirmationCodeAttempts: 0,
     })
     if (!stored) {
       throw new BadRequestException('Your email address just changed. Please try again.')
@@ -1633,28 +1649,27 @@ export class AuthService {
    *
    * Wrong codes also count against the account's day, the cap the verification code has
    * (EMAIL_VERIFICATION_CODE_DAILY_WRONG_LIMIT, shared with it): asking for a new code does not
-   * buy a fresh run of guesses. A stored verification code is not this path's and is left alone.
+   * buy a fresh run of guesses. The code has its own columns, so neither code replaces the other.
    */
   private async redeemAccountConfirmationCode(userId: string, code: string): Promise<void> {
     if (await this.dailyWrongCodeCapReached(userId)) return this.refuseVerificationCode()
     const stored = await this.data.user.findUnique({
       where: { id: userId },
       select: {
-        emailVerificationCodeHash: true,
-        emailVerificationCodeExpires: true,
-        emailVerificationCodeAttempts: true,
+        confirmationCodeHash: true,
+        confirmationCodeExpires: true,
+        confirmationCodeAttempts: true,
         emails: { where: { primary: true }, select: { email: true } },
       },
     })
-    const storedHash = stored?.emailVerificationCodeHash
+    const storedHash = stored?.confirmationCodeHash
     const primary = stored?.emails?.[0]?.email
     const usable =
       !!storedHash &&
-      isAccountConfirmationCodeHash(storedHash) &&
       !!primary &&
-      !!stored.emailVerificationCodeExpires &&
-      stored.emailVerificationCodeExpires.getTime() > Date.now() &&
-      stored.emailVerificationCodeAttempts < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS
+      !!stored.confirmationCodeExpires &&
+      stored.confirmationCodeExpires.getTime() > Date.now() &&
+      stored.confirmationCodeAttempts < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS
     if (!usable) return this.refuseVerificationCode()
 
     const given = hashAccountConfirmationCode(
@@ -1664,24 +1679,41 @@ export class AuthService {
       code,
     )
     if (!verificationCodeHashesMatch(storedHash, given)) {
-      await this.recordWrongVerificationCode(userId, storedHash)
+      await this.recordWrongConfirmationCode(userId, storedHash)
       await this.countWrongCodeToday(userId)
       return this.refuseVerificationCode()
     }
     const consumed = await this.data.user.updateMany({
       where: {
         id: userId,
-        emailVerificationCodeHash: storedHash,
-        emailVerificationCodeExpires: { gt: new Date() },
-        emailVerificationCodeAttempts: { lt: EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS },
+        confirmationCodeHash: storedHash,
+        confirmationCodeExpires: { gt: new Date() },
+        confirmationCodeAttempts: { lt: EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS },
       },
       data: {
-        emailVerificationCodeHash: null,
-        emailVerificationCodeExpires: null,
-        emailVerificationCodeAttempts: 0,
+        confirmationCodeHash: null,
+        confirmationCodeExpires: null,
+        confirmationCodeAttempts: 0,
       },
     })
     if (consumed.count === 0) return this.refuseVerificationCode()
+  }
+
+  /** One wrong try against the stored confirmation code, which is thrown away at the limit. */
+  private async recordWrongConfirmationCode(userId: string, storedHash: string): Promise<void> {
+    const counted = await this.data.user.updateMany({
+      where: { id: userId, confirmationCodeHash: storedHash },
+      data: { confirmationCodeAttempts: { increment: 1 } },
+    })
+    if (counted.count === 0) return
+    await this.data.user.updateMany({
+      where: {
+        id: userId,
+        confirmationCodeHash: storedHash,
+        confirmationCodeAttempts: { gte: EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS },
+      },
+      data: { confirmationCodeHash: null, confirmationCodeExpires: null },
+    })
   }
 
   /** Tells the account's address about a security-relevant change. Never fails the change. */
@@ -1773,6 +1805,9 @@ export class AuthService {
           emailVerificationCodeHash: null,
           emailVerificationCodeExpires: null,
           emailVerificationCodeAttempts: 0,
+          confirmationCodeHash: null,
+          confirmationCodeExpires: null,
+          confirmationCodeAttempts: 0,
         },
       })
       if (current.count === 0) {

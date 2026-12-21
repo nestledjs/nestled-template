@@ -11,7 +11,6 @@ import {
 import {
   EMAIL_VERIFICATION_CODE_DAILY_WRONG_LIMIT,
   EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS,
-  isAccountConfirmationCodeHash,
 } from './email-verification-code'
 
 jest.mock('./auth.helper', () => ({
@@ -81,6 +80,9 @@ describe('AuthService sensitive actions', () => {
       emailVerificationCodeHash: null,
       emailVerificationCodeExpires: null,
       emailVerificationCodeAttempts: 0,
+      confirmationCodeHash: null,
+      confirmationCodeExpires: null,
+      confirmationCodeAttempts: 0,
       emails: [{ id: 'email-1', email: 'owner@example.com', primary: true, verified: true }],
     }
     data = {
@@ -606,9 +608,9 @@ describe('AuthService sensitive actions', () => {
         const code = await mailedCode()
 
         expect(code).toMatch(/^\d{6}$/)
-        expect(row['emailVerificationCodeHash']).toEqual(expect.any(String))
-        expect(row['emailVerificationCodeHash']).not.toContain(code)
-        expect(row['emailVerificationCodeExpires'].getTime()).toBeGreaterThan(Date.now())
+        expect(row['confirmationCodeHash']).toEqual(expect.any(String))
+        expect(row['confirmationCodeHash']).not.toContain(code)
+        expect(row['confirmationCodeExpires'].getTime()).toBeGreaterThan(Date.now())
         expect(data.auditLog.create).toHaveBeenCalledWith({
           data: expect.objectContaining({ action: 'ACCOUNT_CONFIRMATION_CODE_SENT' }),
         })
@@ -633,14 +635,14 @@ describe('AuthService sensitive actions', () => {
 
           expect(await outcome(change({ emailCode: wrong(code) }))).toMatch(/code/i)
           expectNothingChanged()
-          expect(row['emailVerificationCodeAttempts']).toBe(1)
+          expect(row['confirmationCodeAttempts']).toBe(1)
         })
 
         it('goes through with the mailed code, which then is spent', async () => {
           const code = await mailedCode()
 
           expect(await outcome(change({ emailCode: code }))).toBe('ok')
-          expect(row['emailVerificationCodeHash']).toBeNull()
+          expect(row['confirmationCodeHash']).toBeNull()
         })
       })
 
@@ -673,7 +675,7 @@ describe('AuthService sensitive actions', () => {
 
       it('refuses an expired code', async () => {
         const code = await mailedCode()
-        row['emailVerificationCodeExpires'] = new Date(Date.now() - 1000)
+        row['confirmationCodeExpires'] = new Date(Date.now() - 1000)
 
         expect(await outcome(changes[2][1]({ emailCode: code }))).toMatch(/code/i)
       })
@@ -713,10 +715,18 @@ describe('AuthService sensitive actions', () => {
         expect(row['emailVerificationCodeAttempts']).toBe(0)
       })
 
-      it('stores the confirmation code marked as one', async () => {
-        await mailedCode()
+      it('keeps the mailed code usable when a verification email is sent, and the reverse', async () => {
+        const { hashVerificationCode } = jest.requireActual('./email-verification-code')
+        const pending = hashVerificationCode('test-secret', 'user-1', 'owner@example.com', '424242')
+        row['emailVerificationCodeHash'] = pending
 
-        expect(isAccountConfirmationCodeHash(row['emailVerificationCodeHash'])).toBe(true)
+        const code = await mailedCode()
+        expect(row['emailVerificationCodeHash']).toBe(pending)
+
+        row['emails'][0].verified = false
+        await service.resendMyVerificationEmail('user-1')
+        expect(row['emailVerificationCodeHash']).not.toBe(pending)
+        expect(await outcome(changes[2][1]({ emailCode: code }))).toBe('ok')
       })
 
       // verifyEmailCode is public: anyone who knows the address can submit guesses to it.
@@ -736,7 +746,7 @@ describe('AuthService sensitive actions', () => {
         'keeps the confirmation code out of reach of %s: guesses neither count against it nor use it',
         async (_form, verify) => {
           const code = await mailedCode()
-          const stored = row['emailVerificationCodeHash']
+          const stored = row['confirmationCodeHash']
 
           for (let index = 0; index < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS; index++) {
             expect(await outcome(verify(wrong(code)))).toMatch(/code/i)
@@ -744,8 +754,8 @@ describe('AuthService sensitive actions', () => {
           // Not even the right digits: a confirmation code verifies no address.
           expect(await outcome(verify(code))).toMatch(/code/i)
 
-          expect(row['emailVerificationCodeHash']).toBe(stored)
-          expect(row['emailVerificationCodeAttempts']).toBe(0)
+          expect(row['confirmationCodeHash']).toBe(stored)
+          expect(row['confirmationCodeAttempts']).toBe(0)
           expect(await outcome(changes[2][1]({ emailCode: code }))).toBe('ok')
         },
       )
@@ -762,7 +772,7 @@ describe('AuthService sensitive actions', () => {
         const second = await mailedCode()
         expect(await outcome(changes[2][1]({ emailCode: second }))).toMatch(/code/i)
         expect(row['twoFactorEnabled']).toBe(true)
-        expect(row['emailVerificationCodeHash']).not.toBeNull()
+        expect(row['confirmationCodeHash']).not.toBeNull()
       })
 
       it('shares the daily wrong-code count with the verification code', async () => {
@@ -781,8 +791,8 @@ describe('AuthService sensitive actions', () => {
         expect(
           await outcome(service.enable2FA('user-1', '000000', {} as any, { emailCode: code })),
         ).toBe('Invalid 2FA code')
-        expect(row['emailVerificationCodeHash']).not.toBeNull()
-        expect(row['emailVerificationCodeAttempts']).toBe(0)
+        expect(row['confirmationCodeHash']).not.toBeNull()
+        expect(row['confirmationCodeAttempts']).toBe(0)
 
         expect(
           await outcome(service.enable2FA('user-1', RIGHT_CODE, {} as any, { emailCode: code })),
@@ -803,7 +813,7 @@ describe('AuthService sensitive actions', () => {
 
         expect(await outcome(service.requestAccountConfirmationCode('user-1'))).toBe('throttled')
         expect(mailer.sendTemplate).not.toHaveBeenCalled()
-        expect(row['emailVerificationCodeHash']).toBeNull()
+        expect(row['confirmationCodeHash']).toBeNull()
       })
 
       it('limits code guesses per account across codes', async () => {
@@ -840,7 +850,7 @@ describe('AuthService sensitive actions', () => {
         'This account confirms changes with its password.',
       )
       expect(mailer.sendTemplate).not.toHaveBeenCalled()
-      expect(row['emailVerificationCodeHash']).toBeNull()
+      expect(row['confirmationCodeHash']).toBeNull()
     })
 
     describe('telling the owner that a way in was added', () => {

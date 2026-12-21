@@ -21,14 +21,13 @@ export function verificationCodeHash(userId: string, email: string, code: string
 
 /**
  * The stored form of the code that confirms a sensitive change on an account with no password
- * (requestAccountConfirmationCode): the same HMAC under its own purpose, tagged as a confirmation
- * code so the address-verification forms leave it alone.
+ * (requestAccountConfirmationCode): the same HMAC under its own purpose, kept in
+ * User.confirmationCode*.
  */
 export function accountConfirmationCodeHash(userId: string, email: string, code: string): string {
-  const hash = createHmac('sha256', apiSecret())
+  return createHmac('sha256', apiSecret())
     .update(`nestled-account-confirmation-code:${userId}:${email}:${code}`)
     .digest('base64url')
-  return `account-confirmation:${hash}`
 }
 
 function base64url(value: object): string {

@@ -1,0 +1,36 @@
+id: 2026-12-20-serve-local-files-after-provider-switch
+title: >-
+  Storage: files stored locally stay readable after a switch to a cloud provider
+priority: normal
+area: api
+type: correctness
+delivery: code-patch
+applyAfter:
+  - 2026-12-20-private-bucket-storage
+
+intent: >
+  apps/api/src/main.ts mounted the local `/uploads` route only while STORAGE_PROVIDER was unset or
+  `local`. After a switch to a cloud provider, files already stored locally (on a persistent volume)
+  became unreachable: their signed links, and the `/api/files/:id` redirect for a public one, ended
+  in 404. Since 2026-12-20-private-bucket-storage every `/uploads` request is access-checked (a public
+  file or a signed link), so the route is now mounted whatever the provider; with no local files it
+  serves nothing.
+
+  StorageFactory also trims STORAGE_PROVIDER before matching it, as validation does, so a direct
+  caller with an unvalidated value reads the same provider.
+
+why: >
+  Switching provider must not cut off the files stored before the switch.
+
+affectedPaths:
+  - apps/api/src/main.ts
+  - libs/api/custom/src/lib/plugins/storage/storage.factory.ts
+  - libs/api/custom/src/lib/plugins/storage/storage.factory.spec.ts
+
+skipIf:
+  - The app never stored files locally in a deployment; the change is still harmless to apply.
+
+verification:
+  - pnpm typecheck
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm build:api

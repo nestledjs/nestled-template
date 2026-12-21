@@ -3,7 +3,8 @@
 Uploads (avatars and any file sent through the storage plugin) go to the provider named by
 `STORAGE_PROVIDER` on the API service. The providers live in
 `libs/api/integrations/src/lib/storage/providers/`. The API refuses to start when the chosen
-provider's required variables are missing.
+provider's required variables are missing. Outside local development the pre-deploy check
+(`pnpm prisma:deploy`) refuses it too, so such a deploy stops before its migrations.
 
 | `STORAGE_PROVIDER` | Required                                                                               | Optional                                                                                                                |
 | ------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |

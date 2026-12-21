@@ -230,19 +230,19 @@ async function bootstrap() {
   // No built-in secret: with API_COOKIE_SECRET empty, cookies are parsed and none can be signed.
   app.use(cookieParser(configService.cookie.secret))
 
-  // Serve uploaded files from local storage (only when no storage provider is configured)
-  const storageProvider = configService.config.get<string>('STORAGE_PROVIDER')
-  if (!storageProvider || storageProvider === 'local') {
-    const uploadsPath = configService.config.get<string>('LOCAL_STORAGE_PATH') || './uploads'
-    // Uploaded bytes never run on the API origin: nosniff, a sandboxed CSP for this route, a
-    // download for everything that is not a plain raster image, and no link out of the directory
-    // (see mountLocalUploads). Only public files and signed links are served.
-    const storage = app.get(StorageService, { strict: false })
-    mountLocalUploads(app, express.static, uploadsPath, (filePath, query) =>
-      storage.mayServeLocalUpload(filePath, query),
-    )
-    Logger.log(`📁 Serving static files from: ${path.resolve(uploadsPath)}`)
-  }
+  // Serve files stored on local storage. Mounted whatever STORAGE_PROVIDER is: after a switch to a
+  // cloud provider, files already stored locally (on a persistent volume) stay readable through
+  // their signed links and /api/files. Only public files and signed links are served, so the route
+  // exposes nothing when no local files exist.
+  const uploadsPath = configService.config.get<string>('LOCAL_STORAGE_PATH') || './uploads'
+  // Uploaded bytes never run on the API origin: nosniff, a sandboxed CSP for this route, a
+  // download for everything that is not a plain raster image, and no link out of the directory
+  // (see mountLocalUploads).
+  const storage = app.get(StorageService, { strict: false })
+  mountLocalUploads(app, express.static, uploadsPath, (filePath, query) =>
+    storage.mayServeLocalUpload(filePath, query),
+  )
+  Logger.log(`📁 Serving stored local files from: ${path.resolve(uploadsPath)}`)
 
   // Configure graphql-upload middleware to handle multipart requests
   app.use('/graphql', graphqlUploadExpress({ maxFileSize: 10000000, maxFiles: 10 }))

@@ -196,7 +196,15 @@ function twoFactorKeyNotices(env: NodeJS.ProcessEnv): string[] {
         'it a value.',
     )
   }
-  if (present(env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY']) !== undefined) {
+  const previous = env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY']
+  if (previous !== undefined && present(previous) === undefined) {
+    notices.push(
+      'TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY is set but blank, so stored 2FA secrets the current key ' +
+        'cannot read are read with the fixed key earlier releases used for a blank ' +
+        'TWO_FACTOR_ENCRYPTION_KEY. It never encrypts. If that key was never blank, or once ' +
+        '`pnpm auth:rotate-two-factor-key` reports none left, remove the variable.',
+    )
+  } else if (previous !== undefined) {
     notices.push(
       'TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY is set: stored 2FA secrets the current key cannot ' +
         'read are read with it, and re-encrypted when their user next signs in. It never ' +
@@ -237,13 +245,13 @@ export function twoFactorEncryptionKey(env: NodeJS.ProcessEnv = process.env): st
 /**
  * Keys that may still decrypt a stored 2FA secret the current key cannot read, and that never
  * encrypt: TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY while a key change is rolled out, and the blank
- * TWO_FACTOR_ENCRYPTION_KEY earlier releases used as a key. Neither is held to the placeholder
- * rule: the previous key is often the very placeholder being replaced.
+ * TWO_FACTOR_ENCRYPTION_KEY earlier releases used as a key. The previous key may be blank too: that
+ * is what an installation with a blank key sets when it changes to a real one. Neither is held to
+ * the placeholder rule: the previous key is often the very placeholder being replaced.
  */
 export function twoFactorPreviousEncryptionKeys(env: NodeJS.ProcessEnv = process.env): string[] {
-  const previous = present(env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY'])
-  const blank = blankTwoFactorKey(env)
-  return [...(previous === undefined ? [] : [previous]), ...(blank === undefined ? [] : [blank])]
+  const keys = [env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY'], blankTwoFactorKey(env)]
+  return [...new Set(keys.filter(key => key !== undefined))]
 }
 
 /** API_COOKIE_SECRET, or undefined when empty: the API then signs no cookie at all. */
