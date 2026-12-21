@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-20
+generatedAt: 2026-12-21
 channels:
-  canary: 2026.12.15
+  canary: 2026.12.16
   stable: 2026.12.14
 releases:
   - id: 2026.08.0
@@ -4590,3 +4590,132 @@ releases:
           - If the app's signed-in pages or a CDN rewrite `/api/files`, do not cache its redirects longer than their max-age.
           - "Do not hand-edit generated files: add the field to the app's own schema.prisma and run `pnpm db-update`. Rename the migration if the app already has a later one."
         patch: patches/2026-12-20-private-bucket-storage.diff
+  - id: 2026.12.16
+    date: 2026-12-21
+    title: Storage corrections, local files after a provider switch, key index, auth code fixes
+    templateCommit: c59e587
+    notes:
+      - id: 2026-12-20-private-bucket-storage-corrections
+        title: "Corrections to private-bucket storage: absolute local keys keep their path, and a deploy without the active provider's credentials stops before it migrates"
+        delivery: code-patch
+        intent: "Released notes are not rewritten, so the corrections to 2026-12-20-private-bucket-storage are here. 1. Migration 20261220140000_canonical_local_file_keys stripped the leading `/` from an absolute LOCAL key. The local provider reads an absolute key as that absolute path, so with LOCAL_STORAGE_PATH=/data/uploads a key `/data/uploads/a.png` became `data/uploads/a.png`, which resolves to `/data/uploads/data/uploads/a.png`: signed links, reads and deletes then miss the file. The migration now leaves keys that start with `/` alone; relative keys are rewritten as before. The migration is corrected in place rather than followed by a repair migration, because a repair cannot tell an absolute key the old version stripped from a relative key that was always relative; only a check on disk can. `prisma migrate deploy` does not compare an applied migration's contents, so a deployed database takes the change without complaint. Copy the template's migration.sql over the app's. A database that already applied the earlier version (deployed, or a developer's): (a) look for keys it changed, and (b) record the new checksum so `prisma migrate dev` does not report the migration as modified and ask to reset the database. (a) Only an installation with LOCAL rows whose key started with `/` is affected. Take the storage root as the API resolves it: LOCAL_STORAGE_PATH made absolute against the API's working directory (`./uploads` becomes `/app/uploads` when the API runs in `/app`). List candidates, `SELECT \"id\", \"providerFileId\" FROM \"StoredFile\" WHERE \"provider\" = 'LOCAL' AND '/' || \"providerFileId\" LIKE '<root>/%'`, with `<root>` the resolved root without its trailing slash. A candidate is a stripped key only when the file exists at `/<key>` and not at `<root>/<key>`; a relative key can pass the LIKE by naming a folder that repeats the root's path, so check every row on disk on the API's machine. Repair only the confirmed rows, by id: `UPDATE \"StoredFile\" SET \"providerFileId\" = '/' || \"providerFileId\" WHERE \"provider\" = 'LOCAL' AND \"id\" IN (<confirmed ids>)`. An installation with no candidates has nothing to repair. (b) Then `UPDATE \"_prisma_migrations\" SET \"checksum\" = 'f7b38e9821c2484d3dfa9fd2a62edb76388c35fb8d1a3dee301a502ad9b74333' WHERE \"migration_name\" = '20261220140000_canonical_local_file_keys'`, the SHA-256 of the corrected file (`shasum -a 256` on it gives the same). Prisma stores the old file's hash, 3919234cd50a3ab3db9c2e8d23bc2ccdb70353d0ffdca92acebe2c98803a86ee; a row with any other value means the app's copy differs from the template's, so hash the app's own corrected file instead. Do not run `prisma migrate reset` for this. 2. The pre-deploy check and startup (libs/api/config/src/lib/storage-config.ts) passed a deployment whose active provider was missing its credentials, so `pnpm prisma:deploy` migrated and the provider then refused to start. Outside local development they now refuse it, naming the missing variables (s3: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET; gcs: GCS_PROJECT_ID, GCS_BUCKET; cloudinary: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET; imagekit: IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT). Keep the list in step with the provider constructors when the app has its own provider."
+        area: api
+        affectedPaths:
+          - docs/storage.md
+          - libs/api/config/src/lib/secrets.spec.ts
+          - libs/api/config/src/lib/storage-config.ts
+          - libs/api/config/src/lib/storage-config.spec.ts
+          - libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
+          - scripts/secrets-preflight.spec.mjs
+        verification:
+          - pnpm typecheck
+          - pnpm exec nx test config --skip-nx-cache
+          - node --test scripts/secrets-preflight.spec.mjs
+        agentHints:
+          - "The app's own callers of a provider's getSignedUrl for Cloudinary should pass the file's mimeType (`{ isPublic, mimeType }`): without it the link is signed for an image, and a PDF or video stored there is not found."
+        applyAfter:
+          - 2026-12-20-private-bucket-storage
+        patch: patches/2026-12-20-private-bucket-storage-corrections.diff
+      - id: 2026-12-20-remove-unused-storage-providers
+        title: "Storage: remove the providers this app does not use, with their packages"
+        delivery: intent-only
+        intent: "There is no patch: which providers go is different in every app. The template keeps all five (local, s3, gcs, cloudinary, imagekit) so a new app can choose. An app that has chosen carries the others as code and packages that only bring dependency alerts and updates. 1. Decide what stays. Read STORAGE_PROVIDER on the API service of every deployed environment. Then ask each of those databases which providers hold files: `SELECT \"provider\", count(*) FROM \"StoredFile\" GROUP BY 1`. Keep the provider in use, every provider that still holds files anyone needs, and `local` for development. Also keep a provider the team is about to move to. 2. For each of the others remove: its service in libs/api/integrations/src/lib/storage/providers and the export in index.ts; its entries in storage.module.ts; its constructor argument and both `case` lines in the app's StorageFactory; its name in STORAGE_PROVIDER_NAMES (libs/api/config/src/lib/storage-config.ts); its block in `.env.example`; and its row in docs/storage.md. Then the tests that name it: its cases in cloud-storage-keys.spec.ts, storage.factory.spec.ts and storage-config.spec.ts (\"allows %s in a deployment\"), and its own spec (s3-storage.service.spec.ts for s3). secrets.spec.ts and scripts/secrets-preflight.spec.mjs use `gcs` as their example of an accepted provider; when gcs goes, use one that stays, and for s3 also set a public API_URL there. When s3 goes, remove its private-bucket check and isPrivateS3Bucket from storage-config.ts, with their specs and AWS_S3_PRIVATE in validation.ts. 3. Remove its packages once nothing else imports them (search the whole repository first, the web app and scripts included): `@google-cloud/storage` for gcs; `cloudinary`, `@cloudinary/react` and `@cloudinary/url-gen` for cloudinary; `imagekit` for imagekit; `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` for s3. Run `pnpm install` and commit the lockfile. 4. Leave the `StorageProvider` enum in schema.prisma alone. Removing a value needs a migration and gains nothing. 5. Once the release is live, the removed providers' variables can be deleted from each environment."
+        area: api
+        affectedPaths:
+          - .env.example
+          - docs/storage.md
+          - libs/api/config/src/lib/secrets.spec.ts
+          - libs/api/config/src/lib/storage-config.ts
+          - libs/api/config/src/lib/storage-config.spec.ts
+          - libs/api/config/src/lib/validation.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.factory.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.factory.spec.ts
+          - libs/api/integrations/src/lib/storage/**
+          - package.json
+          - pnpm-lock.yaml
+          - scripts/secrets-preflight.spec.mjs
+        review: Decide which storage providers this app uses (STORAGE_PROVIDER in every deployed environment, plus any provider still holding files stored earlier) and remove the others with their packages, as the intent describes. Nothing changes in the template.
+        verification:
+          - pnpm install --frozen-lockfile
+          - pnpm typecheck
+          - pnpm exec nx test config --skip-nx-cache
+          - pnpm exec nx test integrations --skip-nx-cache
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - node --test scripts/secrets-preflight.spec.mjs
+          - "pnpm build:api"
+        skipIf:
+          - The app already carries only the providers it uses.
+          - The app has no template storage plugin. Record `not-applicable`.
+        agentHints:
+          - After the removal an old row of a removed provider falls back to the configured provider with a warning in the log, and its file cannot be opened. That is why step 1 counts rows first.
+          - An app may use one of these SDKs outside the storage plugin (image transformations, an import script, a backup job). Keep the package then, and remove only the storage provider.
+        applyAfter:
+          - 2026-12-20-private-bucket-storage
+          - 2026-12-20-private-bucket-storage-corrections
+      - id: 2026-12-20-separate-confirmation-code-and-blank-2fa-key
+        title: "Auth: a verification email no longer cancels a pending confirmation code, and a blank previous 2FA key works"
+        delivery: code-patch
+        intent: "Two defects in the auth plugin. (a) The code that confirms a sensitive change on an account with no password, and the code that verifies an email address, were stored in the same columns, so minting one cancelled the other. The public resend form also mailed accounts that were already verified, so anyone who knew the address of an account without a password could keep cancelling its confirmation code and filling its inbox. (b) An installation that had run with a blank TWO_FACTOR_ENCRYPTION_KEY and followed the key-change procedure (set TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY to the old, blank value) locked its 2FA users out: the blank previous key was dropped without a word. 1. Schema. Three columns on User, each `/// @graphqlOmit`: confirmationCodeHash, confirmationCodeExpires and confirmationCodeAttempts, with migration 20261220130000_confirmation_code_columns. Additive. A confirmation code that is pending during the deploy has to be requested again (it lives 15 minutes). 2. libs/api/custom/src/lib/plugins/auth/auth.service.ts. requestAccountConfirmationCode and redeemAccountConfirmationCode use those columns, with their own recordWrongConfirmationCode. changeEmail and claimUnprovenAccount clear them. The daily cap on wrong codes is still shared between the two codes. The tag on the stored hash and isAccountConfirmationCodeHash are gone: the column now says which code it is. 3. resendVerificationEmail and resendMyVerificationEmail send nothing, and answer true as before, when the account is already verified: primary address verified, emailValidated, and accountVerifiedAt set. An account where those disagree is still mailed. 4. libs/api/config/src/lib/secrets.ts. A TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY that is set but blank is kept as a key that only decrypts, with its own startup notice. Nothing is ever encrypted with a blank key. `.env.example` and the header of scripts/rotate-two-factor-key.ts say when to set it."
+        area: api
+        affectedPaths:
+          - .env.example
+          - apps/api-e2e/src/auth/account-confirmation.spec.ts
+          - apps/api-e2e/src/auth/provider-sign-in-existing-account.spec.ts
+          - apps/api-e2e/src/support/verification.ts
+          - libs/api/config/src/lib/secrets.ts
+          - libs/api/config/src/lib/secrets.spec.ts
+          - libs/api/custom/src/lib/plugins/auth/**
+          - libs/api/prisma/src/lib/migrations/20261220130000_confirmation_code_columns/migration.sql
+          - libs/api/prisma/src/lib/schemas/schema.prisma
+          - scripts/rotate-two-factor-key.ts
+        verification:
+          - pnpm typecheck
+          - pnpm exec nx test config --skip-nx-cache
+          - pnpm exec nx test api-custom --skip-nx-cache
+        skipIf:
+          - "The app has no requestAccountConfirmationCode (it did not take 2026-12-09-auth-2fa-limits-oauth-proof-and-reauth): apply that note first."
+        agentHints:
+          - Search the app's own code and specs for isAccountConfirmationCodeHash and for anything that writes or clears emailVerificationCodeHash. Code that invalidates every pending code of an account must clear the confirmationCode columns too.
+          - An app whose own flow calls resendVerificationEmail for verified accounts now sends nothing there.
+          - An app that has set TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY to nothing by accident only gets a startup notice; remove the variable.
+        applyAfter:
+          - 2026-12-20-private-bucket-storage
+          - 2026-12-20-private-bucket-storage-corrections
+          - 2026-12-20-remove-unused-storage-providers
+        patch: patches/2026-12-20-separate-confirmation-code-and-blank-2fa-key.diff
+      - id: 2026-12-20-serve-local-files-after-provider-switch
+        title: "Storage: files stored locally stay readable after a switch to a cloud provider"
+        delivery: code-patch
+        intent: "apps/api/src/main.ts mounted the local `/uploads` route only while STORAGE_PROVIDER was unset or `local`. After a switch to a cloud provider, files already stored locally (on a persistent volume) became unreachable: their signed links, and the `/api/files/:id` redirect for a public one, ended in 404. Since 2026-12-20-private-bucket-storage every `/uploads` request is access-checked (a public file or a signed link), so the route is now mounted whatever the provider; with no local files it serves nothing. StorageFactory also trims STORAGE_PROVIDER before matching it, as validation does, so a direct caller with an unvalidated value reads the same provider."
+        area: api
+        affectedPaths:
+          - apps/api/src/main.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.factory.ts
+          - libs/api/custom/src/lib/plugins/storage/storage.factory.spec.ts
+        verification:
+          - pnpm typecheck
+          - pnpm exec nx test api-custom --skip-nx-cache
+          - "pnpm build:api"
+        skipIf:
+          - The app never stored files locally in a deployment; the change is still harmless to apply.
+        applyAfter:
+          - 2026-12-20-private-bucket-storage
+          - 2026-12-20-remove-unused-storage-providers
+        patch: patches/2026-12-20-serve-local-files-after-provider-switch.diff
+      - id: 2026-12-20-stored-file-provider-key-index
+        title: "Storage: index StoredFile by provider and key, for the local /uploads access check"
+        delivery: code-patch
+        intent: Since 2026-12-20-private-bucket-storage, every unsigned request to the local `/uploads` route looks the file up by `provider` and `providerFileId` (StorageService.mayServeLocalUpload). StoredFile had an index on `provider` alone, so on an installation that keeps uploads on a persistent volume that lookup scans every local file row. In schema.prisma, StoredFile's `@@index([provider])` becomes `@@index([provider, providerFileId])`, which also serves the queries the old index did. Migration 20261220150000_stored_file_provider_key_index drops `StoredFile_provider_idx` (IF EXISTS) and creates `StoredFile_provider_providerFileId_idx`. Rename the migration if the app already has a later one. On a very large table, create the index CONCURRENTLY by hand before deploying instead; the migration then only drops the old one if you change its CREATE to `CREATE INDEX IF NOT EXISTS`.
+        area: api
+        affectedPaths:
+          - libs/api/prisma/src/lib/schemas/schema.prisma
+          - libs/api/prisma/src/lib/migrations/20261220150000_stored_file_provider_key_index/migration.sql
+        verification:
+          - pnpm db-update
+          - pnpm typecheck
+        skipIf:
+          - The app has no StoredFile model, or already indexes (provider, providerFileId).
+        applyAfter:
+          - 2026-12-20-private-bucket-storage
+          - 2026-12-20-separate-confirmation-code-and-blank-2fa-key
+        patch: patches/2026-12-20-stored-file-provider-key-index.diff

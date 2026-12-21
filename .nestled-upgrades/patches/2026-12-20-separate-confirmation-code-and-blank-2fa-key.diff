@@ -1,0 +1,725 @@
+diff --git a/.env.example b/.env.example
+index 11cac33..532d679 100644
+--- a/.env.example
++++ b/.env.example
+@@ -149,6 +149,8 @@ TWO_FACTOR_WINDOW=2
+ # reads secrets stored under the old key (it never encrypts with it) and re-encrypts each one
+ # when its user next signs in. Run `pnpm auth:rotate-two-factor-key` (see its header) to move
+ # the rest, then remove the previous key. Without it those users cannot sign in.
++# An installation that ran with a blank TWO_FACTOR_ENCRYPTION_KEY sets the previous key to blank.
++# Everyone else leaves that line commented out.
+ # TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY=
+ # TWO_FACTOR_ENCRYPTION_KEY=
+ 
+diff --git a/apps/api-e2e/src/auth/account-confirmation.spec.ts b/apps/api-e2e/src/auth/account-confirmation.spec.ts
+index 3cf82d9..a53d042 100644
+--- a/apps/api-e2e/src/auth/account-confirmation.spec.ts
++++ b/apps/api-e2e/src/auth/account-confirmation.spec.ts
+@@ -174,9 +174,9 @@ describe('Mutations that would let a borrowed session keep the account', () => {
+ 
+     // The mail is mocked, so the spec plants a code it knows in place of the one sent.
+     sql(
+-      `UPDATE "User" SET "emailVerificationCodeHash" = :'hash',
+-         "emailVerificationCodeExpires" = now() + interval '10 minutes',
+-         "emailVerificationCodeAttempts" = 0 WHERE id = :'userId'`,
++      `UPDATE "User" SET "confirmationCodeHash" = :'hash',
++         "confirmationCodeExpires" = now() + interval '10 minutes',
++         "confirmationCodeAttempts" = 0 WHERE id = :'userId'`,
+       {
+         userId: user.id,
+         hash: accountConfirmationCodeHash(user.id, user.email.toLowerCase(), '482913'),
+@@ -196,9 +196,9 @@ describe('Mutations that would let a borrowed session keep the account', () => {
+     sql(`UPDATE "User" SET password = NULL WHERE id = :'userId'`, { userId: user.id })
+     const stored = accountConfirmationCodeHash(user.id, user.email.toLowerCase(), '482913')
+     sql(
+-      `UPDATE "User" SET "emailVerificationCodeHash" = :'hash',
+-         "emailVerificationCodeExpires" = now() + interval '10 minutes',
+-         "emailVerificationCodeAttempts" = 0 WHERE id = :'userId'`,
++      `UPDATE "User" SET "confirmationCodeHash" = :'hash',
++         "confirmationCodeExpires" = now() + interval '10 minutes',
++         "confirmationCodeAttempts" = 0 WHERE id = :'userId'`,
+       { userId: user.id, hash: stored },
+     )
+ 
+@@ -213,7 +213,7 @@ describe('Mutations that would let a borrowed session keep the account', () => {
+ 
+     expect(
+       count(
+-        `SELECT "emailVerificationCodeHash" || '|' || "emailVerificationCodeAttempts" FROM "User" WHERE id = :'userId'`,
++        `SELECT "confirmationCodeHash" || '|' || "confirmationCodeAttempts" FROM "User" WHERE id = :'userId'`,
+         user.id,
+       ),
+     ).toBe(`${stored}|0`)
+@@ -221,6 +221,37 @@ describe('Mutations that would let a borrowed session keep the account', () => {
+     expect((await generateApiToken({ emailCode: '482913' })).data.errors).toBeUndefined()
+   })
+ 
++  it('keep their confirmation code when a stranger asks for a verification email', async () => {
++    const { user } = await account()
++    // An unverified primary, as after an email change, so the resend really does store a new code.
++    sql(`UPDATE "User" SET password = NULL, "emailValidated" = false WHERE id = :'userId'`, {
++      userId: user.id,
++    })
++    sql(`UPDATE "Email" SET verified = false WHERE "userId" = :'userId'`, { userId: user.id })
++    sql(
++      `UPDATE "User" SET "confirmationCodeHash" = :'hash',
++         "confirmationCodeExpires" = now() + interval '10 minutes',
++         "confirmationCodeAttempts" = 0 WHERE id = :'userId'`,
++      {
++        userId: user.id,
++        hash: accountConfirmationCodeHash(user.id, user.email.toLowerCase(), '482913'),
++      },
++    )
++    const verificationCode = () =>
++      count(`SELECT "emailVerificationCodeHash" FROM "User" WHERE id = :'userId'`, user.id)
++    const before = verificationCode()
++
++    const resend = await TestHelpers.graphql(
++      `mutation($email: String!) { resendVerificationEmail(email: $email) }`,
++      { email: user.email },
++    )
++    expect(resend.data.errors).toBeUndefined()
++    expect(verificationCode()).not.toBe(before)
++
++    const { generateApiToken } = attempts(user, organizationOf(user.id))
++    expect((await generateApiToken({ emailCode: '482913' })).data.errors).toBeUndefined()
++  })
++
+   it('are refused outright for a request authenticated with an API token, the right password included', async () => {
+     const { user, password } = await account()
+     const confirmation = { currentPassword: password }
+diff --git a/apps/api-e2e/src/auth/provider-sign-in-existing-account.spec.ts b/apps/api-e2e/src/auth/provider-sign-in-existing-account.spec.ts
+index b7e503a..158cca1 100644
+--- a/apps/api-e2e/src/auth/provider-sign-in-existing-account.spec.ts
++++ b/apps/api-e2e/src/auth/provider-sign-in-existing-account.spec.ts
+@@ -413,9 +413,9 @@ describe('An account with no password (it signs in through a provider)', () => {
+ 
+   function plantConfirmationCode(user: TestUser, code: string) {
+     sql(
+-      `UPDATE "User" SET "emailVerificationCodeHash" = :'hash',
+-         "emailVerificationCodeExpires" = now() + interval '10 minutes',
+-         "emailVerificationCodeAttempts" = 0 WHERE id = :'userId'`,
++      `UPDATE "User" SET "confirmationCodeHash" = :'hash',
++         "confirmationCodeExpires" = now() + interval '10 minutes',
++         "confirmationCodeAttempts" = 0 WHERE id = :'userId'`,
+       {
+         userId: user.id,
+         hash: accountConfirmationCodeHash(user.id, user.email.toLowerCase(), code),
+@@ -477,10 +477,7 @@ describe('An account with no password (it signs in through a provider)', () => {
+     expect(requested.data.errors).toBeUndefined()
+     expect(requested.data.data.requestAccountConfirmationCode).toBe(true)
+     expect(
+-      row(
+-        `SELECT "emailVerificationCodeHash" IS NOT NULL FROM "User" WHERE id = :'userId'`,
+-        user.id,
+-      ),
++      row(`SELECT "confirmationCodeHash" IS NOT NULL FROM "User" WHERE id = :'userId'`, user.id),
+     ).toBe('t')
+ 
+     // The mail is mocked, so the spec plants a code it knows in place of the one sent.
+@@ -494,7 +491,7 @@ describe('An account with no password (it signs in through a provider)', () => {
+     expect(primary()).toBe(newEmail)
+     // Single use.
+     expect(
+-      row(`SELECT "emailVerificationCodeHash" IS NULL FROM "User" WHERE id = :'userId'`, user.id),
++      row(`SELECT "confirmationCodeHash" IS NULL FROM "User" WHERE id = :'userId'`, user.id),
+     ).toBe('t')
+   })
+ })
+diff --git a/apps/api-e2e/src/support/verification.ts b/apps/api-e2e/src/support/verification.ts
+index e136356..3e8a182 100644
+--- a/apps/api-e2e/src/support/verification.ts
++++ b/apps/api-e2e/src/support/verification.ts
+@@ -21,14 +21,13 @@ export function verificationCodeHash(userId: string, email: string, code: string
+ 
+ /**
+  * The stored form of the code that confirms a sensitive change on an account with no password
+- * (requestAccountConfirmationCode): the same HMAC under its own purpose, tagged as a confirmation
+- * code so the address-verification forms leave it alone.
++ * (requestAccountConfirmationCode): the same HMAC under its own purpose, kept in
++ * User.confirmationCode*.
+  */
+ export function accountConfirmationCodeHash(userId: string, email: string, code: string): string {
+-  const hash = createHmac('sha256', apiSecret())
++  return createHmac('sha256', apiSecret())
+     .update(`nestled-account-confirmation-code:${userId}:${email}:${code}`)
+     .digest('base64url')
+-  return `account-confirmation:${hash}`
+ }
+ 
+ function base64url(value: object): string {
+diff --git a/libs/api/config/src/lib/secrets.spec.ts b/libs/api/config/src/lib/secrets.spec.ts
+index e386c42..4e4e51e 100644
+--- a/libs/api/config/src/lib/secrets.spec.ts
++++ b/libs/api/config/src/lib/secrets.spec.ts
+@@ -231,6 +231,21 @@ describe('secretsReport', () => {
+     ])
+     expect(report.warnings.join(' ')).not.toContain('change-this')
+   })
++
++  it('says what a blank TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY does', () => {
++    const report = secretsReport(
++      production({
++        JWT_SECRET: REAL,
++        TWO_FACTOR_ENCRYPTION_KEY: OTHER,
++        TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: '',
++      }),
++    )
++
++    expect(report.errors).toEqual([])
++    expect(report.warnings).toEqual([
++      expect.stringContaining('TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY is set but blank'),
++    ])
++  })
+ })
+ 
+ describe('applyDevelopmentSecretDefaults', () => {
+@@ -347,9 +362,19 @@ describe('the secrets configuration() hands out', () => {
+         TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: 'older',
+       }),
+     ).toEqual(['older', ' '])
+-    expect(twoFactorPreviousEncryptionKeys({ TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: '  ' })).toEqual(
+-      [],
+-    )
++    expect(twoFactorPreviousEncryptionKeys({})).toEqual([])
++    // A key that was blank is the old key when a real one replaces it.
++    for (const blank of ['', '  ']) {
++      const env = { TWO_FACTOR_ENCRYPTION_KEY: OTHER, TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: blank }
++      expect(twoFactorPreviousEncryptionKeys(env)).toEqual([blank])
++      expect(twoFactorEncryptionKey(env)).toBe(OTHER)
++    }
++    expect(
++      twoFactorPreviousEncryptionKeys({
++        TWO_FACTOR_ENCRYPTION_KEY: '',
++        TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY: '',
++      }),
++    ).toEqual([''])
+ 
+     process.env['TWO_FACTOR_ENCRYPTION_KEY'] = OTHER
+     process.env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY'] = 'older'
+diff --git a/libs/api/config/src/lib/secrets.ts b/libs/api/config/src/lib/secrets.ts
+index afa211f..a41ded3 100644
+--- a/libs/api/config/src/lib/secrets.ts
++++ b/libs/api/config/src/lib/secrets.ts
+@@ -196,7 +196,15 @@ function twoFactorKeyNotices(env: NodeJS.ProcessEnv): string[] {
+         'it a value.',
+     )
+   }
+-  if (present(env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY']) !== undefined) {
++  const previous = env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY']
++  if (previous !== undefined && present(previous) === undefined) {
++    notices.push(
++      'TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY is set but blank, so stored 2FA secrets the current key ' +
++        'cannot read are read with the fixed key earlier releases used for a blank ' +
++        'TWO_FACTOR_ENCRYPTION_KEY. It never encrypts. If that key was never blank, or once ' +
++        '`pnpm auth:rotate-two-factor-key` reports none left, remove the variable.',
++    )
++  } else if (previous !== undefined) {
+     notices.push(
+       'TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY is set: stored 2FA secrets the current key cannot ' +
+         'read are read with it, and re-encrypted when their user next signs in. It never ' +
+@@ -237,13 +245,13 @@ export function twoFactorEncryptionKey(env: NodeJS.ProcessEnv = process.env): st
+ /**
+  * Keys that may still decrypt a stored 2FA secret the current key cannot read, and that never
+  * encrypt: TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY while a key change is rolled out, and the blank
+- * TWO_FACTOR_ENCRYPTION_KEY earlier releases used as a key. Neither is held to the placeholder
+- * rule: the previous key is often the very placeholder being replaced.
++ * TWO_FACTOR_ENCRYPTION_KEY earlier releases used as a key. The previous key may be blank too: that
++ * is what an installation with a blank key sets when it changes to a real one. Neither is held to
++ * the placeholder rule: the previous key is often the very placeholder being replaced.
+  */
+ export function twoFactorPreviousEncryptionKeys(env: NodeJS.ProcessEnv = process.env): string[] {
+-  const previous = present(env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY'])
+-  const blank = blankTwoFactorKey(env)
+-  return [...(previous === undefined ? [] : [previous]), ...(blank === undefined ? [] : [blank])]
++  const keys = [env['TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY'], blankTwoFactorKey(env)]
++  return [...new Set(keys.filter(key => key !== undefined))]
+ }
+ 
+ /** API_COOKIE_SECRET, or undefined when empty: the API then signs no cookie at all. */
+diff --git a/libs/api/custom/src/lib/plugins/auth/auth-sensitive-actions.spec.ts b/libs/api/custom/src/lib/plugins/auth/auth-sensitive-actions.spec.ts
+index 1abad7b..75c520c 100644
+--- a/libs/api/custom/src/lib/plugins/auth/auth-sensitive-actions.spec.ts
++++ b/libs/api/custom/src/lib/plugins/auth/auth-sensitive-actions.spec.ts
+@@ -11,7 +11,6 @@ import {
+ import {
+   EMAIL_VERIFICATION_CODE_DAILY_WRONG_LIMIT,
+   EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS,
+-  isAccountConfirmationCodeHash,
+ } from './email-verification-code'
+ 
+ jest.mock('./auth.helper', () => ({
+@@ -81,6 +80,9 @@ describe('AuthService sensitive actions', () => {
+       emailVerificationCodeHash: null,
+       emailVerificationCodeExpires: null,
+       emailVerificationCodeAttempts: 0,
++      confirmationCodeHash: null,
++      confirmationCodeExpires: null,
++      confirmationCodeAttempts: 0,
+       emails: [{ id: 'email-1', email: 'owner@example.com', primary: true, verified: true }],
+     }
+     data = {
+@@ -606,9 +608,9 @@ describe('AuthService sensitive actions', () => {
+         const code = await mailedCode()
+ 
+         expect(code).toMatch(/^\d{6}$/)
+-        expect(row['emailVerificationCodeHash']).toEqual(expect.any(String))
+-        expect(row['emailVerificationCodeHash']).not.toContain(code)
+-        expect(row['emailVerificationCodeExpires'].getTime()).toBeGreaterThan(Date.now())
++        expect(row['confirmationCodeHash']).toEqual(expect.any(String))
++        expect(row['confirmationCodeHash']).not.toContain(code)
++        expect(row['confirmationCodeExpires'].getTime()).toBeGreaterThan(Date.now())
+         expect(data.auditLog.create).toHaveBeenCalledWith({
+           data: expect.objectContaining({ action: 'ACCOUNT_CONFIRMATION_CODE_SENT' }),
+         })
+@@ -633,14 +635,14 @@ describe('AuthService sensitive actions', () => {
+ 
+           expect(await outcome(change({ emailCode: wrong(code) }))).toMatch(/code/i)
+           expectNothingChanged()
+-          expect(row['emailVerificationCodeAttempts']).toBe(1)
++          expect(row['confirmationCodeAttempts']).toBe(1)
+         })
+ 
+         it('goes through with the mailed code, which then is spent', async () => {
+           const code = await mailedCode()
+ 
+           expect(await outcome(change({ emailCode: code }))).toBe('ok')
+-          expect(row['emailVerificationCodeHash']).toBeNull()
++          expect(row['confirmationCodeHash']).toBeNull()
+         })
+       })
+ 
+@@ -673,7 +675,7 @@ describe('AuthService sensitive actions', () => {
+ 
+       it('refuses an expired code', async () => {
+         const code = await mailedCode()
+-        row['emailVerificationCodeExpires'] = new Date(Date.now() - 1000)
++        row['confirmationCodeExpires'] = new Date(Date.now() - 1000)
+ 
+         expect(await outcome(changes[2][1]({ emailCode: code }))).toMatch(/code/i)
+       })
+@@ -713,10 +715,18 @@ describe('AuthService sensitive actions', () => {
+         expect(row['emailVerificationCodeAttempts']).toBe(0)
+       })
+ 
+-      it('stores the confirmation code marked as one', async () => {
+-        await mailedCode()
++      it('keeps the mailed code usable when a verification email is sent, and the reverse', async () => {
++        const { hashVerificationCode } = jest.requireActual('./email-verification-code')
++        const pending = hashVerificationCode('test-secret', 'user-1', 'owner@example.com', '424242')
++        row['emailVerificationCodeHash'] = pending
++
++        const code = await mailedCode()
++        expect(row['emailVerificationCodeHash']).toBe(pending)
+ 
+-        expect(isAccountConfirmationCodeHash(row['emailVerificationCodeHash'])).toBe(true)
++        row['emails'][0].verified = false
++        await service.resendMyVerificationEmail('user-1')
++        expect(row['emailVerificationCodeHash']).not.toBe(pending)
++        expect(await outcome(changes[2][1]({ emailCode: code }))).toBe('ok')
+       })
+ 
+       // verifyEmailCode is public: anyone who knows the address can submit guesses to it.
+@@ -736,7 +746,7 @@ describe('AuthService sensitive actions', () => {
+         'keeps the confirmation code out of reach of %s: guesses neither count against it nor use it',
+         async (_form, verify) => {
+           const code = await mailedCode()
+-          const stored = row['emailVerificationCodeHash']
++          const stored = row['confirmationCodeHash']
+ 
+           for (let index = 0; index < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS; index++) {
+             expect(await outcome(verify(wrong(code)))).toMatch(/code/i)
+@@ -744,8 +754,8 @@ describe('AuthService sensitive actions', () => {
+           // Not even the right digits: a confirmation code verifies no address.
+           expect(await outcome(verify(code))).toMatch(/code/i)
+ 
+-          expect(row['emailVerificationCodeHash']).toBe(stored)
+-          expect(row['emailVerificationCodeAttempts']).toBe(0)
++          expect(row['confirmationCodeHash']).toBe(stored)
++          expect(row['confirmationCodeAttempts']).toBe(0)
+           expect(await outcome(changes[2][1]({ emailCode: code }))).toBe('ok')
+         },
+       )
+@@ -762,7 +772,7 @@ describe('AuthService sensitive actions', () => {
+         const second = await mailedCode()
+         expect(await outcome(changes[2][1]({ emailCode: second }))).toMatch(/code/i)
+         expect(row['twoFactorEnabled']).toBe(true)
+-        expect(row['emailVerificationCodeHash']).not.toBeNull()
++        expect(row['confirmationCodeHash']).not.toBeNull()
+       })
+ 
+       it('shares the daily wrong-code count with the verification code', async () => {
+@@ -781,8 +791,8 @@ describe('AuthService sensitive actions', () => {
+         expect(
+           await outcome(service.enable2FA('user-1', '000000', {} as any, { emailCode: code })),
+         ).toBe('Invalid 2FA code')
+-        expect(row['emailVerificationCodeHash']).not.toBeNull()
+-        expect(row['emailVerificationCodeAttempts']).toBe(0)
++        expect(row['confirmationCodeHash']).not.toBeNull()
++        expect(row['confirmationCodeAttempts']).toBe(0)
+ 
+         expect(
+           await outcome(service.enable2FA('user-1', RIGHT_CODE, {} as any, { emailCode: code })),
+@@ -803,7 +813,7 @@ describe('AuthService sensitive actions', () => {
+ 
+         expect(await outcome(service.requestAccountConfirmationCode('user-1'))).toBe('throttled')
+         expect(mailer.sendTemplate).not.toHaveBeenCalled()
+-        expect(row['emailVerificationCodeHash']).toBeNull()
++        expect(row['confirmationCodeHash']).toBeNull()
+       })
+ 
+       it('limits code guesses per account across codes', async () => {
+@@ -840,7 +850,7 @@ describe('AuthService sensitive actions', () => {
+         'This account confirms changes with its password.',
+       )
+       expect(mailer.sendTemplate).not.toHaveBeenCalled()
+-      expect(row['emailVerificationCodeHash']).toBeNull()
++      expect(row['confirmationCodeHash']).toBeNull()
+     })
+ 
+     describe('telling the owner that a way in was added', () => {
+diff --git a/libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts b/libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+index 2455ecf..641ecd5 100644
+--- a/libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/auth/auth.service.spec.ts
+@@ -1187,20 +1187,36 @@ describe('AuthService', () => {
+         }),
+       )
+     })
+-    it('should resend verification email even for verified users', async () => {
+-      const email = 'test@example.com'
+-      const mockUser = {
+-        id: 'user-123',
+-        firstName: 'Test',
+-        emails: [{ email, primary: true, verified: true }],
++    it.each([
++      ['the public resend', () => service.resendVerificationEmail('ada@example.com')],
++      ['the signed-in resend', () => service.resendMyVerificationEmail('user-1')],
++    ])('%s sends nothing to a verified account, and answers the same', async (_name, resend) => {
++      const verified = {
++        id: 'user-1',
++        emailValidated: true,
++        accountVerifiedAt: new Date(),
++        emails: [{ email: 'ada@example.com', primary: true, verified: true }],
+       }
+-      ;(require('./auth.helper').generateToken as jest.Mock).mockReturnValue('new-token')
+-      ;(require('./auth.helper').generateExpireDate as jest.Mock).mockReturnValue(new Date())
+-      mockData.user.findFirst.mockResolvedValue(mockUser as any)
+-      mockData.email.findFirst.mockResolvedValue(mockUser.emails[0] as any)
+-      mockData.user.update.mockResolvedValue(mockUser as any)
+-      const result = await service.resendVerificationEmail(email)
+-      expect(result).toBe(true)
++      mockData.user.findFirst.mockResolvedValue(verified as any)
++      mockData.user.findUnique.mockResolvedValue(verified as any)
++      mockData.user.update.mockClear()
++
++      await expect(resend()).resolves.toBe(true)
++      expect(mockData.user.update).not.toHaveBeenCalled()
++      expect(mockEmailService.sendTemplate).not.toHaveBeenCalled()
++    })
++    it('still mails an account whose verification flags disagree', async () => {
++      const user = {
++        id: 'user-1',
++        emailValidated: true,
++        accountVerifiedAt: null,
++        emails: [{ email: 'ada@example.com', primary: true, verified: true }],
++      }
++      mockData.user.findFirst.mockResolvedValue(user as any)
++      mockData.email.findFirst.mockResolvedValue(user.emails[0] as any)
++      mockData.user.update.mockResolvedValue(user as any)
++
++      await service.resendVerificationEmail('ada@example.com')
+       expect(mockEmailService.sendTemplate).toHaveBeenCalled()
+     })
+     it('reports success for an unknown address without sending anything', async () => {
+diff --git a/libs/api/custom/src/lib/plugins/auth/auth.service.ts b/libs/api/custom/src/lib/plugins/auth/auth.service.ts
+index 110ccdf..c977a0f 100644
+--- a/libs/api/custom/src/lib/plugins/auth/auth.service.ts
++++ b/libs/api/custom/src/lib/plugins/auth/auth.service.ts
+@@ -89,7 +89,6 @@ import {
+   generateVerificationCode,
+   hashAccountConfirmationCode,
+   hashVerificationCode,
+-  isAccountConfirmationCodeHash,
+   normalizeVerificationCode,
+   verificationCodeExpiry,
+   verificationCodeHashesMatch,
+@@ -151,6 +150,22 @@ const EMAIL_VERIFIED_FIELDS = {
+   keepAccountTokenId: null,
+ } satisfies Prisma.UserUpdateManyMutationInput
+ 
++/**
++ * Whether nothing about the account is waiting for verification: its primary address is verified,
++ * and both flags on the account agree. An account where they disagree can still ask for the email.
++ */
++function alreadyVerified(user: {
++  emailValidated?: boolean | null
++  accountVerifiedAt?: Date | null
++  emails?: { primary?: boolean | null; verified?: boolean | null }[] | null
++}): boolean {
++  return (
++    user.emailValidated === true &&
++    !!user.accountVerifiedAt &&
++    user.emails?.find(entry => entry.primary)?.verified === true
++  )
++}
++
+ type VerificationMethod = 'link' | 'code' | 'keep-link'
+ 
+ /**
+@@ -1032,6 +1047,13 @@ export class AuthService {
+     // PRIMARY one, so sendVerificationEmail refuses anything else — otherwise proving control of a
+     // secondary address would verify an address nobody proved. Same silent success as the
+     // unknown-address branch.
++    //
++    // A verified account has nothing to verify. Sending anyway would let anyone who knows an
++    // address fill its inbox, so this answers like the unknown-address branch too.
++    if (alreadyVerified(user)) {
++      await this.addBruteForceDelay()
++      return true
++    }
+     let sent = true
+     await this.sendWithoutRevealing(async () => {
+       sent = await this.sendVerificationEmail(user, normalizedEmail, {
+@@ -1063,6 +1085,8 @@ export class AuthService {
+     if (!user || !primaryEmail) {
+       throw new BadRequestException('No primary email found for this account')
+     }
++    // Verified meanwhile, in another tab for one: there is nothing left to send.
++    if (alreadyVerified(user)) return true
+ 
+     // False only if the primary changed between the read above and the mint — a concurrent
+     // changeEmail(), which has already mailed the new address its own link.
+@@ -1188,11 +1212,8 @@ export class AuthService {
+       },
+     })
+     const storedHash = stored?.emailVerificationCodeHash
+-    // A stored confirmation code (see hashAccountConfirmationCode) is not this path's: it is
+-    // neither tried nor counted against, so guesses here cannot use it up.
+     const usable =
+       !!storedHash &&
+-      !isAccountConfirmationCodeHash(storedHash) &&
+       !!stored.emailVerificationCodeExpires &&
+       stored.emailVerificationCodeExpires.getTime() > Date.now() &&
+       stored.emailVerificationCodeAttempts < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS
+@@ -1595,14 +1616,9 @@ export class AuthService {
+     const email = normalizeEmail(primary)
+     const code = generateVerificationCode()
+     const stored = await this.storeForPrimary(user.id, email, {
+-      emailVerificationCodeHash: hashAccountConfirmationCode(
+-        this.signingSecret(),
+-        user.id,
+-        email,
+-        code,
+-      ),
+-      emailVerificationCodeExpires: verificationCodeExpiry(),
+-      emailVerificationCodeAttempts: 0,
++      confirmationCodeHash: hashAccountConfirmationCode(this.signingSecret(), user.id, email, code),
++      confirmationCodeExpires: verificationCodeExpiry(),
++      confirmationCodeAttempts: 0,
+     })
+     if (!stored) {
+       throw new BadRequestException('Your email address just changed. Please try again.')
+@@ -1633,28 +1649,27 @@ export class AuthService {
+    *
+    * Wrong codes also count against the account's day, the cap the verification code has
+    * (EMAIL_VERIFICATION_CODE_DAILY_WRONG_LIMIT, shared with it): asking for a new code does not
+-   * buy a fresh run of guesses. A stored verification code is not this path's and is left alone.
++   * buy a fresh run of guesses. The code has its own columns, so neither code replaces the other.
+    */
+   private async redeemAccountConfirmationCode(userId: string, code: string): Promise<void> {
+     if (await this.dailyWrongCodeCapReached(userId)) return this.refuseVerificationCode()
+     const stored = await this.data.user.findUnique({
+       where: { id: userId },
+       select: {
+-        emailVerificationCodeHash: true,
+-        emailVerificationCodeExpires: true,
+-        emailVerificationCodeAttempts: true,
++        confirmationCodeHash: true,
++        confirmationCodeExpires: true,
++        confirmationCodeAttempts: true,
+         emails: { where: { primary: true }, select: { email: true } },
+       },
+     })
+-    const storedHash = stored?.emailVerificationCodeHash
++    const storedHash = stored?.confirmationCodeHash
+     const primary = stored?.emails?.[0]?.email
+     const usable =
+       !!storedHash &&
+-      isAccountConfirmationCodeHash(storedHash) &&
+       !!primary &&
+-      !!stored.emailVerificationCodeExpires &&
+-      stored.emailVerificationCodeExpires.getTime() > Date.now() &&
+-      stored.emailVerificationCodeAttempts < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS
++      !!stored.confirmationCodeExpires &&
++      stored.confirmationCodeExpires.getTime() > Date.now() &&
++      stored.confirmationCodeAttempts < EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS
+     if (!usable) return this.refuseVerificationCode()
+ 
+     const given = hashAccountConfirmationCode(
+@@ -1664,26 +1679,43 @@ export class AuthService {
+       code,
+     )
+     if (!verificationCodeHashesMatch(storedHash, given)) {
+-      await this.recordWrongVerificationCode(userId, storedHash)
++      await this.recordWrongConfirmationCode(userId, storedHash)
+       await this.countWrongCodeToday(userId)
+       return this.refuseVerificationCode()
+     }
+     const consumed = await this.data.user.updateMany({
+       where: {
+         id: userId,
+-        emailVerificationCodeHash: storedHash,
+-        emailVerificationCodeExpires: { gt: new Date() },
+-        emailVerificationCodeAttempts: { lt: EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS },
++        confirmationCodeHash: storedHash,
++        confirmationCodeExpires: { gt: new Date() },
++        confirmationCodeAttempts: { lt: EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS },
+       },
+       data: {
+-        emailVerificationCodeHash: null,
+-        emailVerificationCodeExpires: null,
+-        emailVerificationCodeAttempts: 0,
++        confirmationCodeHash: null,
++        confirmationCodeExpires: null,
++        confirmationCodeAttempts: 0,
+       },
+     })
+     if (consumed.count === 0) return this.refuseVerificationCode()
+   }
+ 
++  /** One wrong try against the stored confirmation code, which is thrown away at the limit. */
++  private async recordWrongConfirmationCode(userId: string, storedHash: string): Promise<void> {
++    const counted = await this.data.user.updateMany({
++      where: { id: userId, confirmationCodeHash: storedHash },
++      data: { confirmationCodeAttempts: { increment: 1 } },
++    })
++    if (counted.count === 0) return
++    await this.data.user.updateMany({
++      where: {
++        id: userId,
++        confirmationCodeHash: storedHash,
++        confirmationCodeAttempts: { gte: EMAIL_VERIFICATION_CODE_MAX_ATTEMPTS },
++      },
++      data: { confirmationCodeHash: null, confirmationCodeExpires: null },
++    })
++  }
++
+   /** Tells the account's address about a security-relevant change. Never fails the change. */
+   private async sendSecurityNotice(
+     email: string,
+@@ -1773,6 +1805,9 @@ export class AuthService {
+           emailVerificationCodeHash: null,
+           emailVerificationCodeExpires: null,
+           emailVerificationCodeAttempts: 0,
++          confirmationCodeHash: null,
++          confirmationCodeExpires: null,
++          confirmationCodeAttempts: 0,
+         },
+       })
+       if (current.count === 0) {
+diff --git a/libs/api/custom/src/lib/plugins/auth/claim-unproven-account.ts b/libs/api/custom/src/lib/plugins/auth/claim-unproven-account.ts
+index 569f156..c950c46 100644
+--- a/libs/api/custom/src/lib/plugins/auth/claim-unproven-account.ts
++++ b/libs/api/custom/src/lib/plugins/auth/claim-unproven-account.ts
+@@ -76,6 +76,9 @@ export function claimUnprovenAccount(
+         emailVerificationCodeHash: null,
+         emailVerificationCodeExpires: null,
+         emailVerificationCodeAttempts: 0,
++        confirmationCodeHash: null,
++        confirmationCodeExpires: null,
++        confirmationCodeAttempts: 0,
+         keepAccountTokenId: null,
+       },
+     })
+diff --git a/libs/api/custom/src/lib/plugins/auth/email-verification-code.ts b/libs/api/custom/src/lib/plugins/auth/email-verification-code.ts
+index e7d2148..c035ef6 100644
+--- a/libs/api/custom/src/lib/plugins/auth/email-verification-code.ts
++++ b/libs/api/custom/src/lib/plugins/auth/email-verification-code.ts
+@@ -62,37 +62,20 @@ export function hashVerificationCode(
+ 
+ /**
+  * The purpose of the code that confirms a sensitive account change for an account with no
+- * password (see AuthService.requestAccountConfirmationCode). It is stored where the verification
+- * code is, so the two replace each other, but hashed for its own purpose and stored with a tag
+- * (see hashAccountConfirmationCode): a verification code never confirms a change, and a
+- * confirmation code never verifies an address.
++ * password (see AuthService.requestAccountConfirmationCode). It has its own columns
++ * (User.confirmationCode*) and is hashed for its own purpose: neither code replaces, uses up
++ * or stands in for the other.
+  */
+ export const ACCOUNT_CONFIRMATION_CODE_PURPOSE = 'nestled-account-confirmation-code'
+ 
+-// A verification code's stored form is bare base64url, which has no ':', so it never starts so.
+-const ACCOUNT_CONFIRMATION_STORED_PREFIX = 'account-confirmation:'
+-
+-/**
+- * The stored form of a confirmation code: tagged, so each redemption path can tell which kind of
+- * code the account holds and leave the other kind alone. A wrong guess at the public
+- * verification form must not count against (and so use up) a stored confirmation code, nor the
+- * other way round.
+- */
++/** The stored form of a confirmation code. */
+ export function hashAccountConfirmationCode(
+   secret: string,
+   userId: string,
+   email: string,
+   code: string,
+ ): string {
+-  return (
+-    ACCOUNT_CONFIRMATION_STORED_PREFIX +
+-    hashVerificationCode(secret, userId, email, code, ACCOUNT_CONFIRMATION_CODE_PURPOSE)
+-  )
+-}
+-
+-/** Whether a stored code hash is a confirmation code's (see hashAccountConfirmationCode). */
+-export function isAccountConfirmationCodeHash(stored: string | null | undefined): boolean {
+-  return !!stored && stored.startsWith(ACCOUNT_CONFIRMATION_STORED_PREFIX)
++  return hashVerificationCode(secret, userId, email, code, ACCOUNT_CONFIRMATION_CODE_PURPOSE)
+ }
+ 
+ /** Constant-time comparison of two stored-form hashes. */
+diff --git a/libs/api/prisma/src/lib/migrations/20261220130000_confirmation_code_columns/migration.sql b/libs/api/prisma/src/lib/migrations/20261220130000_confirmation_code_columns/migration.sql
+new file mode 100644
+index 0000000..f2b7cb2
+--- /dev/null
++++ b/libs/api/prisma/src/lib/migrations/20261220130000_confirmation_code_columns/migration.sql
+@@ -0,0 +1,5 @@
++-- The code that confirms an account change gets its own columns, so a verification email no longer
++-- replaces it. Additive. A confirmation code pending during the deploy has to be requested again.
++ALTER TABLE "User" ADD COLUMN "confirmationCodeHash" TEXT;
++ALTER TABLE "User" ADD COLUMN "confirmationCodeExpires" TIMESTAMP(3);
++ALTER TABLE "User" ADD COLUMN "confirmationCodeAttempts" INTEGER NOT NULL DEFAULT 0;
+diff --git a/libs/api/prisma/src/lib/schemas/schema.prisma b/libs/api/prisma/src/lib/schemas/schema.prisma
+index fa00176..17693d1 100644
+--- a/libs/api/prisma/src/lib/schemas/schema.prisma
++++ b/libs/api/prisma/src/lib/schemas/schema.prisma
+@@ -555,6 +555,14 @@ model User {
+   emailVerificationCodeExpires  DateTime?
+   /// @graphqlOmit
+   emailVerificationCodeAttempts Int                      @default(0)
++  // The 6-digit code that confirms a sensitive change on an account with no password, stored the
++  // same way in its own columns: a new verification email must not replace it, nor the reverse.
++  /// @graphqlOmit
++  confirmationCodeHash          String?
++  /// @graphqlOmit
++  confirmationCodeExpires       DateTime?
++  /// @graphqlOmit
++  confirmationCodeAttempts      Int                      @default(0)
+   // Set when the unused-account sweep deactivated the account and mailed its "keep my account"
+   // link. Verifying the email (the link, the code) reactivates only such an account; an admin's
+   // deactivation clears it. The sweep deletes the account only once this is old enough.
+diff --git a/scripts/rotate-two-factor-key.ts b/scripts/rotate-two-factor-key.ts
+index 078ecf1..4ec3df4 100644
+--- a/scripts/rotate-two-factor-key.ts
++++ b/scripts/rotate-two-factor-key.ts
+@@ -12,7 +12,8 @@
+  *
+  * Nobody is locked out when it is done in this order:
+  *
+- *   1. On the API service set the new key, and TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY to the old one.
++ *   1. On the API service set the new key, and TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY to the old one
++ *      (set it to blank when the old key was blank).
+  *   2. Deploy. The API encrypts with the new key only. A secret it cannot read with the new key
+  *      it reads with the previous one, and re-encrypts when its user next signs in.
+  *   3. Run this script (dry run, then --apply) to re-encrypt the secrets of everybody else.

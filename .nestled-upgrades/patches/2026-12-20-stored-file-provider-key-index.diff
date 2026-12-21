@@ -1,0 +1,25 @@
+diff --git a/libs/api/prisma/src/lib/migrations/20261220150000_stored_file_provider_key_index/migration.sql b/libs/api/prisma/src/lib/migrations/20261220150000_stored_file_provider_key_index/migration.sql
+new file mode 100644
+index 0000000..2272731
+--- /dev/null
++++ b/libs/api/prisma/src/lib/migrations/20261220150000_stored_file_provider_key_index/migration.sql
+@@ -0,0 +1,5 @@
++-- The local /uploads route looks a public file up by provider and key on every unsigned request.
++-- The composite index also serves the queries the provider-only index did.
++DROP INDEX IF EXISTS "StoredFile_provider_idx";
++
++CREATE INDEX "StoredFile_provider_providerFileId_idx" ON "StoredFile"("provider", "providerFileId");
+diff --git a/libs/api/prisma/src/lib/schemas/schema.prisma b/libs/api/prisma/src/lib/schemas/schema.prisma
+index 17693d1..3678eee 100644
+--- a/libs/api/prisma/src/lib/schemas/schema.prisma
++++ b/libs/api/prisma/src/lib/schemas/schema.prisma
+@@ -510,7 +510,8 @@ model StoredFile {
+ 
+   @@index([userId])
+   @@index([organizationId])
+-  @@index([provider])
++  // The local /uploads route looks a public file up by provider and key on every unsigned request.
++  @@index([provider, providerFileId])
+ }
+ 
+ model User {

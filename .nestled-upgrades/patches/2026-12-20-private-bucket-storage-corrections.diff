@@ -1,0 +1,199 @@
+diff --git a/docs/storage.md b/docs/storage.md
+index 8ffa1b0..273e82c 100644
+--- a/docs/storage.md
++++ b/docs/storage.md
+@@ -3,7 +3,8 @@
+ Uploads (avatars and any file sent through the storage plugin) go to the provider named by
+ `STORAGE_PROVIDER` on the API service. The providers live in
+ `libs/api/integrations/src/lib/storage/providers/`. The API refuses to start when the chosen
+-provider's required variables are missing.
++provider's required variables are missing. Outside local development the pre-deploy check
++(`pnpm prisma:deploy`) refuses it too, so such a deploy stops before its migrations.
+ 
+ | `STORAGE_PROVIDER` | Required                                                                               | Optional                                                                                                                |
+ | ------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+diff --git a/libs/api/config/src/lib/secrets.spec.ts b/libs/api/config/src/lib/secrets.spec.ts
+index 4e4e51e..3c74829 100644
+--- a/libs/api/config/src/lib/secrets.spec.ts
++++ b/libs/api/config/src/lib/secrets.spec.ts
+@@ -396,7 +396,7 @@ describe('validationSchema: secrets', () => {
+   const validate = (env: Record<string, string>) =>
+     // With a storage provider a deployment accepts (storage-config.spec.ts covers that rule).
+     validationSchema.validate(
+-      { STORAGE_PROVIDER: 'gcs', ...env },
++      { STORAGE_PROVIDER: 'gcs', GCS_PROJECT_ID: 'project', GCS_BUCKET: 'bucket', ...env },
+       { allowUnknown: true, abortEarly: false },
+     )
+ 
+diff --git a/libs/api/config/src/lib/storage-config.spec.ts b/libs/api/config/src/lib/storage-config.spec.ts
+index 5ff83c2..34f8f92 100644
+--- a/libs/api/config/src/lib/storage-config.spec.ts
++++ b/libs/api/config/src/lib/storage-config.spec.ts
+@@ -3,6 +3,21 @@ import { validationSchema } from './validation'
+ 
+ const own = 'a-secret-of-this-installation-'.repeat(3)
+ 
++/** Every provider's required variables, so a case tests one rule at a time. */
++const credentials = {
++  AWS_ACCESS_KEY_ID: 'id',
++  AWS_SECRET_ACCESS_KEY: 'secret',
++  AWS_S3_BUCKET: 'bucket',
++  GCS_PROJECT_ID: 'project',
++  GCS_BUCKET: 'bucket',
++  CLOUDINARY_CLOUD_NAME: 'cloud',
++  CLOUDINARY_API_KEY: 'key',
++  CLOUDINARY_API_SECRET: 'secret',
++  IMAGEKIT_PUBLIC_KEY: 'public',
++  IMAGEKIT_PRIVATE_KEY: 'private',
++  IMAGEKIT_URL_ENDPOINT: 'https://ik.example.com',
++}
++
+ describe('storageConfigErrors', () => {
+   it.each([
+     {},
+@@ -31,14 +46,14 @@ describe('storageConfigErrors', () => {
+   })
+ 
+   it.each(['s3', 'gcs', 'cloudinary', 'imagekit', 'S3'])('allows %s in a deployment', name => {
+-    const env = { STORAGE_PROVIDER: name, API_URL: 'https://api.example.com' }
++    const env = { ...credentials, STORAGE_PROVIDER: name, API_URL: 'https://api.example.com' }
+     expect(storageConfigErrors(env, 'production')).toEqual([])
+   })
+ 
+   it.each([undefined, '', 'http://localhost:3000', 'http://0.0.0.0:8080'])(
+     'refuses a private bucket in a deployment whose API_URL is %j',
+     API_URL => {
+-      const env = { STORAGE_PROVIDER: 's3', API_URL }
++      const env = { ...credentials, STORAGE_PROVIDER: 's3', API_URL }
+       expect(storageConfigErrors(env, 'production')).toEqual([
+         expect.stringContaining('API_URL is not set to a public address'),
+       ])
+@@ -49,7 +64,7 @@ describe('storageConfigErrors', () => {
+   )
+ 
+   it('refuses an AWS_S3_PRIVATE that is not true or false, before migrations too', () => {
+-    const env = { STORAGE_PROVIDER: 's3', API_URL: 'https://api.example.com' }
++    const env = { ...credentials, STORAGE_PROVIDER: 's3', API_URL: 'https://api.example.com' }
+     expect(storageConfigErrors({ ...env, AWS_S3_PRIVATE: 'yes' }, 'production')).toEqual([
+       expect.stringContaining('AWS_S3_PRIVATE'),
+     ])
+@@ -63,6 +78,28 @@ describe('storageConfigErrors', () => {
+     expect(isPrivateS3Bucket('false')).toBe(false)
+   })
+ 
++  it.each([
++    ['s3', 'AWS_S3_BUCKET'],
++    ['gcs', 'GCS_PROJECT_ID'],
++    ['cloudinary', 'CLOUDINARY_API_SECRET'],
++    ['imagekit', 'IMAGEKIT_URL_ENDPOINT'],
++  ])('refuses %s in a deployment without %s, before migrations', (name, variable) => {
++    const env = { ...credentials, STORAGE_PROVIDER: name, API_URL: 'https://api.example.com' }
++    expect(storageConfigErrors({ ...env, [variable]: ' ' }, 'production')).toEqual([
++      `STORAGE_PROVIDER is ${name}, but ${variable} is not set.`,
++    ])
++    // A developer's machine is left to the provider's own error.
++    expect(storageConfigErrors({ ...env, [variable]: '', NODE_ENV: 'development' }, null)).toEqual(
++      [],
++    )
++  })
++
++  it('names every missing variable at once', () => {
++    expect(storageConfigErrors({ STORAGE_PROVIDER: 's3' }, 'production')).toEqual([
++      'STORAGE_PROVIDER is s3, but AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET are not set.',
++    ])
++  })
++
+   it('refuses an unknown provider everywhere instead of falling back to local', () => {
+     expect(storageConfigErrors({ NODE_ENV: 'development', STORAGE_PROVIDER: 's4' }, null)).toEqual([
+       expect.stringContaining('STORAGE_PROVIDER must be one of'),
+@@ -78,7 +115,13 @@ describe('storageConfigErrors', () => {
+ describe('the startup check', () => {
+   const validate = (env: Record<string, string>) =>
+     validationSchema.validate(
+-      { NODE_ENV: 'production', JWT_SECRET: own, API_URL: 'https://api.example.com', ...env },
++      {
++        NODE_ENV: 'production',
++        JWT_SECRET: own,
++        API_URL: 'https://api.example.com',
++        ...credentials,
++        ...env,
++      },
+       { allowUnknown: true, abortEarly: false },
+     )
+ 
+diff --git a/libs/api/config/src/lib/storage-config.ts b/libs/api/config/src/lib/storage-config.ts
+index 8836757..66205ce 100644
+--- a/libs/api/config/src/lib/storage-config.ts
++++ b/libs/api/config/src/lib/storage-config.ts
+@@ -4,6 +4,17 @@ import { secretsAreEnforced } from './secrets'
+ /** The values STORAGE_PROVIDER accepts. Add a project's own provider here as well as in StorageFactory. */
+ export const STORAGE_PROVIDER_NAMES = ['local', 's3', 'gcs', 'cloudinary', 'imagekit'] as const
+ 
++/**
++ * What each provider needs when it is the one in use; its service refuses to start without them.
++ * Kept in step with the provider constructors in libs/api/integrations/src/lib/storage/providers.
++ */
++const PROVIDER_REQUIRED_VARIABLES: Record<string, readonly string[]> = {
++  s3: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_S3_BUCKET'],
++  gcs: ['GCS_PROJECT_ID', 'GCS_BUCKET'],
++  cloudinary: ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET'],
++  imagekit: ['IMAGEKIT_PUBLIC_KEY', 'IMAGEKIT_PRIVATE_KEY', 'IMAGEKIT_URL_ENDPOINT'],
++}
++
+ /** The configured provider's name; `local` when STORAGE_PROVIDER is unset or blank. */
+ export function storageProviderName(env: NodeJS.ProcessEnv = process.env): string {
+   return env['STORAGE_PROVIDER']?.trim().toLowerCase() || 'local'
+@@ -54,6 +65,13 @@ export function storageConfigErrors(
+         'or whose LOCAL_STORAGE_PATH is a persistent volume, set STORAGE_ALLOW_LOCAL=true.',
+     ]
+   }
++  const missing = (PROVIDER_REQUIRED_VARIABLES[provider] ?? []).filter(name => !env[name]?.trim())
++  if (missing.length > 0 && secretsAreEnforced(env, builtNodeEnv)) {
++    // The provider's own service would refuse to start, after the pre-deploy migrations had run.
++    return [
++      `STORAGE_PROVIDER is ${provider}, but ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not set.`,
++    ]
++  }
+   if (
+     provider === 's3' &&
+     isPrivateS3Bucket(env['AWS_S3_PRIVATE'], env['AWS_S3_CDN_URL']) &&
+diff --git a/libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql b/libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
+index 00abe66..8913d62 100644
+--- a/libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
++++ b/libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
+@@ -1,8 +1,10 @@
+ -- The local /uploads route looks a public file up by its path as it reads it back from a request:
+ -- `a//b`, `./a/b` and `a/x/../b` arrive as `a/b`. Older rows can hold such a spelling, so they are
+ -- rewritten to it once, by the same rules: empty and `.` segments go, `..` removes the segment
+--- before it. A key that would leave the storage root is left alone; the route never serves it. The
+--- file on disk is the same, and `url` is left alone: its address still works.
++-- before it. A key that would leave the storage root is left alone; the route never serves it. So is
++-- an absolute key (`/data/uploads/a.png`): the provider reads it as that absolute path, and without
++-- the storage root this migration cannot make it relative. The file on disk is the same, and `url`
++-- is left alone: its address still works.
+ DO $$
+ DECLARE
+   row_to_fix record;
+@@ -13,7 +15,8 @@ BEGIN
+     SELECT "id", "providerFileId" AS key
+     FROM "StoredFile"
+     WHERE "provider" = 'LOCAL'
+-      AND ("providerFileId" ~ '//' OR "providerFileId" ~ '(^|/)\.\.?(/|$)' OR "providerFileId" LIKE '/%')
++      AND "providerFileId" NOT LIKE '/%'
++      AND ("providerFileId" ~ '//' OR "providerFileId" ~ '(^|/)\.\.?(/|$)')
+   LOOP
+     canonical := ARRAY[]::text[];
+     FOREACH segment IN ARRAY string_to_array(row_to_fix.key, '/') LOOP
+diff --git a/scripts/secrets-preflight.spec.mjs b/scripts/secrets-preflight.spec.mjs
+index c0369c8..1c84a06 100644
+--- a/scripts/secrets-preflight.spec.mjs
++++ b/scripts/secrets-preflight.spec.mjs
+@@ -28,6 +28,8 @@ function preflight(env) {
+         PATH: process.env.PATH,
+         DOTENV_CONFIG_PATH: join(root, 'scripts', 'no-such-file.env'),
+         STORAGE_PROVIDER: 'gcs',
++        GCS_PROJECT_ID: 'project',
++        GCS_BUCKET: 'bucket',
+         JWT_SECRET: '',
+         API_COOKIE_SECRET: '',
+         TWO_FACTOR_ENCRYPTION_KEY: '',
