@@ -65,8 +65,9 @@ export class StorageFactory {
       return this.cachedProvider
     }
 
+    // Validation already normalizes the value; trimming here too keeps a direct caller in step.
     const provider =
-      this.configService.get<string>('STORAGE_PROVIDER', 'local').toLowerCase() || 'local'
+      this.configService.get<string>('STORAGE_PROVIDER', 'local').trim().toLowerCase() || 'local'
 
     this.logger.log(`Initializing storage provider: ${provider}`)
 

@@ -1,8 +1,10 @@
 -- The local /uploads route looks a public file up by its path as it reads it back from a request:
 -- `a//b`, `./a/b` and `a/x/../b` arrive as `a/b`. Older rows can hold such a spelling, so they are
 -- rewritten to it once, by the same rules: empty and `.` segments go, `..` removes the segment
--- before it. A key that would leave the storage root is left alone; the route never serves it. The
--- file on disk is the same, and `url` is left alone: its address still works.
+-- before it. A key that would leave the storage root is left alone; the route never serves it. So is
+-- an absolute key (`/data/uploads/a.png`): the provider reads it as that absolute path, and without
+-- the storage root this migration cannot make it relative. The file on disk is the same, and `url`
+-- is left alone: its address still works.
 DO $$
 DECLARE
   row_to_fix record;
@@ -13,7 +15,8 @@ BEGIN
     SELECT "id", "providerFileId" AS key
     FROM "StoredFile"
     WHERE "provider" = 'LOCAL'
-      AND ("providerFileId" ~ '//' OR "providerFileId" ~ '(^|/)\.\.?(/|$)' OR "providerFileId" LIKE '/%')
+      AND "providerFileId" NOT LIKE '/%'
+      AND ("providerFileId" ~ '//' OR "providerFileId" ~ '(^|/)\.\.?(/|$)')
   LOOP
     canonical := ARRAY[]::text[];
     FOREACH segment IN ARRAY string_to_array(row_to_fix.key, '/') LOOP

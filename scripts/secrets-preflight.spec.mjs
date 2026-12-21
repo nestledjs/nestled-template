@@ -28,6 +28,8 @@ function preflight(env) {
         PATH: process.env.PATH,
         DOTENV_CONFIG_PATH: join(root, 'scripts', 'no-such-file.env'),
         STORAGE_PROVIDER: 'gcs',
+        GCS_PROJECT_ID: 'project',
+        GCS_BUCKET: 'bucket',
         JWT_SECRET: '',
         API_COOKIE_SECRET: '',
         TWO_FACTOR_ENCRYPTION_KEY: '',

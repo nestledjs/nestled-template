@@ -95,6 +95,10 @@ describe('StorageFactory', () => {
       const provider = factory.getStorageProvider()
       expect(provider).toBe(mockCloudinaryStorage)
     })
+    it('ignores spaces around the provider name', () => {
+      mockConfigService.get.mockReturnValue(' s3 ')
+      expect(factory.getStorageProvider()).toBe(mockS3Storage)
+    })
     it('should fall back to local storage for unknown provider', () => {
       mockConfigService.get.mockReturnValue('unknown-provider')
       const provider = factory.getStorageProvider()

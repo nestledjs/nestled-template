@@ -76,6 +76,9 @@ export function claimUnprovenAccount(
         emailVerificationCodeHash: null,
         emailVerificationCodeExpires: null,
         emailVerificationCodeAttempts: 0,
+        confirmationCodeHash: null,
+        confirmationCodeExpires: null,
+        confirmationCodeAttempts: 0,
         keepAccountTokenId: null,
       },
     })

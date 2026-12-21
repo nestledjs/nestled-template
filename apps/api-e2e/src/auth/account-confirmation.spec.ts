@@ -174,9 +174,9 @@ describe('Mutations that would let a borrowed session keep the account', () => {
 
     // The mail is mocked, so the spec plants a code it knows in place of the one sent.
     sql(
-      `UPDATE "User" SET "emailVerificationCodeHash" = :'hash',
-         "emailVerificationCodeExpires" = now() + interval '10 minutes',
-         "emailVerificationCodeAttempts" = 0 WHERE id = :'userId'`,
+      `UPDATE "User" SET "confirmationCodeHash" = :'hash',
+         "confirmationCodeExpires" = now() + interval '10 minutes',
+         "confirmationCodeAttempts" = 0 WHERE id = :'userId'`,
       {
         userId: user.id,
         hash: accountConfirmationCodeHash(user.id, user.email.toLowerCase(), '482913'),
@@ -196,9 +196,9 @@ describe('Mutations that would let a borrowed session keep the account', () => {
     sql(`UPDATE "User" SET password = NULL WHERE id = :'userId'`, { userId: user.id })
     const stored = accountConfirmationCodeHash(user.id, user.email.toLowerCase(), '482913')
     sql(
-      `UPDATE "User" SET "emailVerificationCodeHash" = :'hash',
-         "emailVerificationCodeExpires" = now() + interval '10 minutes',
-         "emailVerificationCodeAttempts" = 0 WHERE id = :'userId'`,
+      `UPDATE "User" SET "confirmationCodeHash" = :'hash',
+         "confirmationCodeExpires" = now() + interval '10 minutes',
+         "confirmationCodeAttempts" = 0 WHERE id = :'userId'`,
       { userId: user.id, hash: stored },
     )
 
@@ -213,10 +213,41 @@ describe('Mutations that would let a borrowed session keep the account', () => {
 
     expect(
       count(
-        `SELECT "emailVerificationCodeHash" || '|' || "emailVerificationCodeAttempts" FROM "User" WHERE id = :'userId'`,
+        `SELECT "confirmationCodeHash" || '|' || "confirmationCodeAttempts" FROM "User" WHERE id = :'userId'`,
         user.id,
       ),
     ).toBe(`${stored}|0`)
+    const { generateApiToken } = attempts(user, organizationOf(user.id))
+    expect((await generateApiToken({ emailCode: '482913' })).data.errors).toBeUndefined()
+  })
+
+  it('keep their confirmation code when a stranger asks for a verification email', async () => {
+    const { user } = await account()
+    // An unverified primary, as after an email change, so the resend really does store a new code.
+    sql(`UPDATE "User" SET password = NULL, "emailValidated" = false WHERE id = :'userId'`, {
+      userId: user.id,
+    })
+    sql(`UPDATE "Email" SET verified = false WHERE "userId" = :'userId'`, { userId: user.id })
+    sql(
+      `UPDATE "User" SET "confirmationCodeHash" = :'hash',
+         "confirmationCodeExpires" = now() + interval '10 minutes',
+         "confirmationCodeAttempts" = 0 WHERE id = :'userId'`,
+      {
+        userId: user.id,
+        hash: accountConfirmationCodeHash(user.id, user.email.toLowerCase(), '482913'),
+      },
+    )
+    const verificationCode = () =>
+      count(`SELECT "emailVerificationCodeHash" FROM "User" WHERE id = :'userId'`, user.id)
+    const before = verificationCode()
+
+    const resend = await TestHelpers.graphql(
+      `mutation($email: String!) { resendVerificationEmail(email: $email) }`,
+      { email: user.email },
+    )
+    expect(resend.data.errors).toBeUndefined()
+    expect(verificationCode()).not.toBe(before)
+
     const { generateApiToken } = attempts(user, organizationOf(user.id))
     expect((await generateApiToken({ emailCode: '482913' })).data.errors).toBeUndefined()
   })

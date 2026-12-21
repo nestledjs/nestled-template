@@ -1187,20 +1187,36 @@ describe('AuthService', () => {
         }),
       )
     })
-    it('should resend verification email even for verified users', async () => {
-      const email = 'test@example.com'
-      const mockUser = {
-        id: 'user-123',
-        firstName: 'Test',
-        emails: [{ email, primary: true, verified: true }],
+    it.each([
+      ['the public resend', () => service.resendVerificationEmail('ada@example.com')],
+      ['the signed-in resend', () => service.resendMyVerificationEmail('user-1')],
+    ])('%s sends nothing to a verified account, and answers the same', async (_name, resend) => {
+      const verified = {
+        id: 'user-1',
+        emailValidated: true,
+        accountVerifiedAt: new Date(),
+        emails: [{ email: 'ada@example.com', primary: true, verified: true }],
       }
-      ;(require('./auth.helper').generateToken as jest.Mock).mockReturnValue('new-token')
-      ;(require('./auth.helper').generateExpireDate as jest.Mock).mockReturnValue(new Date())
-      mockData.user.findFirst.mockResolvedValue(mockUser as any)
-      mockData.email.findFirst.mockResolvedValue(mockUser.emails[0] as any)
-      mockData.user.update.mockResolvedValue(mockUser as any)
-      const result = await service.resendVerificationEmail(email)
-      expect(result).toBe(true)
+      mockData.user.findFirst.mockResolvedValue(verified as any)
+      mockData.user.findUnique.mockResolvedValue(verified as any)
+      mockData.user.update.mockClear()
+
+      await expect(resend()).resolves.toBe(true)
+      expect(mockData.user.update).not.toHaveBeenCalled()
+      expect(mockEmailService.sendTemplate).not.toHaveBeenCalled()
+    })
+    it('still mails an account whose verification flags disagree', async () => {
+      const user = {
+        id: 'user-1',
+        emailValidated: true,
+        accountVerifiedAt: null,
+        emails: [{ email: 'ada@example.com', primary: true, verified: true }],
+      }
+      mockData.user.findFirst.mockResolvedValue(user as any)
+      mockData.email.findFirst.mockResolvedValue(user.emails[0] as any)
+      mockData.user.update.mockResolvedValue(user as any)
+
+      await service.resendVerificationEmail('ada@example.com')
       expect(mockEmailService.sendTemplate).toHaveBeenCalled()
     })
     it('reports success for an unknown address without sending anything', async () => {

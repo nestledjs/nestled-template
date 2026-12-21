@@ -510,7 +510,8 @@ model StoredFile {
 
   @@index([userId])
   @@index([organizationId])
-  @@index([provider])
+  // The local /uploads route looks a public file up by provider and key on every unsigned request.
+  @@index([provider, providerFileId])
 }
 
 model User {
@@ -555,6 +556,14 @@ model User {
   emailVerificationCodeExpires  DateTime?
   /// @graphqlOmit
   emailVerificationCodeAttempts Int                      @default(0)
+  // The 6-digit code that confirms a sensitive change on an account with no password, stored the
+  // same way in its own columns: a new verification email must not replace it, nor the reverse.
+  /// @graphqlOmit
+  confirmationCodeHash          String?
+  /// @graphqlOmit
+  confirmationCodeExpires       DateTime?
+  /// @graphqlOmit
+  confirmationCodeAttempts      Int                      @default(0)
   // Set when the unused-account sweep deactivated the account and mailed its "keep my account"
   // link. Verifying the email (the link, the code) reactivates only such an account; an admin's
   // deactivation clears it. The sweep deletes the account only once this is old enough.

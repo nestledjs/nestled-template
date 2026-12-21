@@ -4,6 +4,17 @@ import { secretsAreEnforced } from './secrets'
 /** The values STORAGE_PROVIDER accepts. Add a project's own provider here as well as in StorageFactory. */
 export const STORAGE_PROVIDER_NAMES = ['local', 's3', 'gcs', 'cloudinary', 'imagekit'] as const
 
+/**
+ * What each provider needs when it is the one in use; its service refuses to start without them.
+ * Kept in step with the provider constructors in libs/api/integrations/src/lib/storage/providers.
+ */
+const PROVIDER_REQUIRED_VARIABLES: Record<string, readonly string[]> = {
+  s3: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_S3_BUCKET'],
+  gcs: ['GCS_PROJECT_ID', 'GCS_BUCKET'],
+  cloudinary: ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET'],
+  imagekit: ['IMAGEKIT_PUBLIC_KEY', 'IMAGEKIT_PRIVATE_KEY', 'IMAGEKIT_URL_ENDPOINT'],
+}
+
 /** The configured provider's name; `local` when STORAGE_PROVIDER is unset or blank. */
 export function storageProviderName(env: NodeJS.ProcessEnv = process.env): string {
   return env['STORAGE_PROVIDER']?.trim().toLowerCase() || 'local'
@@ -52,6 +63,13 @@ export function storageConfigErrors(
         'loses them on every deploy. Set it to s3, gcs, cloudinary or imagekit with that ' +
         "provider's variables (docs/storage.md). For an environment whose uploads may be lost, " +
         'or whose LOCAL_STORAGE_PATH is a persistent volume, set STORAGE_ALLOW_LOCAL=true.',
+    ]
+  }
+  const missing = (PROVIDER_REQUIRED_VARIABLES[provider] ?? []).filter(name => !env[name]?.trim())
+  if (missing.length > 0 && secretsAreEnforced(env, builtNodeEnv)) {
+    // The provider's own service would refuse to start, after the pre-deploy migrations had run.
+    return [
+      `STORAGE_PROVIDER is ${provider}, but ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not set.`,
     ]
   }
   if (

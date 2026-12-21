@@ -1,0 +1,79 @@
+id: 2026-12-20-private-bucket-storage-corrections
+title: >-
+  Corrections to private-bucket storage: absolute local keys keep their path, and a deploy without
+  the active provider's credentials stops before it migrates
+priority: high
+area: api
+type: correctness
+delivery: code-patch
+applyAfter:
+  - 2026-12-20-private-bucket-storage
+
+intent: >
+  Released notes are not rewritten, so the corrections to 2026-12-20-private-bucket-storage are here.
+
+  1. Migration 20261220140000_canonical_local_file_keys stripped the leading `/` from an absolute
+  LOCAL key. The local provider reads an absolute key as that absolute path, so with
+  LOCAL_STORAGE_PATH=/data/uploads a key `/data/uploads/a.png` became `data/uploads/a.png`, which
+  resolves to `/data/uploads/data/uploads/a.png`: signed links, reads and deletes then miss the file.
+  The migration now leaves keys that start with `/` alone; relative keys are rewritten as before.
+
+  The migration is corrected in place rather than followed by a repair migration, because a repair
+  cannot tell an absolute key the old version stripped from a relative key that was always
+  relative; only a check on disk can. `prisma migrate deploy` does not compare an applied
+  migration's contents, so a deployed database takes the change without complaint. Copy the
+  template's migration.sql over the app's.
+
+  A database that already applied the earlier version (deployed, or a developer's): (a) look for
+  keys it changed, and (b) record the new checksum so `prisma migrate dev` does not report the
+  migration as modified and ask to reset the database.
+
+  (a) Only an installation with LOCAL rows whose key started with `/` is affected. Take the storage
+  root as the API resolves it: LOCAL_STORAGE_PATH made absolute against the API's working
+  directory (`./uploads` becomes `/app/uploads` when the API runs in `/app`). List candidates,
+  `SELECT "id", "providerFileId" FROM "StoredFile" WHERE "provider" = 'LOCAL' AND '/' ||
+  "providerFileId" LIKE '<root>/%'`, with `<root>` the resolved root without its trailing slash.
+  A candidate is a stripped key only when the file exists at `/<key>` and not at `<root>/<key>`;
+  a relative key can pass the LIKE by naming a folder that repeats the root's path, so check every
+  row on disk on the API's machine. Repair only the confirmed rows, by id: `UPDATE "StoredFile" SET
+  "providerFileId" = '/' || "providerFileId" WHERE "provider" = 'LOCAL' AND "id" IN (<confirmed
+  ids>)`. An installation with no candidates has nothing to repair.
+
+  (b) Then `UPDATE "_prisma_migrations" SET "checksum" =
+  'f7b38e9821c2484d3dfa9fd2a62edb76388c35fb8d1a3dee301a502ad9b74333' WHERE "migration_name" =
+  '20261220140000_canonical_local_file_keys'`, the SHA-256 of the corrected file (`shasum -a 256`
+  on it gives the same). Prisma stores the old file's hash,
+  3919234cd50a3ab3db9c2e8d23bc2ccdb70353d0ffdca92acebe2c98803a86ee; a row with any other value
+  means the app's copy differs from the template's, so hash the app's own corrected file instead.
+  Do not run `prisma migrate reset` for this.
+
+  2. The pre-deploy check and startup (libs/api/config/src/lib/storage-config.ts) passed a deployment
+  whose active provider was missing its credentials, so `pnpm prisma:deploy` migrated and the provider
+  then refused to start. Outside local development they now refuse it, naming the missing variables
+  (s3: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET; gcs: GCS_PROJECT_ID, GCS_BUCKET;
+  cloudinary: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET; imagekit:
+  IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT). Keep the list in step with the
+  provider constructors when the app has its own provider.
+
+why: >
+  An upgrade must not lose track of stored files, and a deploy that cannot start must stop before it
+  changes the database.
+
+affectedPaths:
+  - docs/storage.md
+  - libs/api/config/src/lib/secrets.spec.ts
+  - libs/api/config/src/lib/storage-config.ts
+  - libs/api/config/src/lib/storage-config.spec.ts
+  - libs/api/prisma/src/lib/migrations/20261220140000_canonical_local_file_keys/migration.sql
+  - scripts/secrets-preflight.spec.mjs
+
+agentHints:
+  - >-
+    The app's own callers of a provider's getSignedUrl for Cloudinary should pass the file's
+    mimeType (`{ isPublic, mimeType }`): without it the link is signed for an image, and a PDF or
+    video stored there is not found.
+
+verification:
+  - pnpm typecheck
+  - pnpm exec nx test config --skip-nx-cache
+  - node --test scripts/secrets-preflight.spec.mjs

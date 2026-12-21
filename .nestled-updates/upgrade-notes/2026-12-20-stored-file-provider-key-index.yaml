@@ -1,0 +1,36 @@
+id: 2026-12-20-stored-file-provider-key-index
+title: >-
+  Storage: index StoredFile by provider and key, for the local /uploads access check
+priority: low
+area: api
+type: infra
+delivery: code-patch
+applyAfter:
+  - 2026-12-20-private-bucket-storage
+
+intent: >
+  Since 2026-12-20-private-bucket-storage, every unsigned request to the local `/uploads` route looks
+  the file up by `provider` and `providerFileId` (StorageService.mayServeLocalUpload). StoredFile had
+  an index on `provider` alone, so on an installation that keeps uploads on a persistent volume that
+  lookup scans every local file row.
+
+  In schema.prisma, StoredFile's `@@index([provider])` becomes `@@index([provider, providerFileId])`,
+  which also serves the queries the old index did. Migration
+  20261220150000_stored_file_provider_key_index drops `StoredFile_provider_idx` (IF EXISTS) and creates
+  `StoredFile_provider_providerFileId_idx`. Rename the migration if the app already has a later one.
+  On a very large table, create the index CONCURRENTLY by hand before deploying instead; the migration
+  then only drops the old one if you change its CREATE to `CREATE INDEX IF NOT EXISTS`.
+
+why: >
+  A request for a missing or private file should not cost a table scan.
+
+affectedPaths:
+  - libs/api/prisma/src/lib/schemas/schema.prisma
+  - libs/api/prisma/src/lib/migrations/20261220150000_stored_file_provider_key_index/migration.sql
+
+skipIf:
+  - The app has no StoredFile model, or already indexes (provider, providerFileId).
+
+verification:
+  - pnpm db-update
+  - pnpm typecheck

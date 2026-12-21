@@ -413,9 +413,9 @@ describe('An account with no password (it signs in through a provider)', () => {
 
   function plantConfirmationCode(user: TestUser, code: string) {
     sql(
-      `UPDATE "User" SET "emailVerificationCodeHash" = :'hash',
-         "emailVerificationCodeExpires" = now() + interval '10 minutes',
-         "emailVerificationCodeAttempts" = 0 WHERE id = :'userId'`,
+      `UPDATE "User" SET "confirmationCodeHash" = :'hash',
+         "confirmationCodeExpires" = now() + interval '10 minutes',
+         "confirmationCodeAttempts" = 0 WHERE id = :'userId'`,
       {
         userId: user.id,
         hash: accountConfirmationCodeHash(user.id, user.email.toLowerCase(), code),
@@ -477,10 +477,7 @@ describe('An account with no password (it signs in through a provider)', () => {
     expect(requested.data.errors).toBeUndefined()
     expect(requested.data.data.requestAccountConfirmationCode).toBe(true)
     expect(
-      row(
-        `SELECT "emailVerificationCodeHash" IS NOT NULL FROM "User" WHERE id = :'userId'`,
-        user.id,
-      ),
+      row(`SELECT "confirmationCodeHash" IS NOT NULL FROM "User" WHERE id = :'userId'`, user.id),
     ).toBe('t')
 
     // The mail is mocked, so the spec plants a code it knows in place of the one sent.
@@ -494,7 +491,7 @@ describe('An account with no password (it signs in through a provider)', () => {
     expect(primary()).toBe(newEmail)
     // Single use.
     expect(
-      row(`SELECT "emailVerificationCodeHash" IS NULL FROM "User" WHERE id = :'userId'`, user.id),
+      row(`SELECT "confirmationCodeHash" IS NULL FROM "User" WHERE id = :'userId'`, user.id),
     ).toBe('t')
   })
 })

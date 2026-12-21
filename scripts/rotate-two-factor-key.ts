@@ -12,7 +12,8 @@
  *
  * Nobody is locked out when it is done in this order:
  *
- *   1. On the API service set the new key, and TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY to the old one.
+ *   1. On the API service set the new key, and TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY to the old one
+ *      (set it to blank when the old key was blank).
  *   2. Deploy. The API encrypts with the new key only. A secret it cannot read with the new key
  *      it reads with the previous one, and re-encrypts when its user next signs in.
  *   3. Run this script (dry run, then --apply) to re-encrypt the secrets of everybody else.
