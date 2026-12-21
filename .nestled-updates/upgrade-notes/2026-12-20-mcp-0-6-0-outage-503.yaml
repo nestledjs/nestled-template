@@ -1,0 +1,41 @@
+id: 2026-12-20-mcp-0-6-0-outage-503
+title: >-
+  @nestledjs/mcp 0.6.0: an outage answers 503 with Retry-After, so clients try again
+priority: low
+area: api
+type: correctness
+delivery: package-release
+applyAfter: [2026-12-06-mcp-0-5-0-redaction-words-tenant-warning]
+
+intent: >
+  In @nestledjs/mcp 0.5.0 the MCP endpoint answered every unexpected failure with 500, a lost
+  database connection included, so clients did not know that trying again would help. The package
+  writes its own response, so an app could not correct it. 0.6.0 answers 503 with `Retry-After` when
+  the failure is an outage: a 503 HttpException, or a Prisma, PostgreSQL or network connection
+  error, thrown by `resolveCaller`, `verifyAccessToken` or the tool registrars. Every other failure
+  answers as before, and an error inside a tool call is still a tool error. `isMcpOutage` and
+  `MCP_OUTAGE_RETRY_AFTER_SECONDS` are exported.
+
+  Upgrade `@nestledjs/mcp` to the version below (keep the exact pin) in package.json and the
+  lockfile; do not copy files from libs/mcp.
+
+why: >
+  A client that gets a 500 reports a broken server. One that gets a 503 waits a moment and tries
+  again, which is all a short database outage needs.
+
+affectedPaths: []
+
+packageReleases:
+  - name: '@nestledjs/mcp'
+    sourcePath: libs/mcp
+    targetVersion: 0.6.0
+    versionRange: 0.6.0
+
+skipIf:
+  - The app does not depend on @nestledjs/mcp.
+
+verification:
+  - pnpm install
+  - pnpm typecheck
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm build:api
