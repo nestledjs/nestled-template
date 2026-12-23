@@ -1,0 +1,38 @@
+id: 2026-12-23-transitive-security-parse5-mysql2
+title: 'Transitive security fixes: parse5 8.1.1, mysql2 3.25.0, postcss-selector-parser 7.1.8'
+priority: normal
+area: infra
+type: security
+delivery: code-patch
+applyAfter: [2026-12-23-nx-24-1-nestjs-12]
+
+intent: >
+  Clear three Dependabot alerts on transitive dependencies, without changing any direct dependency
+  range:
+
+  - parse5 below 8.1.1 (high, GHSA-wp8c-jm64-5g84, denial of service). hast-util-raw 9.2.2 (rehype-raw)
+    and jsdom 27 or later take 8.1.1 within their ranges: `pnpm update -r --depth Infinity
+    hast-util-raw parse5`. parse5 7 has no fixed release, so anything still on jsdom 26 moves to
+    jsdom 29.
+  - mysql2 below 3.25.0 (high), which Prisma's CLI pins exactly: add the override
+    `"mysql2@<3.25.0": "3.25.0"`.
+  - postcss-selector-parser 7 below 7.1.8 (medium): raise the existing
+    `postcss-selector-parser@>=7.0.0 <7.1.6` override to `>=7.0.0 <7.1.8` and `7.1.8`, or add it.
+
+why: >
+  All three are build or test tooling, but each is flagged high or medium, and fixing them keeps
+  the alert list meaningful.
+
+affectedPaths:
+  - package.json
+  - pnpm-lock.yaml
+
+skipIf:
+  - The app's lockfile already has none of parse5 below 8.1.1, mysql2 below 3.25.0 or
+    postcss-selector-parser 7 below 7.1.8.
+
+verification:
+  - pnpm install
+  - pnpm lint
+  - pnpm test
+  - pnpm build:api

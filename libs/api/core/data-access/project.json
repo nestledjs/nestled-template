@@ -6,7 +6,13 @@
   "tags": ["scope:api", "type:data-access"],
   "targets": {
     "test": {
-      "dependsOn": ["api-prisma:generate"]
+      "dependsOn": ["api-prisma:generate"],
+      "options": {
+        "env": {
+          "...": true,
+          "NODE_OPTIONS": "--experimental-vm-modules"
+        }
+      }
     }
   }
 }

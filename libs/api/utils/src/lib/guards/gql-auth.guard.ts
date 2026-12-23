@@ -7,7 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common'
 import { GqlExecutionContext } from '@nestjs/graphql'
-import { AuthGuard, type IAuthModuleOptions } from '@nestjs/passport'
+import { AuthGuard, type AuthGuardAuthenticateOptions } from '@nestjs/passport'
 import { OrganizationContextService } from '../services/organization-context.service'
 import { ALLOW_UNVERIFIED_EMAIL_OPTION, allowsUnverifiedEmail } from './email-verification'
 
@@ -35,7 +35,7 @@ export class GqlAuthGuard extends AuthGuard('jwt') {
    * email (`@AllowUnverifiedEmail()`). The strategy refuses such an account unless told so, which
    * keeps every other guard built on it closed by default.
    */
-  override getAuthenticateOptions(context: ExecutionContext): IAuthModuleOptions {
+  override getAuthenticateOptions(context: ExecutionContext): AuthGuardAuthenticateOptions {
     return { [ALLOW_UNVERIFIED_EMAIL_OPTION]: allowsUnverifiedEmail(context) }
   }
 

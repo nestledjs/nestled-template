@@ -73,9 +73,12 @@ export const appModules = [...coreModules, ...defaultModules, ...pluginModules]
     ConfigModule.forRoot({
       load: [configuration],
       validationSchema: validationSchema,
+      // @nestjs/config 12 validates through Standard Schema; Joi's own options go in libraryOptions.
       validationOptions: {
-        allowUnknown: true,
-        abortEarly: false,
+        libraryOptions: {
+          allowUnknown: true,
+          abortEarly: false,
+        },
       },
       isGlobal: true,
     }),

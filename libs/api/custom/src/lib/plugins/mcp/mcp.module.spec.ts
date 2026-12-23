@@ -40,7 +40,9 @@ function inventory(controller: { prototype: object }): RouteInventory {
     const metadata: Record<string, unknown> = {}
     for (const key of Reflect.getMetadataKeys(handler).map(String).sort()) {
       if (key === PATH_METADATA || key === METHOD_METADATA) continue
-      metadata[key] = Reflect.getMetadata(key, handler)
+      const value = Reflect.getMetadata(key, handler)
+      // @nestjs/throttler 6.8+ also records the options a decorator leaves unset, as undefined.
+      if (value !== undefined) metadata[key] = value
     }
     routes[name] = {
       route: `${RequestMethod[method]} ${Reflect.getMetadata(PATH_METADATA, handler)}`,

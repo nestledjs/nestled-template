@@ -1,5 +1,8 @@
 import nx from '@nx/eslint-plugin'
 import { createRequire } from 'node:module'
+import jsxA11yPlugin from 'eslint-plugin-jsx-a11y'
+import reactPlugin from 'eslint-plugin-react'
+import reactHooksPlugin from 'eslint-plugin-react-hooks'
 
 // Unused code is an error, not a warning: a warning never fails `nx run-many -t lint`, so unused
 // imports, locals and dead destructures reached CI (and Sonar) instead of failing at the desk.
@@ -114,6 +117,62 @@ export default [
     },
   },
 ]
+
+// The React, React hooks and accessibility rules nx.configs['flat/react'] applied before Nx 24.1. From 24.1 the
+// preset applies them only on ESLint 9 or older, since eslint-plugin-react and eslint-plugin-jsx-a11y
+// have no ESLint 10 release; both still lint correctly here. The same rules and levels as Nx 24.0.
+// Every React lint config spreads this after `nx.configs['flat/react']`, before `reactVersionSettings`.
+export const reactJsxRules = {
+  files: [
+    '**/*.ts',
+    '**/*.cts',
+    '**/*.mts',
+    '**/*.tsx',
+    '**/*.js',
+    '**/*.cjs',
+    '**/*.mjs',
+    '**/*.jsx',
+  ],
+  plugins: { 'jsx-a11y': jsxA11yPlugin, react: reactPlugin },
+  rules: {
+    // Nx 24.0 applied react-hooks' whole recommended set, React Compiler rules included.
+    ...reactHooksPlugin.configs.recommended.rules,
+    'react/forbid-foreign-prop-types': ['warn', { allowInPropTypes: true }],
+    'react/jsx-no-comment-textnodes': 'warn',
+    'react/jsx-no-duplicate-props': 'warn',
+    'react/jsx-no-target-blank': 'warn',
+    'react/jsx-no-undef': 'error',
+    'react/jsx-pascal-case': ['warn', { allowAllCaps: true, ignore: [] }],
+    'react/jsx-uses-vars': 'warn',
+    'react/no-danger-with-children': 'warn',
+    'react/no-direct-mutation-state': 'warn',
+    'react/no-is-mounted': 'warn',
+    'react/no-typos': 'error',
+    'react/jsx-uses-react': 'off',
+    'react/react-in-jsx-scope': 'off',
+    'react/require-render-return': 'error',
+    'react/style-prop-object': 'warn',
+    'react/jsx-no-useless-fragment': 'warn',
+    'jsx-a11y/accessible-emoji': 'warn',
+    'jsx-a11y/alt-text': 'warn',
+    'jsx-a11y/anchor-has-content': 'warn',
+    'jsx-a11y/anchor-is-valid': ['warn', { aspects: ['noHref', 'invalidHref'] }],
+    'jsx-a11y/aria-activedescendant-has-tabindex': 'warn',
+    'jsx-a11y/aria-props': 'warn',
+    'jsx-a11y/aria-proptypes': 'warn',
+    'jsx-a11y/aria-role': 'warn',
+    'jsx-a11y/aria-unsupported-elements': 'warn',
+    'jsx-a11y/heading-has-content': 'warn',
+    'jsx-a11y/iframe-has-title': 'warn',
+    'jsx-a11y/img-redundant-alt': 'warn',
+    'jsx-a11y/no-access-key': 'warn',
+    'jsx-a11y/no-distracting-elements': 'warn',
+    'jsx-a11y/no-redundant-roles': 'warn',
+    'jsx-a11y/role-has-required-aria-props': 'warn',
+    'jsx-a11y/role-supports-aria-props': 'warn',
+    'jsx-a11y/scope': 'warn',
+  },
+}
 
 // eslint-plugin-react (through `nx.configs['flat/react']`) sets `react.version: 'detect'`, and its
 // detection calls `context.getFilename()`, which ESLint 10 removed: every React lint crashes with

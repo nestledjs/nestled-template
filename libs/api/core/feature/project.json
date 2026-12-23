@@ -4,10 +4,15 @@
   "sourceRoot": "libs/api/core/feature/src",
   "projectType": "library",
   "tags": ["scope:api", "type:feature"],
-  "// targets": "to see all targets run: nx show project api-core-feature --web",
   "targets": {
     "test": {
-      "dependsOn": ["api-prisma:generate"]
+      "dependsOn": ["api-prisma:generate"],
+      "options": {
+        "env": {
+          "...": true,
+          "NODE_OPTIONS": "--experimental-vm-modules"
+        }
+      }
     }
   }
 }

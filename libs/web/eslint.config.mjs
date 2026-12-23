@@ -1,6 +1,7 @@
 import nx from '@nx/eslint-plugin'
 import baseConfig, {
   reactHooksRuleLevels,
+  reactJsxRules,
   reactVersionSettings,
   unusedVarsRule,
 } from '../../eslint.config.mjs'
@@ -8,6 +9,7 @@ import baseConfig, {
 export default [
   ...baseConfig,
   ...nx.configs['flat/react'],
+  reactJsxRules,
   reactVersionSettings,
   reactHooksRuleLevels,
   unusedVarsRule,
