@@ -1,0 +1,100 @@
+id: 2026-12-23-nx-24-1-nestjs-12
+title: 'Nx 24.1.1 and NestJS 12, with @nestledjs/generators 4.1.0 and @nestledjs/mcp 0.7.0'
+priority: normal
+area: infra
+type: deps
+delivery: hybrid
+
+intent: >
+  Move the workspace from Nx 24.0 to Nx 24.1.1 and, through the optional migration Nx 24.1 ships
+  for it (@nx/nest upgrade-to-nest-12), from NestJS 11 to NestJS 12. Nx releases the framework
+  versions it has tested together, so the two move as one.
+
+  Package work first: run `pnpm exec nx migrate 24.1.1`, then edit migrations.json so it keeps
+  every migration (the NestJS 12 one is optional: keep it), then `pnpm install` and
+  `pnpm exec nx migrate --run-migrations`. Pin `@nestledjs/generators` to 4.1.0 (its own Nx
+  dependencies are 24.1.1, so only one Nx is installed) and, if the app uses it,
+  `@nestledjs/mcp` to 0.7.0 (accepts NestJS 11 or 12; no behaviour change). Remove any
+  `nx>minimatch` override: Nx 24.1 uses minimatch 11 itself, and glob filters such as
+  `--projects='api*'` work again.
+
+  Then adapt the code, as the template did:
+
+  1. Node.js 24.9 or later for every Jest run, locally and in CI: NestJS 12 is ESM only and Jest
+     loads it only there, with `--experimental-vm-modules` (the migration adds it to the Jest
+     targets). On an older Node the migration keeps NestJS 11; move Node first, then run it.
+  2. `@nestjs/config` 12 validates through Standard Schema. With Joi (18 or later), Joi's own
+     options move under `validationOptions.libraryOptions`, for example
+     `validationOptions: { libraryOptions: { allowUnknown: true, abortEarly: false } }`.
+  3. `@nestjs/passport` 12: a guard overriding `getAuthenticateOptions` returns
+     `AuthGuardAuthenticateOptions` (from `@nestjs/passport`), not `IAuthModuleOptions`.
+  4. `@nestjs/graphql` 14 refuses to start when two resolvers declare the same field, and names
+     both. NestJS 11 silently used the one in the module scanned last. The template declared
+     `transferOrganizationOwnership` in both OrganizationResolver and AuthResolver; AuthResolver's,
+     whose `TransferOwnershipInput` is in the schema, is the one that ran, so the OrganizationResolver
+     copy is removed (and its entry in account-confirmation.guard.spec.ts). Keep whichever copy your
+     api-schema.graphql shows, unless the app deliberately changed it.
+  5. Lint: with ESLint 10, Nx 24.1's `flat/react` preset applies only the two react-hooks rules; the
+     16 eslint-plugin-react and 18 jsx-a11y rules it used to add are gone. The template restores
+     them as `reactJsxRules` in the root eslint config and spreads it into every React project's
+     config, and keeps eslint-plugin-react and eslint-plugin-jsx-a11y as dev dependencies (the
+     migration removes them). nx.json's lint `externalDependencies` name `eslint-plugin-import-x`,
+     which replaces `eslint-plugin-import`.
+  6. Tests that compare full Reflect metadata of throttled routes see `@nestjs/throttler` 6.8 record
+     the options a decorator leaves unset as `undefined`; ignore undefined values.
+
+why: >
+  Staying on the framework versions Nx tested with its release keeps generators, executors and the
+  framework in step. Nx 24.0.5 also calls minimatch.makeRe, which minimatch 11 removed, so any
+  workspace that forces minimatch 11 for the Dependabot alerts crashes on glob project filters.
+
+affectedPaths:
+  - package.json
+  - pnpm-lock.yaml
+  - nx.json
+  - migrations.json
+  - eslint.config.mjs
+  - '**/eslint.config.mjs'
+  - '**/project.json'
+  - apps/api/src/app.module.ts
+  - libs/api/utils/src/lib/guards/gql-auth.guard.ts
+  - libs/api/custom/src/lib/default/organization/organization.resolver.ts
+  - libs/api/custom/src/lib/plugins/auth/account-confirmation.guard.spec.ts
+  - libs/api/custom/src/lib/plugins/mcp/mcp.module.spec.ts
+  - .tool-versions
+  - .github/workflows/*.yml
+
+packageReleases:
+  - name: '@nestledjs/generators'
+    targetVersion: 4.1.0
+    versionRange: 4.1.0
+  - name: '@nestledjs/mcp'
+    sourcePath: libs/mcp
+    targetVersion: 0.7.0
+    versionRange: 0.7.0
+
+skipIf:
+  - The app is already on Nx 24.1 and NestJS 12.
+
+verification:
+  - pnpm install
+  - pnpm exec nx show projects --projects='api*'
+  - pnpm lint
+  - pnpm typecheck
+  - pnpm test
+  - pnpm build:api
+  - pnpm db-update
+  - pnpm test:e2e
+
+agentHints:
+  - >
+    Starting the API is the check for item 4: the duplicate-resolver error appears only at startup,
+    never in typecheck or unit tests. Run the app's e2e suite, or `pnpm db-update`, which boots it.
+  - >
+    Look at the app's own custom pipes (ArgumentMetadata is generic in NestJS 12), lifecycle hooks
+    that rely on another module's hook having run first (hooks now run in module hierarchy order),
+    and subclasses of injectables whose constructors use @Optional() (no longer inherited). The
+    template had none of these.
+  - >
+    NODE_ENV=production in the shell makes React's test build lack act(), and every React test then
+    fails with "React.act is not a function". Run tests with NODE_ENV=test.

@@ -157,7 +157,7 @@
             "eslint-plugin-react",
             "eslint-plugin-react-hooks",
             "eslint-plugin-jsx-a11y",
-            "eslint-plugin-import",
+            "eslint-plugin-import-x",
             "eslint-plugin-storybook",
             "eslint-config-prettier",
             "jsonc-eslint-parser"

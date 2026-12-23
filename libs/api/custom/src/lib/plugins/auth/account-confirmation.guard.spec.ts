@@ -10,7 +10,6 @@ import {
 import { AuthResolver } from './auth.resolver'
 import { AuthService } from './auth.service'
 import { ApiTokensResolver } from '../api-tokens/api-tokens.resolver'
-import { OrganizationResolver } from '../../default/organization/organization.resolver'
 
 jest.mock('google-auth-library', () => ({
   OAuth2Client: jest.fn().mockImplementation(() => ({ verifyIdToken: jest.fn() })),
@@ -163,10 +162,6 @@ describe('AccountConfirmationGuard', () => {
     ['unlinkOAuthAccount', AuthResolver.prototype.unlinkOAuthAccount],
     ['deleteUserAccount', AuthResolver.prototype.deleteUserAccount],
     ['transferOrganizationOwnership', AuthResolver.prototype.transferOrganizationOwnership],
-    [
-      'transferOrganizationOwnership (organization resolver)',
-      OrganizationResolver.prototype.transferOrganizationOwnership,
-    ],
     ['generateApiToken', ApiTokensResolver.prototype.generateApiToken],
     ['rotateApiToken', ApiTokensResolver.prototype.rotateApiToken],
   ])('%s', (_name, handler) => {
