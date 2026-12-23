@@ -1,0 +1,340 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index fa6eb49..51ccac1 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -38,6 +38,10 @@ permissions:
+ # with a lower --parallel. Test runners start worker processes that inherit NODE_OPTIONS; the cap
+ # bounds each one, and none comes near it in practice.
+ #
++# A Jest target's own env replaces NODE_OPTIONS rather than adding to it: the Jest targets set
++# --experimental-vm-modules (NestJS 12 is ESM only), so they repeat the tests job's 3 GB cap
++# themselves (`--max-old-space-size=3072` in each project.json). Change both together.
++#
+ # The runner label comes from the CI_RUNNER repository variable (Settings > Secrets and variables >
+ # Actions > Variables), so moving every job to another runner is a setting, not a workflow change.
+ # Unset, it is GitHub's standard runner.
+diff --git a/.nestled-updates/upgrade-notes/2026-12-23-jest-heap-cap-after-nest-12.yaml b/.nestled-updates/upgrade-notes/2026-12-23-jest-heap-cap-after-nest-12.yaml
+new file mode 100644
+index 0000000..f78a514
+--- /dev/null
++++ b/.nestled-updates/upgrade-notes/2026-12-23-jest-heap-cap-after-nest-12.yaml
+@@ -0,0 +1,33 @@
++id: 2026-12-23-jest-heap-cap-after-nest-12
++title: 'Jest targets keep the CI heap cap after the NestJS 12 migration'
++priority: normal
++area: infra
++type: correctness
++delivery: code-patch
++applyAfter: [2026-12-23-nx-24-1-nestjs-12]
++
++intent: >
++  The NestJS 12 migration sets `NODE_OPTIONS: --experimental-vm-modules` in each Jest target's env.
++  A target's env replaces NODE_OPTIONS rather than adding to it, so the CI test job's
++  `--max-old-space-size` cap no longer reaches Jest or its workers. Put the cap back in each Jest
++  target: `"NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"` (the template's
++  tests job value; use your own CI's). In libs/api/custom/jest.config.ts set
++  `maxWorkers: Math.max(2, availableParallelism() - 1)` and `workerIdleMemoryLimit: '1GB'`: with
++  --experimental-vm-modules every test file's module graph stays alive in its worker, and on a
++  2-vCPU runner Jest otherwise runs the whole suite in one process, which outgrows 3 GB.
++
++why: >
++  Without the cap, Jest processes grow past what the runner has and the job dies or runs out of
++  memory, as a larger api-custom suite did after the NestJS 12 upgrade. Skip this if your CI's
++  Jest runs pass reliably and set no heap cap.
++
++affectedPaths:
++  - '**/project.json'
++  - libs/api/custom/jest.config.ts
++  - .github/workflows/ci.yml
++
++skipIf:
++  - The app already sets the heap cap in its Jest targets and worker recycling in api-custom.
++
++verification:
++  - pnpm exec nx run-many -t test --parallel=2
+diff --git a/libs/api/config/project.json b/libs/api/config/project.json
+index 39a2b73..2e1694c 100644
+--- a/libs/api/config/project.json
++++ b/libs/api/config/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/core/data-access/project.json b/libs/api/core/data-access/project.json
+index 00a55e7..0ba2b92 100644
+--- a/libs/api/core/data-access/project.json
++++ b/libs/api/core/data-access/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/core/feature/project.json b/libs/api/core/feature/project.json
+index 9d65cbb..fa8d376 100644
+--- a/libs/api/core/feature/project.json
++++ b/libs/api/core/feature/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/core/models/project.json b/libs/api/core/models/project.json
+index da81e0e..93b43bc 100644
+--- a/libs/api/core/models/project.json
++++ b/libs/api/core/models/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/custom/jest.config.ts b/libs/api/custom/jest.config.ts
+index 4049dce..09cd296 100644
+--- a/libs/api/custom/jest.config.ts
++++ b/libs/api/custom/jest.config.ts
+@@ -1,7 +1,16 @@
++import { availableParallelism } from 'node:os'
++
+ export default {
+   displayName: 'api-custom',
+   preset: '../../../jest.preset.js',
+   testEnvironment: 'node',
++  // NestJS 12 is ESM only and Jest loads it through --experimental-vm-modules, which keeps every
++  // test file's module graph alive in the worker that ran it. In one long-lived process (Jest runs
++  // in band when it gets one worker, as on a 2-vCPU CI runner) a large suite outgrows the 3 GB heap
++  // the CI test job allows. At least two workers keeps Jest out of band, and a worker that passes
++  // 1 GB is replaced between files.
++  maxWorkers: Math.max(2, availableParallelism() - 1),
++  workerIdleMemoryLimit: '1GB',
+   transform: {
+     '^.+\\.[tj]s$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
+   },
+diff --git a/libs/api/custom/project.json b/libs/api/custom/project.json
+index 435d22c..0555322 100644
+--- a/libs/api/custom/project.json
++++ b/libs/api/custom/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/generated-crud/data-access/project.json b/libs/api/generated-crud/data-access/project.json
+index 81b3e53..bc1f439 100644
+--- a/libs/api/generated-crud/data-access/project.json
++++ b/libs/api/generated-crud/data-access/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/generated-crud/feature/project.json b/libs/api/generated-crud/feature/project.json
+index e7c4ff5..d2e2af7 100644
+--- a/libs/api/generated-crud/feature/project.json
++++ b/libs/api/generated-crud/feature/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/integrations/project.json b/libs/api/integrations/project.json
+index 0611f10..50483df 100644
+--- a/libs/api/integrations/project.json
++++ b/libs/api/integrations/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/prisma/project.json b/libs/api/prisma/project.json
+index 6284c0c..b04ea6e 100644
+--- a/libs/api/prisma/project.json
++++ b/libs/api/prisma/project.json
+@@ -17,7 +17,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/libs/api/utils/project.json b/libs/api/utils/project.json
+index 3a3cff2..ee7d700 100644
+--- a/libs/api/utils/project.json
++++ b/libs/api/utils/project.json
+@@ -10,7 +10,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
+diff --git a/package.json b/package.json
+index 2485c67..6f45cfb 100644
+--- a/package.json
++++ b/package.json
+@@ -120,7 +120,7 @@
+     "@nestledjs/forms": "0.10.1",
+     "@nestledjs/forms-core": "0.10.0",
+     "@nestledjs/generators": "4.1.0",
+-    "@nestledjs/mcp": "0.7.0",
++    "@nestledjs/mcp": "^0.7.0",
+     "@nestledjs/shared-components": "^1.0.21",
+     "@nx/devkit": "24.1.1",
+     "@octokit/oauth-app": "^8.0.4",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 4552f74..7634ee9 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -164,18 +164,18 @@ importers:
+         version: 6.7.1(@nestjs/common@12.7.6(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.7.6)(reflect-metadata@0.2.2)
+       '@nestledjs/data-browser':
+         specifier: ^1.0.32
+-        version: 1.0.32(74d3a9150620ac0bcb11add8017614cf)
++        version: 1.0.32(dea60791f2759440b0c4b3180af838f0)
+       '@nestledjs/forms':
+         specifier: 0.10.1
+-        version: 0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
++        version: 0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.94.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+       '@nestledjs/forms-core':
+         specifier: 0.10.0
+-        version: 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
++        version: 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+       '@nestledjs/generators':
+         specifier: 4.1.0
+         version: 4.1.0(647e013afbf175949b7b30ee218eb2cd)
+       '@nestledjs/mcp':
+-        specifier: 0.7.0
++        specifier: ^0.7.0
+         version: 0.7.0(@modelcontextprotocol/server@2.4.0)(@nestjs/common@12.7.6(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.7.6)(@nestjs/throttler@6.7.1(@nestjs/common@12.7.6(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.7.6)(reflect-metadata@0.2.2))(@types/express@5.0.6)(express@5.3.0)
+       '@nestledjs/shared-components':
+         specifier: ^1.0.21
+@@ -12402,16 +12402,6 @@ packages:
+     peerDependencies:
+       react: 19.1.0
+ 
+-  react-hook-form@7.91.0:
+-    resolution: {integrity: sha512-5BEBUnCBwa28AFXYTYmOaB/+CSpJ/+CWVASHEvIGUzFdHyUiPHeRhG7r5hOZ8nZi0yP7pbHdFNXO/p31EKTJFQ==}
+-    engines: {node: '>=18.0.0'}
+-    peerDependencies:
+-      '@types/react': '*'
+-      react: 19.1.0
+-    peerDependenciesMeta:
+-      '@types/react':
+-        optional: true
+-
+   react-hook-form@7.94.0:
+     resolution: {integrity: sha512-ebG11u+E3Lu652Gvm5aoX6UjUnbXttjXfdUWMPYnrw8qzEnYHvicgruSyX0ITOxhKABm6Mzaswbe568ZUzDvEA==}
+     engines: {node: '>=18.0.0'}
+@@ -18439,12 +18429,12 @@ snapshots:
+     dependencies:
+       react: 19.1.0
+ 
+-  '@nestledjs/data-browser@1.0.32(74d3a9150620ac0bcb11add8017614cf)':
++  '@nestledjs/data-browser@1.0.32(dea60791f2759440b0c4b3180af838f0)':
+     dependencies:
+       '@apollo/client': 4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       '@heroicons/react': 2.2.0(react@19.1.0)
+-      '@nestledjs/forms': 0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+-      '@nestledjs/forms-core': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
++      '@nestledjs/forms': 0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.94.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
++      '@nestledjs/forms-core': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+       '@nestledjs/shared-components': 1.0.21(@heroicons/react@2.2.0(react@19.1.0))(react-router@7.18.5(react-dom@19.1.0(react@19.1.0))(react@19.1.0))(react@19.1.0)
+       react: 19.1.0
+       react-router: 7.18.5(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+@@ -18459,24 +18449,24 @@ snapshots:
+     optionalDependencies:
+       '@prisma/internals': 7.10.1(magicast@0.5.5)(typescript@6.0.3)
+ 
+-  '@nestledjs/forms-core@0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)':
++  '@nestledjs/forms-core@0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)':
+     dependencies:
+       '@graphql-typed-document-node/core': 3.2.0(graphql@16.14.2)
+       dayjs: 1.11.23
+       graphql: 16.14.2
+       react: 19.1.0
+-      react-hook-form: 7.91.0(@types/react@19.1.0)(react@19.1.0)
++      react-hook-form: 7.94.0(@types/react@19.1.0)(react@19.1.0)
+       zod: 4.6.7
+     optionalDependencies:
+       '@apollo/client': 4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+ 
+-  '@nestledjs/forms@0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)':
++  '@nestledjs/forms@0.10.1(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.1.0(react@19.1.0))(react-hook-form@7.94.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)':
+     dependencies:
+-      '@nestledjs/forms-core': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
++      '@nestledjs/forms-core': 0.10.0(@apollo/client@4.1.8(graphql-ws@6.4.1(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.1.0)(react@19.1.0))(react@19.1.0)(zod@4.6.7)
+       dayjs: 1.11.23
+       react: 19.1.0
+       react-dom: 19.1.0(react@19.1.0)
+-      react-hook-form: 7.91.0(@types/react@19.1.0)(react@19.1.0)
++      react-hook-form: 7.94.0(@types/react@19.1.0)(react@19.1.0)
+       react-phone-number-input: 3.4.18(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+       zod: 4.6.7
+     optionalDependencies:
+@@ -28694,18 +28684,11 @@ snapshots:
+       react: 19.1.0
+     optional: true
+ 
+-  react-hook-form@7.91.0(@types/react@19.1.0)(react@19.1.0):
+-    dependencies:
+-      react: 19.1.0
+-    optionalDependencies:
+-      '@types/react': 19.1.0
+-
+   react-hook-form@7.94.0(@types/react@19.1.0)(react@19.1.0):
+     dependencies:
+       react: 19.1.0
+     optionalDependencies:
+       '@types/react': 19.1.0
+-    optional: true
+ 
+   react-hot-toast@2.6.1(@types/react-dom@19.1.0(@types/react@19.1.0))(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0):
+     dependencies:
+diff --git a/project.json b/project.json
+index 849ee2e..98c87d5 100644
+--- a/project.json
++++ b/project.json
+@@ -15,7 +15,7 @@
+       "options": {
+         "env": {
+           "...": true,
+-          "NODE_OPTIONS": "--experimental-vm-modules"
++          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
+         }
+       }
+     }
