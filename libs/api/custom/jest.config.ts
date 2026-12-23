@@ -1,7 +1,16 @@
+import { availableParallelism } from 'node:os'
+
 export default {
   displayName: 'api-custom',
   preset: '../../../jest.preset.js',
   testEnvironment: 'node',
+  // NestJS 12 is ESM only and Jest loads it through --experimental-vm-modules, which keeps every
+  // test file's module graph alive in the worker that ran it. In one long-lived process (Jest runs
+  // in band when it gets one worker, as on a 2-vCPU CI runner) a large suite outgrows the 3 GB heap
+  // the CI test job allows. At least two workers keeps Jest out of band, and a worker that passes
+  // 1 GB is replaced between files.
+  maxWorkers: Math.max(2, availableParallelism() - 1),
+  workerIdleMemoryLimit: '1GB',
   transform: {
     '^.+\\.[tj]s$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
   },

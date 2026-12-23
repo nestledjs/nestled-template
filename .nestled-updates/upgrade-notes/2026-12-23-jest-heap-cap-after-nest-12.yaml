@@ -1,0 +1,33 @@
+id: 2026-12-23-jest-heap-cap-after-nest-12
+title: 'Jest targets keep the CI heap cap after the NestJS 12 migration'
+priority: normal
+area: infra
+type: correctness
+delivery: code-patch
+applyAfter: [2026-12-23-nx-24-1-nestjs-12]
+
+intent: >
+  The NestJS 12 migration sets `NODE_OPTIONS: --experimental-vm-modules` in each Jest target's env.
+  A target's env replaces NODE_OPTIONS rather than adding to it, so the CI test job's
+  `--max-old-space-size` cap no longer reaches Jest or its workers. Put the cap back in each Jest
+  target: `"NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"` (the template's
+  tests job value; use your own CI's). In libs/api/custom/jest.config.ts set
+  `maxWorkers: Math.max(2, availableParallelism() - 1)` and `workerIdleMemoryLimit: '1GB'`: with
+  --experimental-vm-modules every test file's module graph stays alive in its worker, and on a
+  2-vCPU runner Jest otherwise runs the whole suite in one process, which outgrows 3 GB.
+
+why: >
+  Without the cap, Jest processes grow past what the runner has and the job dies or runs out of
+  memory, as a larger api-custom suite did after the NestJS 12 upgrade. Skip this if your CI's
+  Jest runs pass reliably and set no heap cap.
+
+affectedPaths:
+  - '**/project.json'
+  - libs/api/custom/jest.config.ts
+  - .github/workflows/ci.yml
+
+skipIf:
+  - The app already sets the heap cap in its Jest targets and worker recycling in api-custom.
+
+verification:
+  - pnpm exec nx run-many -t test --parallel=2

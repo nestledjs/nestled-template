@@ -120,7 +120,7 @@
     "@nestledjs/forms": "0.10.1",
     "@nestledjs/forms-core": "0.10.0",
     "@nestledjs/generators": "4.1.0",
-    "@nestledjs/mcp": "0.7.0",
+    "@nestledjs/mcp": "^0.7.0",
     "@nestledjs/shared-components": "^1.0.21",
     "@nx/devkit": "24.1.1",
     "@octokit/oauth-app": "^8.0.4",

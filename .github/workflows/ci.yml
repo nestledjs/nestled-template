@@ -38,6 +38,10 @@ permissions:
 # with a lower --parallel. Test runners start worker processes that inherit NODE_OPTIONS; the cap
 # bounds each one, and none comes near it in practice.
 #
+# A Jest target's own env replaces NODE_OPTIONS rather than adding to it: the Jest targets set
+# --experimental-vm-modules (NestJS 12 is ESM only), so they repeat the tests job's 3 GB cap
+# themselves (`--max-old-space-size=3072` in each project.json). Change both together.
+#
 # The runner label comes from the CI_RUNNER repository variable (Settings > Secrets and variables >
 # Actions > Variables), so moving every job to another runner is a setting, not a workflow change.
 # Unset, it is GitHub's standard runner.

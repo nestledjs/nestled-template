@@ -15,7 +15,7 @@
       "options": {
         "env": {
           "...": true,
-          "NODE_OPTIONS": "--experimental-vm-modules"
+          "NODE_OPTIONS": "--experimental-vm-modules --max-old-space-size=3072"
         }
       }
     }
