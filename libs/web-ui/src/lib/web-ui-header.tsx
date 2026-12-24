@@ -11,6 +11,7 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline'
 import { Link } from 'react-router'
+import { safeLocalStorage } from '@nestled-template/shared/utils'
 
 interface WebUiHeaderNavProps {
   name: string
@@ -194,9 +195,10 @@ export function WebUiHeader(props: Readonly<WebUiHeaderProps>) {
   }>({ theme: 'dark', themeLoaded: false })
 
   useEffect(() => {
-    const saved = globalThis.localStorage?.getItem('theme') as 'light' | 'dark' | null
+    const saved = safeLocalStorage.get('theme')
     // localStorage is browser-only. Read during render, it would make the hydrated HTML differ from
-    // the server's, so the saved theme is read once after mount.
+    // the server's, so the saved theme is read once after mount. Where storage is blocked, reading
+    // it throws; safeLocalStorage reads that as no saved theme.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- syncs browser-only state after hydration
     setThemeState(current => ({
       theme: saved === 'light' || saved === 'dark' ? saved : current.theme,
@@ -213,8 +215,8 @@ export function WebUiHeader(props: Readonly<WebUiHeaderProps>) {
     } else {
       root.classList.remove('dark')
     }
-    // Save to localStorage for persistence
-    globalThis.localStorage.setItem('theme', theme)
+    // Save to localStorage for persistence (a no-op where storage is blocked; the cookie still works)
+    safeLocalStorage.set('theme', theme)
     // Save to cookie for SSR
     document.cookie = `theme=${theme}; path=/; max-age=31536000; SameSite=Lax`
   }, [theme, themeLoaded])

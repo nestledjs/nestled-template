@@ -94,8 +94,11 @@ export function Layout({ children }: Readonly<{ children: ReactNode }>) {
           dangerouslySetInnerHTML={{
             __html: `
               (function() {
+                // Everything stays inside the try: where storage is blocked (Safari with all
+                // cookies blocked, some in-app browsers), merely reading localStorage throws
+                // "SecurityError: The operation is insecure." This inline script cannot import
+                // safeLocalStorage, so it guards itself; the theme cookie still applies.
                 try {
-                  // Get theme from localStorage
                   var localTheme = localStorage.getItem('theme');
 
                   // If localStorage has a theme, update the class if needed
