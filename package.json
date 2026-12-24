@@ -192,7 +192,6 @@
     "social-links": "^1.15.1",
     "speakeasy": "^2.0.0",
     "stripe": "22.0.2",
-    "stylus": "github:stylus/stylus#0.64.0",
     "tailwind-merge": "^3.6.0",
     "twilio": "^6.0.2",
     "uuid": "^14.0.1",
@@ -309,7 +308,6 @@
   },
   "pnpm": {
     "overrides": {
-      "stylus": "github:stylus/stylus#0.64.0",
       "sha.js": "^2.4.12",
       "baseline-browser-mapping": "2.11.0",
       "@apollo/client": "4.1.8",
