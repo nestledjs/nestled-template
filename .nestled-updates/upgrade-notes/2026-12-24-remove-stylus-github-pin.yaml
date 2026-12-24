@@ -1,0 +1,51 @@
+id: 2026-12-24-remove-stylus-github-pin
+title: 'Remove the unused stylus dependency and its GitHub pin'
+priority: low
+area: infra
+type: deps
+delivery: code-patch
+applyAfter: [2026-12-24-security-refresh-remove-verdaccio]
+
+intent: >
+  Remove `stylus`, which nothing in the template uses. It was a runtime dependency pinned to
+  `github:stylus/stylus#0.64.0`, with a pnpm override of the same value. The pin dates from a brief
+  period in 2025 when the npm registry withdrew the package, so installs fetched it from GitHub
+  instead; npm has served the same 0.64.0 release again for a long time. Vite only lists stylus as
+  an optional peer, for projects that write `.styl` files, and the template has none.
+
+  - Remove `"stylus"` from dependencies in the root package.json.
+  - Remove the `"stylus"` entry from `pnpm.overrides`.
+  - Regenerate the lockfile. pnpm keeps an optional peer it once resolved, so stylus can stay in the
+    lockfile after the dependency is gone. If `pnpm why -r stylus` still lists it, add
+    `"stylus": "-"` to `pnpm.overrides`, run `pnpm install --no-frozen-lockfile`, remove that
+    override again and run `pnpm install --no-frozen-lockfile` once more. Only Vite's peer
+    metadata (`stylus: '>=0.54.8'`, `transitivePeerDependencies: - stylus`) should remain.
+
+why: >
+  An unused runtime dependency fetched from a Git host adds a network source to every install and a
+  package to every production image, for no benefit. It also made the lockfile reference a GitHub
+  tarball URL, which public-content checks have to review by hand.
+
+affectedPaths:
+  - package.json
+  - pnpm-lock.yaml
+
+skipIf:
+  - The app's package.json declares no stylus and `pnpm why -r stylus` lists nothing.
+
+verification:
+  - pnpm install --frozen-lockfile
+  - pnpm why -r stylus
+  - pnpm lint
+  - pnpm build:api
+  - pnpm exec nx run web:react-router:build --skip-nx-cache
+
+agentHints:
+  - >
+    If the app has its own `.styl` files or imports stylus anywhere
+    (`git grep -nE "\.styl\b|stylus"`, ignoring the lockfile), keep stylus but switch it to the npm
+    release: `"stylus": "^0.64.0"` in dependencies (devDependencies if only the build uses it) and
+    no override. Record the note as adapted with that reason.
+  - >
+    Never replace a customized lockfile with the template's; remove the entries and let pnpm
+    resolve locally.
