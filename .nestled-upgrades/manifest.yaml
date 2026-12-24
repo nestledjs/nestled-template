@@ -1,7 +1,7 @@
 schemaVersion: 1
 generatedAt: 2026-12-24
 channels:
-  canary: 2026.12.21
+  canary: 2026.12.22
   stable: 2026.12.14
 releases:
   - id: 2026.08.0
@@ -4899,3 +4899,30 @@ releases:
           - The project names in the verification commands are the template's (`utils` is libs/shared/utils); use the app's own names from `pnpm exec nx show projects`.
           - "To reproduce by hand: Safari, Settings > Privacy > Block All Cookies, then load any page."
         patch: patches/2026-12-24-safe-browser-storage.diff
+  - id: 2026.12.22
+    date: 2026-12-24
+    title: Remove the unused stylus dependency
+    templateCommit: "9706489"
+    notes:
+      - id: 2026-12-24-remove-stylus-github-pin
+        title: Remove the unused stylus dependency and its GitHub pin
+        delivery: code-patch
+        intent: "Remove `stylus`, which nothing in the template uses. It was a runtime dependency pinned to `github:stylus/stylus#0.64.0`, with a pnpm override of the same value. The pin dates from a brief period in 2025 when the npm registry withdrew the package, so installs fetched it from GitHub instead; npm has served the same 0.64.0 release again for a long time. Vite only lists stylus as an optional peer, for projects that write `.styl` files, and the template has none. - Remove `\"stylus\"` from dependencies in the root package.json. - Remove the `\"stylus\"` entry from `pnpm.overrides`. - Regenerate the lockfile. pnpm keeps an optional peer it once resolved, so stylus can stay in the lockfile after the dependency is gone. If `pnpm why -r stylus` still lists it, add `\"stylus\": \"-\"` to `pnpm.overrides`, run `pnpm install --no-frozen-lockfile`, remove that override again and run `pnpm install --no-frozen-lockfile` once more. Only Vite's peer metadata (`stylus: '>=0.54.8'`, `transitivePeerDependencies: - stylus`) should remain."
+        area: infra
+        affectedPaths:
+          - package.json
+          - pnpm-lock.yaml
+        verification:
+          - pnpm install --frozen-lockfile
+          - pnpm why -r stylus
+          - pnpm lint
+          - "pnpm build:api"
+          - "pnpm exec nx run web:react-router:build --skip-nx-cache"
+        skipIf:
+          - The app's package.json declares no stylus and `pnpm why -r stylus` lists nothing.
+        agentHints:
+          - "If the app has its own `.styl` files or imports stylus anywhere (`git grep -nE \"\\.styl\\b|stylus\"`, ignoring the lockfile), keep stylus but switch it to the npm release: `\"stylus\": \"^0.64.0\"` in dependencies (devDependencies if only the build uses it) and no override. Record the note as adapted with that reason."
+          - Never replace a customized lockfile with the template's; remove the entries and let pnpm resolve locally.
+        applyAfter:
+          - 2026-12-24-security-refresh-remove-verdaccio
+        patch: patches/2026-12-24-remove-stylus-github-pin.diff
