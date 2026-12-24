@@ -35,8 +35,9 @@ const PROBE_KEY = '__nestled_storage_probe__'
  */
 function resolveStorage(name: StorageName): Storage | null {
   try {
-    // The getter is what throws where storage is blocked.
-    const storage = (globalThis as unknown as Partial<Record<StorageName, Storage>>)[name]
+    // The getter is what throws where storage is blocked. Absent on a server render, whatever the
+    // DOM typings say.
+    const storage: Storage | undefined = globalThis[name]
     return storage ?? null
   } catch {
     return null
