@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-23
+generatedAt: 2026-12-24
 channels:
-  canary: 2026.12.19
+  canary: 2026.12.21
   stable: 2026.12.14
 releases:
   - id: 2026.08.0
@@ -4831,3 +4831,71 @@ releases:
         applyAfter:
           - 2026-12-23-nx-24-1-nestjs-12
         patch: patches/2026-12-23-jest-heap-cap-after-nest-12.diff
+  - id: 2026.12.20
+    date: 2026-12-24
+    title: Security refresh and remove unused Verdaccio
+    templateCommit: d742d2e
+    notes:
+      - id: 2026-12-24-security-refresh-remove-verdaccio
+        title: Security refresh (axios 1.23, http-cache-semantics, domutils, postcss-selector-parser, minimatch) and remove the unused Verdaccio registry
+        delivery: code-patch
+        intent: "Clear the open dependency advisories and remove the Nx local-registry scaffolding that nothing uses. No direct dependency other than axios changes range. Security fixes (root package.json; preserve newer patched versions and unrelated overrides): - axios below 1.22.0 (high GHSA-6746-99mh-37fc, fixed in 1.21.0; moderate GHSA-26pv-57r2-4g6r, fixed in 1.22.0). axios is a runtime dependency of the API. Raise the direct dependency to `\"axios\": \"^1.23.0\"`, and replace the override `\"axios@>=1.13.0 <1.20.0\": \"1.20.0\"` with `\"axios@>=1.0.0 <1.22.0\": \"1.23.0\"` so copies pulled in by @nestjs/axios, twilio and imagekit move too. - http-cache-semantics below 4.3.0 (high GHSA-f27v-pv5m-c5g6). Every parent accepts 4.3.0 within its range: `pnpm update -r --depth Infinity http-cache-semantics`. No override. - domutils 4.0.2 and below (high GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr, plus four medium). It arrives through css-select under svgo (cssnano's postcss-svgo and @svgr/plugin-svgo). The latest svgo and css-select still require domutils 3, so there is no upstream fix: add the override `\"domutils@<4.1.0\": \"4.1.2\"`. domutils 4 is ESM only; Node 24 loads it from svgo's CommonJS code with require(esm), and svgo passes its own tree adapter, so behaviour is unchanged. - postcss-selector-parser below 6.1.6 (medium GHSA-67xj-gfww-g738, a new advisory that the earlier 6.1.5 pin does not cover). @tailwindcss/typography pins 6.0.10 exactly: change the override `\"postcss-selector-parser@<6.1.5\": \"6.1.5\"` to `\"postcss-selector-parser@<6.1.6\": \"6.1.6\"`. Keep the `>=7.0.0 <7.1.8` override. - minimatch 11.0.6 to 11.0.9 (low GHSA-3924-r96c-gp9w). @nx/devkit 24.1.1 pins 11.0.8 exactly: widen the existing override `\"minimatch@>=7.0.0 <11.0.8\": \"11.0.12\"` to `\"minimatch@>=7.0.0 <11.0.10\": \"11.0.12\"`. 11.0.12 still has makeRe, so Nx glob project filters keep working. Remove Verdaccio. The root project.json carried an `@nx/js:verdaccio` `local-registry` target pointing at `.verdaccio/config.yml`, a file the template never had; it is leftover Nx scaffolding for publishing to a local registry. Its devDependency kept minimatch 7.4.9 (medium GHSA-c859-jr93-m5j4 and GHSA-g3hv-75wg-m249) and an old ajv (GHSA-2g4f-4pwh-qvx6) in the tree. - Delete the `local-registry` target from the root project.json (keep its other targets). - Remove `\"verdaccio\"` from devDependencies. - Remove the overrides `\"@verdaccio/core>minimatch\"`, `\"@verdaccio/config>minimatch\"`, `\"@verdaccio/utils>minimatch\"` and `\"@verdaccio/core>ajv\"`. - Delete `.verdaccio/` and `tmp/local-registry/` if the app has them, and any script or CI step that runs `nx local-registry` (the template had none). Then regenerate the lockfile with `pnpm install --no-frozen-lockfile`. @nx/js declares verdaccio as an optional peer, and pnpm keeps an optional peer it once resolved, so verdaccio and its @verdaccio/* packages can stay in the lockfile after the devDependency is gone. If `pnpm why -r verdaccio` still lists it, delete the lockfile's `verdaccio@` and `@verdaccio/*` package and snapshot entries (and the `(verdaccio@…)` peer suffixes that reference them), then run `pnpm install --no-frozen-lockfile` again. Only `transitivePeerDependencies: - verdaccio` lines should remain."
+        area: infra
+        affectedPaths:
+          - package.json
+          - pnpm-lock.yaml
+          - project.json
+        verification:
+          - pnpm install --frozen-lockfile
+          - pnpm audit
+          - pnpm why -r verdaccio
+          - pnpm exec nx show projects --projects='api*'
+          - pnpm lint
+          - pnpm test
+          - "pnpm build:api"
+          - "pnpm exec nx run web:react-router:build --skip-nx-cache"
+        skipIf:
+          - The app's lockfile already has axios 1.22.0 or later, http-cache-semantics 4.3.0 or later, domutils 4.1.0 or later, postcss-selector-parser 6.1.6 or later (or none of it), minimatch outside 7.0.0 to 11.0.9, and no verdaccio.
+        agentHints:
+          - Merge the overrides into the app's own manifest and resolve locally. Never replace a customized lockfile with the template's. Compare `pnpm audit` before and after; the template reports no known vulnerabilities after this change.
+          - If the app actually publishes packages through a local Verdaccio (it would have a `.verdaccio/config.yml` and a script or CI step calling `nx local-registry`), keep it and record the Verdaccio part as skipped; apply the security fixes regardless.
+          - "The app may call axios with a baseURL of \"/\" and rely on absolute URLs being rejected; GHSA-26pv-57r2-4g6r is about exactly that bypass, and 1.22.0 closes it. Check app code that builds axios instances with `allowAbsoluteUrls: false`."
+          - Changes to package.json and the lockfile may redeploy every service that watches them. Identify those services and confirm long-running workers are idle, or that an interrupted job can resume, before merging.
+        applyAfter:
+          - 2026-12-23-transitive-security-parse5-mysql2
+        patch: patches/2026-12-24-security-refresh-remove-verdaccio.diff
+  - id: 2026.12.21
+    date: 2026-12-24
+    title: Safe browser storage
+    templateCommit: 0aa35c1
+    notes:
+      - id: 2026-12-24-safe-browser-storage
+        title: "Blocked browser storage no longer crashes pages: safeLocalStorage / safeSessionStorage and a lint rule"
+        delivery: code-patch
+        intent: "Where the browser blocks storage (Safari with \"Block All Cookies\", some in-app browsers and privacy modes), merely reading `localStorage` or `sessionStorage` throws `SecurityError: The operation is insecure.` A `typeof localStorage === 'undefined'` check does not protect, because the property getter itself throws, and so does `globalThis.localStorage?.x`. An unguarded read in code that runs on every page takes the whole page down to the root error boundary. In the template, the header's theme effects read and wrote `globalThis.localStorage` unguarded on every page, so every page failed for those visitors. 1. Add `libs/shared/utils/src/lib/safe-storage.ts` (exported from `@nestled-template/shared/utils`) with `safeLocalStorage` and `safeSessionStorage`, each with `get(key)`, `set(key, value)`, `remove(key)` and `isAvailable()`. Every access, including looking the storage object up on `globalThis`, is inside try/catch; failure reads as \"not stored\": `get` returns null, `set` and `remove` return false. A server render, with no storage, reads the same way. Copy the template's file and its spec (`safe-storage.spec.ts`, which covers a throwing getter, throwing methods and no storage at all). 2. Move every direct use to the helper. In the template: the header's saved-theme read and write (`libs/web-ui/src/lib/web-ui-header.tsx`), the active-organization read and write (`getStoredActiveOrganizationId` / `storeActiveOrganizationId` in `libs/shared/apollo/src/lib/apollo.ts`) and the API-recovery reload limit (`reloadForRecovery` in `apps/web/app/api-availability.ts`). Behaviour is unchanged where storage works. 3. The root Layout's inline theme script (`apps/web/app/root.tsx`) cannot import the helper, so it keeps its whole body, including the `localStorage.getItem('theme')` read, inside its own try/catch. Check the app's copy does too, and any other inline script that touches storage. 4. Lint rule. The root `eslint.config.mjs` exports `browserStorageRule`, in the default config, which fails on `localStorage` / `sessionStorage` as globals (`no-restricted-globals`) and as properties of `window`, `globalThis`, `self`, `parent`, `top` and `frames` (`no-restricted-properties`). It exempts `**/safe-storage.ts`, spec and test files, `**/tests/**` and test-setup files, which stub or inspect storage on purpose. It also exempts `**/src/lib/utils/secure-storage.ts`, the embedded data-browser library's storage module (a published package that cannot import the helper, and guards every access itself); apps that consume `@nestledjs/data-browser` from npm can drop that entry. `nx.configs['flat/react']` sets its own `no-restricted-globals` list, which replaces the base one, so the root config also exports `reactBrowserStorageRule` (the same rule with Nx's confusing-browser-globals list kept) and every React project's `eslint.config.mjs` spreads it after `unusedVarsRule`, following `nx.configs['flat/react']`. 5. A regression test, `apps/web/tests/blocked-storage.spec.tsx`, installs a throwing `localStorage` and `sessionStorage` getter and renders a public page through the root Layout, App and the public layout (with the header), checks the root error boundary did not render, runs the root Layout's inline theme script with storage blocked, and checks the API-recovery reload still happens. Then run `pnpm lint`. The rule finds the app's own direct uses; move each one to the helper (a `typeof` check or an existing try/catch around a direct use is not enough reason to keep it)."
+        area: web
+        affectedPaths:
+          - libs/shared/utils/src/lib/safe-storage.ts
+          - libs/shared/utils/src/lib/safe-storage.spec.ts
+          - libs/shared/utils/src/index.ts
+          - libs/web-ui/src/lib/web-ui-header.tsx
+          - libs/shared/apollo/src/lib/apollo.ts
+          - apps/web/app/api-availability.ts
+          - apps/web/app/root.tsx
+          - apps/web/tests/blocked-storage.spec.tsx
+          - eslint.config.mjs
+          - "**/eslint.config.mjs"
+        verification:
+          - pnpm exec nx test utils --skip-nx-cache
+          - pnpm exec nx test web --skip-nx-cache
+          - pnpm exec nx test web-ui --skip-nx-cache
+          - pnpm exec nx test apollo --skip-nx-cache
+          - pnpm lint
+          - pnpm typecheck
+        agentHints:
+          - "Run `pnpm lint` after adding the rule and before changing any code: its errors are the list of direct uses to move. Look beyond the template's files: theme toggles, dismissed banners, draft autosave, \"remember me\", feature-flag caches, analytics and consent code, and third-party wrappers are the usual places. A use inside a test, a story or `safe-storage.ts` is fine."
+          - Where the app's own code needs more than strings (JSON, a whole Storage object), build on the helper (`JSON.parse(safeLocalStorage.get(key) ?? 'null')` inside try/catch) rather than exempting the file from the rule.
+          - A React project whose eslint.config.mjs does not spread `nx.configs['flat/react']` needs only the base rule, which it gets from the root config. One that does must spread `reactBrowserStorageRule` after it, or the storage globals are silently allowed again. Check with `pnpm exec eslint --print-config <file> | grep -A3 no-restricted-globals` from the project folder.
+          - The project names in the verification commands are the template's (`utils` is libs/shared/utils); use the app's own names from `pnpm exec nx show projects`.
+          - "To reproduce by hand: Safari, Settings > Privacy > Block All Cookies, then load any page."
+        patch: patches/2026-12-24-safe-browser-storage.diff
