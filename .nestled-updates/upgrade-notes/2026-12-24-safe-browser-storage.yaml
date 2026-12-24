@@ -1,0 +1,98 @@
+id: 2026-12-24-safe-browser-storage
+title: 'Blocked browser storage no longer crashes pages: safeLocalStorage / safeSessionStorage and a lint rule'
+priority: high
+area: web
+type: correctness
+delivery: code-patch
+
+intent: >
+  Where the browser blocks storage (Safari with "Block All Cookies", some in-app browsers and
+  privacy modes), merely reading `localStorage` or `sessionStorage` throws
+  `SecurityError: The operation is insecure.` A `typeof localStorage === 'undefined'` check does
+  not protect, because the property getter itself throws, and so does `globalThis.localStorage?.x`.
+  An unguarded read in code that runs on every page takes the whole page down to the root error
+  boundary. In the template, the header's theme effects read and wrote `globalThis.localStorage`
+  unguarded on every page, so every page failed for those visitors.
+
+  1. Add `libs/shared/utils/src/lib/safe-storage.ts` (exported from `@nestled-template/shared/utils`)
+     with `safeLocalStorage` and `safeSessionStorage`, each with `get(key)`, `set(key, value)`,
+     `remove(key)` and `isAvailable()`. Every access, including looking the storage object up on
+     `globalThis`, is inside try/catch; failure reads as "not stored": `get` returns null, `set` and
+     `remove` return false. A server render, with no storage, reads the same way. Copy the template's
+     file and its spec (`safe-storage.spec.ts`, which covers a throwing getter, throwing methods and
+     no storage at all).
+  2. Move every direct use to the helper. In the template: the header's saved-theme read and write
+     (`libs/web-ui/src/lib/web-ui-header.tsx`), the active-organization read and write
+     (`getStoredActiveOrganizationId` / `storeActiveOrganizationId` in
+     `libs/shared/apollo/src/lib/apollo.ts`) and the API-recovery reload limit
+     (`reloadForRecovery` in `apps/web/app/api-availability.ts`). Behaviour is unchanged where
+     storage works.
+  3. The root Layout's inline theme script (`apps/web/app/root.tsx`) cannot import the helper, so it
+     keeps its whole body, including the `localStorage.getItem('theme')` read, inside its own
+     try/catch. Check the app's copy does too, and any other inline script that touches storage.
+  4. Lint rule. The root `eslint.config.mjs` exports `browserStorageRule`, in the default config,
+     which fails on `localStorage` / `sessionStorage` as globals (`no-restricted-globals`) and as
+     properties of `window`, `globalThis`, `self`, `parent`, `top` and `frames`
+     (`no-restricted-properties`). It exempts `**/safe-storage.ts`, spec and test files,
+     `**/tests/**` and test-setup files, which stub or inspect storage on purpose. It also exempts
+     `**/src/lib/utils/secure-storage.ts`, the embedded data-browser library's storage module (a
+     published package that cannot import the helper, and guards every access itself); apps that
+     consume `@nestledjs/data-browser` from npm can drop that entry.
+     `nx.configs['flat/react']` sets its own `no-restricted-globals` list, which replaces the base
+     one, so the root config also exports `reactBrowserStorageRule` (the same rule with Nx's
+     confusing-browser-globals list kept) and every React project's `eslint.config.mjs` spreads it
+     after `unusedVarsRule`, following `nx.configs['flat/react']`.
+  5. A regression test, `apps/web/tests/blocked-storage.spec.tsx`, installs a throwing
+     `localStorage` and `sessionStorage` getter and renders a public page through the root Layout,
+     App and the public layout (with the header), checks the root error boundary did not render,
+     runs the root Layout's inline theme script with storage blocked, and checks the API-recovery
+     reload still happens.
+
+  Then run `pnpm lint`. The rule finds the app's own direct uses; move each one to the helper (a
+  `typeof` check or an existing try/catch around a direct use is not enough reason to keep it).
+
+why: >
+  A page that throws on render for every visitor whose browser blocks storage is a full outage for
+  them, and it shows only as a generic error screen. The helper makes the safe path the easy one,
+  and the lint rule keeps new direct uses from coming back.
+
+affectedPaths:
+  - libs/shared/utils/src/lib/safe-storage.ts
+  - libs/shared/utils/src/lib/safe-storage.spec.ts
+  - libs/shared/utils/src/index.ts
+  - libs/web-ui/src/lib/web-ui-header.tsx
+  - libs/shared/apollo/src/lib/apollo.ts
+  - apps/web/app/api-availability.ts
+  - apps/web/app/root.tsx
+  - apps/web/tests/blocked-storage.spec.tsx
+  - eslint.config.mjs
+  - '**/eslint.config.mjs'
+
+verification:
+  - pnpm exec nx test utils --skip-nx-cache
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm exec nx test web-ui --skip-nx-cache
+  - pnpm exec nx test apollo --skip-nx-cache
+  - pnpm lint
+  - pnpm typecheck
+
+agentHints:
+  - >
+    Run `pnpm lint` after adding the rule and before changing any code: its errors are the list of
+    direct uses to move. Look beyond the template's files: theme toggles, dismissed banners, draft
+    autosave, "remember me", feature-flag caches, analytics and consent code, and third-party
+    wrappers are the usual places. A use inside a test, a story or `safe-storage.ts` is fine.
+  - >
+    Where the app's own code needs more than strings (JSON, a whole Storage object), build on the
+    helper (`JSON.parse(safeLocalStorage.get(key) ?? 'null')` inside try/catch) rather than
+    exempting the file from the rule.
+  - >
+    A React project whose eslint.config.mjs does not spread `nx.configs['flat/react']` needs only the
+    base rule, which it gets from the root config. One that does must spread
+    `reactBrowserStorageRule` after it, or the storage globals are silently allowed again. Check with
+    `pnpm exec eslint --print-config <file> | grep -A3 no-restricted-globals` from the project folder.
+  - >
+    The project names in the verification commands are the template's (`utils` is
+    libs/shared/utils); use the app's own names from `pnpm exec nx show projects`.
+  - >
+    To reproduce by hand: Safari, Settings > Privacy > Block All Cookies, then load any page.

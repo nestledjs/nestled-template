@@ -77,6 +77,7 @@ import {
   decodeCookieValue,
   isFetchFailure,
   pickNewestJwt,
+  safeLocalStorage,
 } from '@nestled-template/shared/utils'
 import { createCache } from './cache-config'
 import { recordApiOutage } from './session/outage-memory'
@@ -581,13 +582,8 @@ export function getStoredActiveOrganizationId(): string | null {
   // This document is leaving for another user's session: it sends no organization, whatever
   // another tab may have stored meanwhile (`clearActiveOrganizationForSessionChange`).
   if (activeOrganizationSessionChanging) return null
-  // Inside the try: where storage is blocked, reading `localStorage` itself throws.
-  try {
-    if (typeof localStorage === 'undefined') return null
-    return localStorage.getItem(ACTIVE_ORGANIZATION_STORAGE_KEY)
-  } catch {
-    return null
-  }
+  // Storage blocked reads as nothing stored (`safeLocalStorage`).
+  return safeLocalStorage.get(ACTIVE_ORGANIZATION_STORAGE_KEY)
 }
 
 // Advanced each time the stored organization is forgotten (a logout); see
@@ -621,13 +617,10 @@ export function storeActiveOrganizationId(organizationId: string | null): void {
   // Leaving for another user's session: an organization stored now is the previous user's.
   if (organizationId && activeOrganizationSessionChanging) return
   if (!organizationId) activeOrganizationSessionGeneration += 1
-  try {
-    if (typeof localStorage === 'undefined') return
-    if (organizationId) localStorage.setItem(ACTIVE_ORGANIZATION_STORAGE_KEY, organizationId)
-    else localStorage.removeItem(ACTIVE_ORGANIZATION_STORAGE_KEY)
-  } catch {
-    // Storage blocked: requests fall back to the user's active organization on the API.
-  }
+  // Storage blocked: nothing is stored, and requests fall back to the user's active organization on
+  // the API.
+  if (organizationId) safeLocalStorage.set(ACTIVE_ORGANIZATION_STORAGE_KEY, organizationId)
+  else safeLocalStorage.remove(ACTIVE_ORGANIZATION_STORAGE_KEY)
 }
 
 /**

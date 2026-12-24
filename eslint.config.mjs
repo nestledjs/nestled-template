@@ -37,6 +37,65 @@ export const unusedVarsRule = {
   },
 }
 
+// Browser storage only through `safeLocalStorage` / `safeSessionStorage` (@nestled-template/shared/utils).
+// Where storage is blocked (Safari with "Block All Cookies", some in-app browsers), merely reading
+// `localStorage` or `sessionStorage` throws "SecurityError: The operation is insecure.", and
+// `typeof localStorage` does not protect, because the property getter itself throws. One unguarded
+// read in code that runs on every page takes the page down to the root error boundary.
+// The helper itself, and tests that stub or inspect storage, are exempt. The data-browser library is
+// published on its own and cannot import the helper; its one storage module guards every access.
+// `nx.configs['flat/react']` sets its own `no-restricted-globals` list, which replaces this one, so every
+// React lint config spreads `reactBrowserStorageRule` after it: the same rule, with Nx's list kept.
+const browserStorageMessage =
+  'Use safeLocalStorage / safeSessionStorage from @nestled-template/shared/utils: reading browser storage throws where it is blocked.'
+const restrictedStorageGlobals = [
+  { name: 'localStorage', message: browserStorageMessage },
+  { name: 'sessionStorage', message: browserStorageMessage },
+]
+export const browserStorageRule = {
+  files: [
+    '**/*.ts',
+    '**/*.cts',
+    '**/*.mts',
+    '**/*.tsx',
+    '**/*.js',
+    '**/*.cjs',
+    '**/*.mjs',
+    '**/*.jsx',
+  ],
+  ignores: [
+    '**/safe-storage.ts',
+    '**/*.spec.{ts,tsx,js,jsx,mts,cts}',
+    '**/*.test.{ts,tsx,js,jsx,mts,cts}',
+    '**/test-setup.{ts,tsx}',
+    '**/tests/**',
+    '**/src/lib/utils/secure-storage.ts',
+  ],
+  rules: {
+    'no-restricted-globals': ['error', ...restrictedStorageGlobals],
+    'no-restricted-properties': [
+      'error',
+      ...['window', 'globalThis', 'self', 'parent', 'top', 'frames'].flatMap(object => [
+        { object, property: 'localStorage', message: browserStorageMessage },
+        { object, property: 'sessionStorage', message: browserStorageMessage },
+      ]),
+    ],
+  },
+}
+
+const nxReactRestrictedGlobals =
+  nx.configs['flat/react']
+    .map(config => config.rules?.['no-restricted-globals'])
+    .find(Boolean)
+    ?.slice(1) ?? []
+export const reactBrowserStorageRule = {
+  ...browserStorageRule,
+  rules: {
+    ...browserStorageRule.rules,
+    'no-restricted-globals': ['error', ...nxReactRestrictedGlobals, ...restrictedStorageGlobals],
+  },
+}
+
 export default [
   ...nx.configs['flat/base'],
   ...nx.configs['flat/typescript'],
@@ -109,6 +168,7 @@ export default [
     rules: {},
   },
   unusedVarsRule,
+  browserStorageRule,
   {
     files: ['apps/web/tests/**/*.spec.ts', 'apps/web/tests/**/*.spec.tsx'],
     rules: {

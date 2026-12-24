@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import type { ApolloClient } from '@apollo/client'
 import { getApolloContext } from '@apollo/client/react'
 import { isRetryableConnectivityError } from '@nestled-template/shared/apollo'
+import { safeSessionStorage } from '@nestled-template/shared/utils'
 
 /**
  * Whether the browser can reach the API, and the "API unavailable" screen's lifecycle.
@@ -133,13 +134,10 @@ const RECOVERY_RELOAD_WINDOW_MS = 60000
  * when the reload was held back.
  */
 export function reloadForRecovery(now: number = Date.now()): boolean {
-  try {
-    const last = Number(globalThis.sessionStorage?.getItem(RECOVERY_RELOAD_KEY))
-    if (last && now - last < RECOVERY_RELOAD_WINDOW_MS) return false
-    globalThis.sessionStorage?.setItem(RECOVERY_RELOAD_KEY, String(now))
-  } catch {
-    // Storage blocked: reload anyway rather than leave the screen up.
-  }
+  // Storage blocked: nothing is remembered, so this reloads anyway rather than leave the screen up.
+  const last = Number(safeSessionStorage.get(RECOVERY_RELOAD_KEY))
+  if (last && now - last < RECOVERY_RELOAD_WINDOW_MS) return false
+  safeSessionStorage.set(RECOVERY_RELOAD_KEY, String(now))
   globalThis.location.reload()
   return true
 }

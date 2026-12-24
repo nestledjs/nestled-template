@@ -1,0 +1,98 @@
+id: 2026-12-24-security-refresh-remove-verdaccio
+title: 'Security refresh (axios 1.23, http-cache-semantics, domutils, postcss-selector-parser, minimatch) and remove the unused Verdaccio registry'
+priority: high
+area: infra
+type: security
+delivery: code-patch
+applyAfter: [2026-12-23-transitive-security-parse5-mysql2]
+
+intent: >
+  Clear the open dependency advisories and remove the Nx local-registry scaffolding that nothing
+  uses. No direct dependency other than axios changes range.
+
+  Security fixes (root package.json; preserve newer patched versions and unrelated overrides):
+
+  - axios below 1.22.0 (high GHSA-6746-99mh-37fc, fixed in 1.21.0; moderate GHSA-26pv-57r2-4g6r,
+    fixed in 1.22.0). axios is a runtime dependency of the API. Raise the direct dependency to
+    `"axios": "^1.23.0"`, and replace the override `"axios@>=1.13.0 <1.20.0": "1.20.0"` with
+    `"axios@>=1.0.0 <1.22.0": "1.23.0"` so copies pulled in by @nestjs/axios, twilio and imagekit
+    move too.
+  - http-cache-semantics below 4.3.0 (high GHSA-f27v-pv5m-c5g6). Every parent accepts 4.3.0 within
+    its range: `pnpm update -r --depth Infinity http-cache-semantics`. No override.
+  - domutils 4.0.2 and below (high GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr, plus four medium).
+    It arrives through css-select under svgo (cssnano's postcss-svgo and @svgr/plugin-svgo). The
+    latest svgo and css-select still require domutils 3, so there is no upstream fix: add the
+    override `"domutils@<4.1.0": "4.1.2"`. domutils 4 is ESM only; Node 24 loads it from svgo's
+    CommonJS code with require(esm), and svgo passes its own tree adapter, so behaviour is unchanged.
+  - postcss-selector-parser below 6.1.6 (medium GHSA-67xj-gfww-g738, a new advisory that the
+    earlier 6.1.5 pin does not cover). @tailwindcss/typography pins 6.0.10 exactly: change the
+    override `"postcss-selector-parser@<6.1.5": "6.1.5"` to `"postcss-selector-parser@<6.1.6": "6.1.6"`.
+    Keep the `>=7.0.0 <7.1.8` override.
+  - minimatch 11.0.6 to 11.0.9 (low GHSA-3924-r96c-gp9w). @nx/devkit 24.1.1 pins 11.0.8 exactly:
+    widen the existing override `"minimatch@>=7.0.0 <11.0.8": "11.0.12"` to
+    `"minimatch@>=7.0.0 <11.0.10": "11.0.12"`. 11.0.12 still has makeRe, so Nx glob project filters
+    keep working.
+
+  Remove Verdaccio. The root project.json carried an `@nx/js:verdaccio` `local-registry` target
+  pointing at `.verdaccio/config.yml`, a file the template never had; it is leftover Nx scaffolding
+  for publishing to a local registry. Its devDependency kept minimatch 7.4.9 (medium
+  GHSA-c859-jr93-m5j4 and GHSA-g3hv-75wg-m249) and an old ajv (GHSA-2g4f-4pwh-qvx6) in the tree.
+
+  - Delete the `local-registry` target from the root project.json (keep its other targets).
+  - Remove `"verdaccio"` from devDependencies.
+  - Remove the overrides `"@verdaccio/core>minimatch"`, `"@verdaccio/config>minimatch"`,
+    `"@verdaccio/utils>minimatch"` and `"@verdaccio/core>ajv"`.
+  - Delete `.verdaccio/` and `tmp/local-registry/` if the app has them, and any script or CI step
+    that runs `nx local-registry` (the template had none).
+
+  Then regenerate the lockfile with `pnpm install --no-frozen-lockfile`. @nx/js declares verdaccio
+  as an optional peer, and pnpm keeps an optional peer it once resolved, so verdaccio and its
+  @verdaccio/* packages can stay in the lockfile after the devDependency is gone. If
+  `pnpm why -r verdaccio` still lists it, delete the lockfile's `verdaccio@` and `@verdaccio/*`
+  package and snapshot entries (and the `(verdaccio@…)` peer suffixes that reference them), then run
+  `pnpm install --no-frozen-lockfile` again. Only `transitivePeerDependencies: - verdaccio` lines
+  should remain.
+
+why: >
+  axios and http-cache-semantics are high-severity advisories, and axios runs in the API. The rest
+  are build and test tooling, but each was flagged, and clearing them keeps the alert list
+  meaningful. Verdaccio was never used and was the only reason the workspace still installed an
+  old minimatch and ajv.
+
+affectedPaths:
+  - package.json
+  - pnpm-lock.yaml
+  - project.json
+
+skipIf:
+  - The app's lockfile already has axios 1.22.0 or later, http-cache-semantics 4.3.0 or later,
+    domutils 4.1.0 or later, postcss-selector-parser 6.1.6 or later (or none of it), minimatch
+    outside 7.0.0 to 11.0.9, and no verdaccio.
+
+verification:
+  - pnpm install --frozen-lockfile
+  - pnpm audit
+  - pnpm why -r verdaccio
+  - pnpm exec nx show projects --projects='api*'
+  - pnpm lint
+  - pnpm test
+  - pnpm build:api
+  - pnpm exec nx run web:react-router:build --skip-nx-cache
+
+agentHints:
+  - >
+    Merge the overrides into the app's own manifest and resolve locally. Never replace a customized
+    lockfile with the template's. Compare `pnpm audit` before and after; the template reports no
+    known vulnerabilities after this change.
+  - >
+    If the app actually publishes packages through a local Verdaccio (it would have a
+    `.verdaccio/config.yml` and a script or CI step calling `nx local-registry`), keep it and record
+    the Verdaccio part as skipped; apply the security fixes regardless.
+  - >
+    The app may call axios with a baseURL of "/" and rely on absolute URLs being rejected;
+    GHSA-26pv-57r2-4g6r is about exactly that bypass, and 1.22.0 closes it. Check app code that
+    builds axios instances with `allowAbsoluteUrls: false`.
+  - >
+    Changes to package.json and the lockfile may redeploy every service that watches them. Identify
+    those services and confirm long-running workers are idle, or that an interrupted job can resume,
+    before merging.
