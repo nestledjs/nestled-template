@@ -70,7 +70,7 @@ describe.each<[StorageName, SafeStorage]>([
 
     it('is available, and the probe leaves nothing behind', () => {
       expect(storage.isAvailable()).toBe(true)
-      expect(backing.length).toBe(0)
+      expect(backing).toHaveLength(0)
     })
 
     it('follows a storage object replaced after the first use', () => {
