@@ -1,0 +1,86 @@
+id: 2026-12-26-session-limit-config-and-add-orgs-script
+title: 'Make SESSION_MAX_CONCURRENT set the concurrent-session limit; drop the broken migrate:add-orgs script'
+priority: low
+area: auth
+type: correctness
+delivery: code-patch
+
+intent: >
+  Two small fixes.
+
+  1. `SessionService` (libs/api/custom/src/lib/plugins/auth/session.service.ts) read
+  `config.get('session.maxConcurrent') ?? '5'`, but no configuration namespace set
+  `session.maxConcurrent`, so every installation was limited to 5 concurrent sessions per user and a
+  `SESSION_MAX_CONCURRENT` variable did nothing. The template now wires it through the same pattern
+  as `MCP_TOKEN_TTL_DAYS`:
+
+  - libs/api/config/src/lib/configuration.ts: add
+  `session: { maxConcurrent: envInt(process.env['SESSION_MAX_CONCURRENT'], 5) }` to the object
+  `configuration()` returns.
+
+  - libs/api/config/src/lib/validation.ts: add `SESSION_MAX_CONCURRENT: Joi.number().integer().min(1)`
+  to `validationSchema`, so 0, a negative number, a fraction or a word stops the API at startup.
+
+  - session.service.ts: export `DEFAULT_MAX_CONCURRENT_SESSIONS = 5` and replace the
+  `Number.parseInt(... ?? '5', 10)` in the constructor with a helper that accepts the configured
+  value (number, or numeric string) only when it is a whole number of at least 1, and otherwise uses
+  5. A limit of 0 or NaN would end every session on each sign-in, or none.
+
+  - .env.example: add, after the LOGIN_THROTTLE block, a commented
+  `# SESSION_MAX_CONCURRENT=5` with a one-line comment: sessions one user may hold at once; signing
+  in past it ends their least recently active session; default 5, a whole number of at least 1.
+
+  - Unit tests: configuration.spec.ts (default 5, a set value, an unparseable value falls back to 5),
+  validation.spec.ts (1 and 10 accepted; 0, -2, 1.5 and a word refused; unset accepted) and
+  session.service.spec.ts (a configured limit is honoured; unset or invalid values fall back to 5).
+
+  The template's own docs/template/README.md also gains a table row for the variable; that file is
+  template-owned and needs no downstream action.
+
+  2. package.json had `"migrate:add-orgs": "tsx scripts/migrate-users-to-orgs.ts"`, but
+  scripts/migrate-users-to-orgs.ts does not exist, so the script could only fail. The template
+  removes the entry. Promotion does not mirror package.json, so remove the `migrate:add-orgs` line
+  from the app's root package.json by hand when it is present and the script file it names does not
+  exist. No lockfile change follows.
+
+why: >
+  The concurrent-session limit could not be changed: the documented-looking setting was never read,
+  so an installation that wanted more (or fewer) parallel sign-ins per user silently kept 5. A
+  package.json script pointing at a missing file is a dead command that fails for anyone who runs it.
+
+affectedPaths:
+  - libs/api/config/src/lib/configuration.ts
+  - libs/api/config/src/lib/configuration.spec.ts
+  - libs/api/config/src/lib/validation.ts
+  - libs/api/config/src/lib/validation.spec.ts
+  - libs/api/custom/src/lib/plugins/auth/session.service.ts
+  - libs/api/custom/src/lib/plugins/auth/session.service.spec.ts
+  - .env.example
+  - package.json
+
+skipIf:
+  - >
+    The app's SessionService already reads its limit from a configured, validated setting, and its
+    package.json has no `migrate:add-orgs` entry (or the file the entry names exists).
+
+verification:
+  - pnpm exec nx test config --skip-nx-cache
+  - pnpm exec nx test api-custom --skip-nx-cache
+  - pnpm lint
+  - pnpm typecheck
+
+agentHints:
+  - >
+    Only add `SESSION_MAX_CONCURRENT` to `.env.example`; never edit a real `.env`. The default stays
+    5, so deploying this changes nothing for an installation that does not set the variable.
+  - >
+    If the app already sets `SESSION_MAX_CONCURRENT` in a deployment, the value takes effect on the
+    next deploy; a value of 0 or anything that is not a whole number now stops the API at startup,
+    so check deployed values before merging.
+  - >
+    If the app has its own session limit setting or a customized SessionService, keep its name and
+    behaviour, and add only what is missing (the configuration key and the validation rule). Record
+    the note as adapted with that reason.
+  - >
+    If the app has a `migrate:add-orgs` script whose file does exist, keep it: that is the app's own
+    migration, not the broken template entry.

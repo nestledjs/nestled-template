@@ -53,6 +53,17 @@ describe('validationSchema', () => {
     })
   })
 
+  describe('SESSION_MAX_CONCURRENT', () => {
+    it('is optional, and a whole number of at least 1 when set', () => {
+      const validate = (SESSION_MAX_CONCURRENT: string) =>
+        validationSchema.validate({ SESSION_MAX_CONCURRENT }, { allowUnknown: true })
+      expect(validate('1').error).toBeUndefined()
+      expect(validate('10').error).toBeUndefined()
+      for (const bad of ['0', '-2', '1.5', 'five']) expect(validate(bad).error).toBeDefined()
+      expect(validationSchema.validate({}, { allowUnknown: true }).error).toBeUndefined()
+    })
+  })
+
   describe('MCP_TOKEN_TTL_DAYS', () => {
     const validate = (MCP_TOKEN_TTL_DAYS: string) =>
       validationSchema.validate({ MCP_TOKEN_TTL_DAYS }, { allowUnknown: true })

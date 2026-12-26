@@ -168,6 +168,27 @@ describe('configuration() CORS origins', () => {
   })
 })
 
+describe('configuration() session', () => {
+  const ENV = { ...process.env }
+
+  afterEach(() => {
+    for (const key of Object.keys(process.env)) {
+      if (!(key in ENV)) delete process.env[key]
+    }
+    Object.assign(process.env, ENV)
+  })
+
+  it('allows 5 concurrent sessions per user unless SESSION_MAX_CONCURRENT sets a limit', async () => {
+    const { configuration } = await import('./configuration')
+    delete process.env['SESSION_MAX_CONCURRENT']
+    expect(configuration().session.maxConcurrent).toBe(5)
+    process.env['SESSION_MAX_CONCURRENT'] = '12'
+    expect(configuration().session.maxConcurrent).toBe(12)
+    process.env['SESSION_MAX_CONCURRENT'] = 'many'
+    expect(configuration().session.maxConcurrent).toBe(5)
+  })
+})
+
 describe('configuration() MCP', () => {
   const ENV = { ...process.env }
 

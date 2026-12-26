@@ -8,6 +8,19 @@ export interface SessionInfo {
   userAgent?: string
 }
 
+/** Sessions one user may hold at once when `session.maxConcurrent` (SESSION_MAX_CONCURRENT) is unset. */
+export const DEFAULT_MAX_CONCURRENT_SESSIONS = 5
+
+// `session.maxConcurrent` as a whole number of at least 1, or the default. validation.ts already
+// refuses a bad SESSION_MAX_CONCURRENT at startup; this keeps a limit of 0 or NaN, which would end
+// every session on each sign-in or none at all, out of a service built without that validation.
+const maxConcurrentSessions = (value: unknown): number => {
+  const parsed = typeof value === 'string' ? Number(value.trim()) : value
+  return typeof parsed === 'number' && Number.isInteger(parsed) && parsed >= 1
+    ? parsed
+    : DEFAULT_MAX_CONCURRENT_SESSIONS
+}
+
 @Injectable()
 export class SessionService {
   private readonly maxConcurrentSessions: number
@@ -16,11 +29,8 @@ export class SessionService {
     private readonly data: ApiCoreDataAccessService,
     private readonly config: ConfigService,
   ) {
-    // Default to 5 concurrent sessions, configurable via env
-    this.maxConcurrentSessions = Number.parseInt(
-      this.config.get('session.maxConcurrent') ?? '5',
-      10,
-    )
+    // SESSION_MAX_CONCURRENT, read through configuration.ts; 5 when unset.
+    this.maxConcurrentSessions = maxConcurrentSessions(this.config.get('session.maxConcurrent'))
   }
 
   /**
