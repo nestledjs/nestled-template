@@ -1,0 +1,229 @@
+diff --git a/.env.example b/.env.example
+index 532d679..c79cb98 100644
+--- a/.env.example
++++ b/.env.example
+@@ -283,6 +283,10 @@ TRUST_PROXY_HOPS=0
+ # LOGIN_THROTTLE_LIMIT=10
+ # LOGIN_THROTTLE_IP_LIMIT=100
+ 
++# Sessions one user may hold at once; signing in past it ends their least recently active session.
++# Default 5; a whole number of at least 1, or the API refuses to start.
++# SESSION_MAX_CONCURRENT=5
++
+ # Register form bot traps: a hidden honeypot field and a signed timestamp (HMAC with JWT_SECRET).
+ # A submission sooner than SIGNUP_FORM_MIN_SECONDS after the form loaded, older than
+ # SIGNUP_FORM_MAX_AGE_SECONDS, or with the honeypot filled gets the normal "check your email"
+diff --git a/libs/api/config/src/lib/configuration.spec.ts b/libs/api/config/src/lib/configuration.spec.ts
+index 98f68ba..4426ddc 100644
+--- a/libs/api/config/src/lib/configuration.spec.ts
++++ b/libs/api/config/src/lib/configuration.spec.ts
+@@ -168,6 +168,27 @@ describe('configuration() CORS origins', () => {
+   })
+ })
+ 
++describe('configuration() session', () => {
++  const ENV = { ...process.env }
++
++  afterEach(() => {
++    for (const key of Object.keys(process.env)) {
++      if (!(key in ENV)) delete process.env[key]
++    }
++    Object.assign(process.env, ENV)
++  })
++
++  it('allows 5 concurrent sessions per user unless SESSION_MAX_CONCURRENT sets a limit', async () => {
++    const { configuration } = await import('./configuration')
++    delete process.env['SESSION_MAX_CONCURRENT']
++    expect(configuration().session.maxConcurrent).toBe(5)
++    process.env['SESSION_MAX_CONCURRENT'] = '12'
++    expect(configuration().session.maxConcurrent).toBe(12)
++    process.env['SESSION_MAX_CONCURRENT'] = 'many'
++    expect(configuration().session.maxConcurrent).toBe(5)
++  })
++})
++
+ describe('configuration() MCP', () => {
+   const ENV = { ...process.env }
+ 
+diff --git a/libs/api/config/src/lib/configuration.ts b/libs/api/config/src/lib/configuration.ts
+index 93b7a4f..c9290e9 100644
+--- a/libs/api/config/src/lib/configuration.ts
++++ b/libs/api/config/src/lib/configuration.ts
+@@ -175,6 +175,11 @@ export const configuration = () => ({
+   // Defaults to 0 (no proxy, correct for local dev). Railway/Heroku/Fly put exactly one hop in
+   // front, so those deployments want 1. main.ts warns at boot if this is 0 in production.
+   trustProxyHops: envInt(process.env['TRUST_PROXY_HOPS'], 0),
++  session: {
++    // Sessions one user may hold at once (SESSION_MAX_CONCURRENT, validated in validation.ts).
++    // Signing in past it invalidates that user's least recently active session. Default 5.
++    maxConcurrent: envInt(process.env['SESSION_MAX_CONCURRENT'], 5),
++  },
+   mcp: {
+     // Days a token issued by the MCP OAuth token endpoint lives (MCP_TOKEN_TTL_DAYS, validated in
+     // validation.ts). Tokens issued earlier keep the expiry they were issued with.
+diff --git a/libs/api/config/src/lib/validation.spec.ts b/libs/api/config/src/lib/validation.spec.ts
+index 1672e47..13cc198 100644
+--- a/libs/api/config/src/lib/validation.spec.ts
++++ b/libs/api/config/src/lib/validation.spec.ts
+@@ -53,6 +53,17 @@ describe('validationSchema', () => {
+     })
+   })
+ 
++  describe('SESSION_MAX_CONCURRENT', () => {
++    it('is optional, and a whole number of at least 1 when set', () => {
++      const validate = (SESSION_MAX_CONCURRENT: string) =>
++        validationSchema.validate({ SESSION_MAX_CONCURRENT }, { allowUnknown: true })
++      expect(validate('1').error).toBeUndefined()
++      expect(validate('10').error).toBeUndefined()
++      for (const bad of ['0', '-2', '1.5', 'five']) expect(validate(bad).error).toBeDefined()
++      expect(validationSchema.validate({}, { allowUnknown: true }).error).toBeUndefined()
++    })
++  })
++
+   describe('MCP_TOKEN_TTL_DAYS', () => {
+     const validate = (MCP_TOKEN_TTL_DAYS: string) =>
+       validationSchema.validate({ MCP_TOKEN_TTL_DAYS }, { allowUnknown: true })
+diff --git a/libs/api/config/src/lib/validation.ts b/libs/api/config/src/lib/validation.ts
+index 1ffe5f8..d042236 100644
+--- a/libs/api/config/src/lib/validation.ts
++++ b/libs/api/config/src/lib/validation.ts
+@@ -68,6 +68,9 @@ export const validationSchema = Joi.object({
+   SMTP_PORT: Joi.string().default('587'), // Made optional with default
+   SMTP_USER: Joi.string().default('user'), // Made optional with default
+   SMTP_PASS: Joi.string().default('pass'), // Made optional with default
++  // Sessions one user may hold at once (configuration.ts defaults it to 5). Zero or a negative
++  // value would sign every user out on each sign-in, so it fails fast instead.
++  SESSION_MAX_CONCURRENT: Joi.number().integer().min(1),
+   // Days a token issued by the MCP OAuth token endpoint lives (configuration.ts defaults it to 90).
+   // A zero or negative value would mean a token that never works, so it fails fast instead.
+   MCP_TOKEN_TTL_DAYS: Joi.number().integer().min(1).max(3650),
+diff --git a/libs/api/custom/src/lib/plugins/auth/session.service.spec.ts b/libs/api/custom/src/lib/plugins/auth/session.service.spec.ts
+index 941aa2f..c65c8c5 100644
+--- a/libs/api/custom/src/lib/plugins/auth/session.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/auth/session.service.spec.ts
+@@ -1,5 +1,5 @@
+ import { Test, TestingModule } from '@nestjs/testing'
+-import { SessionService, SessionInfo } from './session.service'
++import { DEFAULT_MAX_CONCURRENT_SESSIONS, SessionService, SessionInfo } from './session.service'
+ import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
+ import { ConfigService } from '@nestjs/config'
+ describe('SessionService', () => {
+@@ -124,6 +124,55 @@ describe('SessionService', () => {
+       })
+     })
+   })
++  describe('Concurrent session limit (session.maxConcurrent)', () => {
++    const userId = 'user-123'
++    const sessionsOf = (count: number) =>
++      Array.from({ length: count }, (_, i) => ({
++        id: `session-${i}`,
++        userId,
++        isValid: true,
++        lastActiveAt: new Date(Date.now() - i * 1000),
++      }))
++    const serviceWith = (maxConcurrent: unknown) =>
++      new SessionService(mockData, {
++        get: jest.fn((key: string) =>
++          key === 'session.maxConcurrent' ? maxConcurrent : undefined,
++        ),
++      } as unknown as ConfigService)
++    const invalidated = () =>
++      mockData.userSession.update.mock.calls.map(
++        ([args]: [{ where: { id: string } }]) => args.where.id,
++      )
++
++    beforeEach(() => {
++      mockData.userSession.update.mockResolvedValue({})
++      mockData.userSession.create.mockResolvedValue({ id: 'new-session' })
++    })
++
++    it('honours a configured limit', async () => {
++      mockData.userSession.findMany.mockResolvedValue(sessionsOf(5))
++      await serviceWith(8).createSession(userId, {})
++      expect(mockData.userSession.update).not.toHaveBeenCalled()
++
++      mockData.userSession.findMany.mockResolvedValue(sessionsOf(2))
++      await serviceWith(2).createSession(userId, {})
++      expect(invalidated()).toEqual(['session-1'])
++    })
++
++    it.each([undefined, 0, -3, 2.5, Number.NaN, '', 'five'])(
++      'falls back to 5 sessions for %p',
++      async maxConcurrent => {
++        expect(DEFAULT_MAX_CONCURRENT_SESSIONS).toBe(5)
++        mockData.userSession.findMany.mockResolvedValue(sessionsOf(4))
++        await serviceWith(maxConcurrent).createSession(userId, {})
++        expect(mockData.userSession.update).not.toHaveBeenCalled()
++
++        mockData.userSession.findMany.mockResolvedValue(sessionsOf(5))
++        await serviceWith(maxConcurrent).createSession(userId, {})
++        expect(invalidated()).toEqual(['session-4'])
++      },
++    )
++  })
+   describe('Session Validation', () => {
+     it('should validate an existing valid session', async () => {
+       mockData.userSession.findUnique.mockResolvedValue({
+diff --git a/libs/api/custom/src/lib/plugins/auth/session.service.ts b/libs/api/custom/src/lib/plugins/auth/session.service.ts
+index b70c7c1..1e49f84 100644
+--- a/libs/api/custom/src/lib/plugins/auth/session.service.ts
++++ b/libs/api/custom/src/lib/plugins/auth/session.service.ts
+@@ -8,6 +8,19 @@ export interface SessionInfo {
+   userAgent?: string
+ }
+ 
++/** Sessions one user may hold at once when `session.maxConcurrent` (SESSION_MAX_CONCURRENT) is unset. */
++export const DEFAULT_MAX_CONCURRENT_SESSIONS = 5
++
++// `session.maxConcurrent` as a whole number of at least 1, or the default. validation.ts already
++// refuses a bad SESSION_MAX_CONCURRENT at startup; this keeps a limit of 0 or NaN, which would end
++// every session on each sign-in or none at all, out of a service built without that validation.
++const maxConcurrentSessions = (value: unknown): number => {
++  const parsed = typeof value === 'string' ? Number(value.trim()) : value
++  return typeof parsed === 'number' && Number.isInteger(parsed) && parsed >= 1
++    ? parsed
++    : DEFAULT_MAX_CONCURRENT_SESSIONS
++}
++
+ @Injectable()
+ export class SessionService {
+   private readonly maxConcurrentSessions: number
+@@ -16,11 +29,8 @@ export class SessionService {
+     private readonly data: ApiCoreDataAccessService,
+     private readonly config: ConfigService,
+   ) {
+-    // Default to 5 concurrent sessions, configurable via env
+-    this.maxConcurrentSessions = Number.parseInt(
+-      this.config.get('session.maxConcurrent') ?? '5',
+-      10,
+-    )
++    // SESSION_MAX_CONCURRENT, read through configuration.ts; 5 when unset.
++    this.maxConcurrentSessions = maxConcurrentSessions(this.config.get('session.maxConcurrent'))
+   }
+ 
+   /**
+diff --git a/package.json b/package.json
+index ab064a5..24c757a 100644
+--- a/package.json
++++ b/package.json
+@@ -70,7 +70,6 @@
+     "prisma:seed": "tsx libs/api/prisma/src/lib/seed/seed.ts",
+     "prisma:studio": "pnpm nx prisma:studio api",
+     "prisma:reset": "pnpm prisma migrate reset && pnpm prisma:seed",
+-    "migrate:add-orgs": "tsx scripts/migrate-users-to-orgs.ts",
+     "sdk": "graphql-codegen --config libs/shared/sdk/src/codegen.yml",
+     "sdk:watch": "pnpm sdk --watch",
+     "dev:web": "nx serve web",
+@@ -116,9 +115,9 @@
+     "@nestjs/passport": "^12.0.0",
+     "@nestjs/platform-express": "^12.0.1",
+     "@nestjs/throttler": "^6.6.0",
+-    "@nestledjs/data-browser": "^1.0.32",
+-    "@nestledjs/forms": "0.10.1",
+-    "@nestledjs/forms-core": "0.10.0",
++    "@nestledjs/data-browser": "^1.0.33",
++    "@nestledjs/forms": "0.11.0",
++    "@nestledjs/forms-core": "0.11.0",
+     "@nestledjs/generators": "4.1.0",
+     "@nestledjs/mcp": "^0.7.0",
+     "@nestledjs/shared-components": "^1.0.21",
