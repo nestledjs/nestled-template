@@ -70,9 +70,13 @@ export function sweepDays(
   return { deactivateDays, deleteDays }
 }
 
+// Parsed the way Joi's number() reads it, so a value validation accepts (`1e2`) means the same
+// number here; parseInt would read `1e2` as 1. Anything else falls back to the default.
 const envInt = (value: string | undefined, fallback: number): number => {
-  const parsed = Number.parseInt(value?.trim() ?? '', 10)
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback
+  const trimmed = value?.trim() ?? ''
+  if (trimmed === '') return fallback
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback
 }
 
 // A comma-separated env var as a list of trimmed, lower-cased, non-empty entries.

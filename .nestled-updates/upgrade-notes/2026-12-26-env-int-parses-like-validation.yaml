@@ -1,0 +1,46 @@
+id: 2026-12-26-env-int-parses-like-validation
+title: 'Read numeric settings the way validation does (1e2 is 100, not 1)'
+priority: low
+area: api
+type: correctness
+delivery: code-patch
+applyAfter: [2026-12-26-session-limit-config-and-add-orgs-script]
+
+intent: >
+  libs/api/config/src/lib/configuration.ts reads numeric settings (`SESSION_MAX_CONCURRENT`,
+  `MCP_TOKEN_TTL_DAYS`, the signup and login throttles, `TRUST_PROXY_HOPS` and others) with a local
+  `envInt` helper built on `Number.parseInt`. Startup validation uses Joi's `number()`, which reads
+  `1e2` as 100 and accepts it, but `parseInt('1e2')` is 1. A value validation approves could
+  therefore mean something else at runtime; for `SESSION_MAX_CONCURRENT` that is a limit of 1, which
+  ends a user's other sessions on every sign-in.
+
+  - Change `envInt` to: return the fallback for an unset or blank value; otherwise `Number(trimmed)`,
+  used only when it is a safe integer of at least 0, else the fallback. Plain digits behave exactly
+  as before.
+
+  - configuration.spec.ts: `1e2` reads as 100, surrounding spaces are ignored, and blank,
+  fractional, negative or partly numeric values (`12abc`) fall back to the default.
+
+why: >
+  Configuration and its validation must agree on what a value means; otherwise a setting that passes
+  the startup check silently takes a different value.
+
+affectedPaths:
+  - libs/api/config/src/lib/configuration.ts
+  - libs/api/config/src/lib/configuration.spec.ts
+
+skipIf:
+  - The app's configuration has no `envInt` helper (or one that does not use parseInt).
+
+verification:
+  - pnpm exec nx test config --skip-nx-cache
+  - pnpm lint
+  - pnpm typecheck
+
+agentHints:
+  - >
+    `12abc` used to read as 12 and now falls back to the default. Validation already refuses it at
+    startup for the settings it covers; for any setting validation does not cover, check deployed
+    values before merging.
+  - >
+    If the app's helper treats 0 specially (for example "0 means unlimited"), keep that behaviour.

@@ -15,11 +15,11 @@ import {
   Meta,
   type MetaFunction,
   Scripts,
-  ScrollRestoration,
   isRouteErrorResponse,
   useLoaderData,
 } from 'react-router'
 import { GTMNoScript, GTMScript } from './gtm'
+import { SafeScrollRestoration } from './safe-scroll-restoration'
 import App from './app'
 import { AccessDenied } from './access-denied'
 import { isOrganizationContextRequired, OrganizationRequired } from './organization-required'
@@ -124,7 +124,7 @@ export function Layout({ children }: Readonly<{ children: ReactNode }>) {
         <SessionUserGuard session={data?.session}>
           <ApolloHydrationHelper>{children}</ApolloHydrationHelper>
         </SessionUserGuard>
-        <ScrollRestoration />
+        <SafeScrollRestoration />
         <Scripts />
       </body>
     </html>

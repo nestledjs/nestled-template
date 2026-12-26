@@ -1,0 +1,52 @@
+id: 2026-12-26-safe-scroll-restoration
+title: 'Replace <ScrollRestoration /> with a version whose inline script survives blocked storage'
+priority: low
+area: web
+type: correctness
+delivery: code-patch
+applyAfter: [2026-12-24-safe-browser-storage]
+
+intent: >
+  React Router 7.18's `<ScrollRestoration />` renders an inline script that reads `sessionStorage`
+  before hydration. Where the browser blocks storage (Safari with "Block All Cookies", some in-app
+  browsers), that read throws, and the script's own `catch` calls `sessionStorage.removeItem`, which
+  throws again. The page still renders, but every page logs an error and loses scroll restoration.
+
+  - Add apps/web/app/safe-scroll-restoration.tsx exporting `SCROLL_POSITIONS_KEY`
+  (`'react-router-scroll-positions'`, React Router's own key), `RESTORE_SCROLL_SCRIPT` (React
+  Router's restore function as a plain string, with every storage access inside try/catch) and
+  `SafeScrollRestoration`, which calls React Router's `UNSAFE_useScrollRestoration` hook with that
+  key and renders the guarded inline script.
+
+  - apps/web/app/root.tsx: render `<SafeScrollRestoration />` where `<ScrollRestoration />` was, and
+  drop the `ScrollRestoration` import.
+
+  - apps/web/tests/blocked-storage.spec.tsx: run the rendered scroll script with storage blocked
+  (must not throw), and with storage available check it scrolls to the saved position, keys an
+  unkeyed history entry, and drops positions it cannot parse.
+
+why: >
+  An error on every page in browsers that block storage, and scroll position lost on back/forward,
+  for a component every page renders.
+
+affectedPaths:
+  - apps/web/app/safe-scroll-restoration.tsx
+  - apps/web/app/root.tsx
+  - apps/web/tests/blocked-storage.spec.tsx
+
+skipIf:
+  - The app does not render React Router's `<ScrollRestoration />` in its root layout.
+
+verification:
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm lint
+  - pnpm typecheck
+  - pnpm build:web
+
+agentHints:
+  - >
+    If the app passes `getKey` or `storageKey` to `<ScrollRestoration />`, keep them: pass the same
+    options to `UNSAFE_useScrollRestoration` and use the app's storage key in the inline script.
+  - >
+    If the app's own blocked-storage test leaves the scroll script out with a comment, include it
+    now and remove the comment.
