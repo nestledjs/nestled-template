@@ -192,33 +192,16 @@ receives template changes through the upgrade feed (`npx @nestledjs/upgrades`).
 `pnpm template:validate-upgrade-notes` against them. Keep the rest of `.nestled-updates` (doctor
 config and security baselines): doctor and CI read it.
 
-## @crudAuth System for Declarative Security
+## Generated Admin CRUD and Explicit Application APIs
 
-This project uses a custom `@crudAuth` annotation system in the Prisma schema to declaratively configure CRUD authorization at the model level.
+Generated CRUD is a super-admin management surface. Every generated query and mutation must use
+`GqlAuthAdminGuard` and `@AdminOnly()`; Prisma `@crudAuth` annotations are forbidden and Doctor fails
+when one is present. Do not lower generated CRUD to satisfy an application or frontend workflow.
 
-### How it works
-
-Add a comment above any model in `/libs/api/prisma/src/lib/schemas/schema.prisma`:
-
-```prisma
-/// @crudAuth: { "readOne": "user", "readMany": "user", "create": "user", "update": "user", "delete": "user" }
-model UserPreference {
-  id        String   @id @default(uuid())
-  // ... rest of model
-}
-```
-
-### Auth Levels
-
-- `"admin"` - Uses `GqlAuthAdminGuard` (default for all operations)
-- `"user"` - Uses `GqlAuthGuard` (authenticated user)
-- `"custom"` - Uses a custom guard (e.g., `"organizationOwner"` would require `GqlAuthOrganizationOwnerGuard` in `/libs/api/utils/src/lib/guards/`)
-
-### CRUD Operations
-
-Configure security for: `readOne`, `readMany`, `count`, `create`, `update`, `delete`.
-
-**Best practice:** Only specify non-admin levels. Since all operations default to `"admin"`, only include operations you want to change.
+Clients may submit any GraphQL document, but they can only call fields and arguments declared in the
+schema. Application resolvers therefore define their own inputs and explicit Prisma `where` and
+`select` clauses. They must not accept generated CRUD inputs or inject
+`ApiCrudDataAccessService`.
 
 ### Custom Resolvers and Generated CRUD
 
