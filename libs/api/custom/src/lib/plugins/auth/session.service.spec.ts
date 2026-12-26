@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing'
-import { SessionService, SessionInfo } from './session.service'
+import { DEFAULT_MAX_CONCURRENT_SESSIONS, SessionService, SessionInfo } from './session.service'
 import { ApiCoreDataAccessService } from '@nestled-template/api/core/data-access'
 import { ConfigService } from '@nestjs/config'
 describe('SessionService', () => {
@@ -123,6 +123,55 @@ describe('SessionService', () => {
         data: { isValid: false },
       })
     })
+  })
+  describe('Concurrent session limit (session.maxConcurrent)', () => {
+    const userId = 'user-123'
+    const sessionsOf = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `session-${i}`,
+        userId,
+        isValid: true,
+        lastActiveAt: new Date(Date.now() - i * 1000),
+      }))
+    const serviceWith = (maxConcurrent: unknown) =>
+      new SessionService(mockData, {
+        get: jest.fn((key: string) =>
+          key === 'session.maxConcurrent' ? maxConcurrent : undefined,
+        ),
+      } as unknown as ConfigService)
+    const invalidated = () =>
+      mockData.userSession.update.mock.calls.map(
+        ([args]: [{ where: { id: string } }]) => args.where.id,
+      )
+
+    beforeEach(() => {
+      mockData.userSession.update.mockResolvedValue({})
+      mockData.userSession.create.mockResolvedValue({ id: 'new-session' })
+    })
+
+    it('honours a configured limit', async () => {
+      mockData.userSession.findMany.mockResolvedValue(sessionsOf(5))
+      await serviceWith(8).createSession(userId, {})
+      expect(mockData.userSession.update).not.toHaveBeenCalled()
+
+      mockData.userSession.findMany.mockResolvedValue(sessionsOf(2))
+      await serviceWith(2).createSession(userId, {})
+      expect(invalidated()).toEqual(['session-1'])
+    })
+
+    it.each([undefined, 0, -3, 2.5, Number.NaN, '', 'five'])(
+      'falls back to 5 sessions for %p',
+      async maxConcurrent => {
+        expect(DEFAULT_MAX_CONCURRENT_SESSIONS).toBe(5)
+        mockData.userSession.findMany.mockResolvedValue(sessionsOf(4))
+        await serviceWith(maxConcurrent).createSession(userId, {})
+        expect(mockData.userSession.update).not.toHaveBeenCalled()
+
+        mockData.userSession.findMany.mockResolvedValue(sessionsOf(5))
+        await serviceWith(maxConcurrent).createSession(userId, {})
+        expect(invalidated()).toEqual(['session-4'])
+      },
+    )
   })
   describe('Session Validation', () => {
     it('should validate an existing valid session', async () => {

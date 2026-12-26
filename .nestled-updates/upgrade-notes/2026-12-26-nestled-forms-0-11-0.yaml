@@ -1,0 +1,59 @@
+id: 2026-12-26-nestled-forms-0-11-0
+title: >-
+  @nestledjs/forms 0.11.0 and data-browser 1.0.33: validationDependencies works, opt-in hidden-field
+  validation skip, caught search failures
+priority: normal
+area: web
+type: correctness
+delivery: package-release
+applyAfter:
+  - 2026-12-26-session-limit-config-and-add-orgs-script
+intent: >
+  Move @nestledjs/forms and @nestledjs/forms-core to 0.11.0 (and @nestledjs/forms-native to 0.11.0
+  if the project uses it), and @nestledjs/data-browser to 1.0.33, whose peer range now admits forms
+  0.11. Re-resolve the lockfile with `pnpm install`. No application source change is required.
+
+  What changes in 0.11.0:
+  - `validationDependencies` on a field now works: when a listed field changes, the dependent field
+    is re-validated, once the user has touched it or the form has been submitted. Before, the option
+    was accepted and ignored, so a "Passwords must match" error stayed after the password was fixed.
+  - A new opt-in `skipHiddenFieldValidation` prop on `<Form>` and `<NativeForm>` stops fields hidden
+    by `showWhen` from being validated or blocking submit. It is off by default; hidden values are
+    still submitted.
+  - A failed Apollo search refetch in the search selects is caught and logged with `console.warn`
+    instead of raising an unhandled promise rejection; the current options stay.
+why: >
+  Cross-field validation left stale errors on forms that declared their dependencies, a hidden
+  required field could block submit with no visible error, and a failed search request surfaced as
+  an unhandled rejection.
+packageReleases:
+  - name: '@nestledjs/forms'
+    targetVersion: 0.11.0
+    versionRange: ^0.11.0
+  - name: '@nestledjs/forms-core'
+    targetVersion: 0.11.0
+    versionRange: ^0.11.0
+  - name: '@nestledjs/data-browser'
+    sourcePath: libs/data-browser
+    targetVersion: 1.0.33
+    versionRange: ^1.0.33
+skipIf:
+  - The project does not use @nestledjs/forms.
+  - The project already runs @nestledjs/forms 0.11.0 or later and @nestledjs/data-browser 1.0.33 or later.
+verification:
+  - pnpm install
+  - pnpm install --frozen-lockfile
+  - pnpm typecheck:workspace
+  - pnpm exec nx test web --skip-nx-cache
+  - pnpm build:web
+  - pnpm run nestled-doctor
+agentHints:
+  - >
+    Bump @nestledjs/forms, @nestledjs/forms-core (and @nestledjs/forms-native where declared) to
+    0.11.0 and @nestledjs/data-browser to 1.0.33 in every manifest that declares them, keeping the
+    project's range style. forms and forms-native pin forms-core 0.11.0 exactly, so move all of them
+    together.
+  - >
+    Only forms that already set `validationDependencies` behave differently: their dependent fields
+    now show or clear errors when a dependency changes. Search the project for
+    `validationDependencies` and check those forms.

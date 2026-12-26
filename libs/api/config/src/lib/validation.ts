@@ -68,6 +68,9 @@ export const validationSchema = Joi.object({
   SMTP_PORT: Joi.string().default('587'), // Made optional with default
   SMTP_USER: Joi.string().default('user'), // Made optional with default
   SMTP_PASS: Joi.string().default('pass'), // Made optional with default
+  // Sessions one user may hold at once (configuration.ts defaults it to 5). Zero or a negative
+  // value would sign every user out on each sign-in, so it fails fast instead.
+  SESSION_MAX_CONCURRENT: Joi.number().integer().min(1),
   // Days a token issued by the MCP OAuth token endpoint lives (configuration.ts defaults it to 90).
   // A zero or negative value would mean a token that never works, so it fails fast instead.
   MCP_TOKEN_TTL_DAYS: Joi.number().integer().min(1).max(3650),
