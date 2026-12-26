@@ -187,6 +187,22 @@ describe('configuration() session', () => {
     process.env['SESSION_MAX_CONCURRENT'] = 'many'
     expect(configuration().session.maxConcurrent).toBe(5)
   })
+
+  it('reads a number the way validation does, so 1e2 means 100 and not 1', async () => {
+    const { configuration } = await import('./configuration')
+    process.env['SESSION_MAX_CONCURRENT'] = '1e2'
+    expect(configuration().session.maxConcurrent).toBe(100)
+    process.env['SESSION_MAX_CONCURRENT'] = ' 7 '
+    expect(configuration().session.maxConcurrent).toBe(7)
+  })
+
+  it('falls back to the default for blank, fractional, negative or partly numeric values', async () => {
+    const { configuration } = await import('./configuration')
+    for (const value of ['', '   ', '1.5', '-3', '12abc']) {
+      process.env['SESSION_MAX_CONCURRENT'] = value
+      expect(configuration().session.maxConcurrent).toBe(5)
+    }
+  })
 })
 
 describe('configuration() MCP', () => {
