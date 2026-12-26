@@ -1,7 +1,7 @@
 schemaVersion: 1
 generatedAt: 2026-12-26
 channels:
-  canary: 2026.12.23
+  canary: 2026.12.24
   stable: 2026.12.22
 releases:
   - id: 2026.08.0
@@ -4989,3 +4989,50 @@ releases:
             sourcePath: libs/data-browser
             targetVersion: 1.0.33
             versionRange: ^1.0.33
+  - id: 2026.12.24
+    date: 2026-12-26
+    title: Safe scroll restoration, numeric settings parse like validation
+    templateCommit: 83bb194
+    notes:
+      - id: 2026-12-26-env-int-parses-like-validation
+        title: Read numeric settings the way validation does (1e2 is 100, not 1)
+        delivery: code-patch
+        intent: "libs/api/config/src/lib/configuration.ts reads numeric settings (`SESSION_MAX_CONCURRENT`, `MCP_TOKEN_TTL_DAYS`, the signup and login throttles, `TRUST_PROXY_HOPS` and others) with a local `envInt` helper built on `Number.parseInt`. Startup validation uses Joi's `number()`, which reads `1e2` as 100 and accepts it, but `parseInt('1e2')` is 1. A value validation approves could therefore mean something else at runtime; for `SESSION_MAX_CONCURRENT` that is a limit of 1, which ends a user's other sessions on every sign-in. - Change `envInt` to: return the fallback for an unset or blank value; otherwise `Number(trimmed)`, used only when it is a safe integer of at least 0, else the fallback. Plain digits behave exactly as before. - configuration.spec.ts: `1e2` reads as 100, surrounding spaces are ignored, and blank, fractional, negative or partly numeric values (`12abc`) fall back to the default."
+        area: api
+        affectedPaths:
+          - libs/api/config/src/lib/configuration.ts
+          - libs/api/config/src/lib/configuration.spec.ts
+        verification:
+          - pnpm exec nx test config --skip-nx-cache
+          - pnpm lint
+          - pnpm typecheck
+        skipIf:
+          - The app's configuration has no `envInt` helper (or one that does not use parseInt).
+        agentHints:
+          - "`12abc` used to read as 12 and now falls back to the default. Validation already refuses it at startup for the settings it covers; for any setting validation does not cover, check deployed values before merging."
+          - If the app's helper treats 0 specially (for example "0 means unlimited"), keep that behaviour.
+        applyAfter:
+          - 2026-12-26-session-limit-config-and-add-orgs-script
+        patch: patches/2026-12-26-env-int-parses-like-validation.diff
+      - id: 2026-12-26-safe-scroll-restoration
+        title: Replace <ScrollRestoration /> with a version whose inline script survives blocked storage
+        delivery: code-patch
+        intent: "React Router 7.18's `<ScrollRestoration />` renders an inline script that reads `sessionStorage` before hydration. Where the browser blocks storage (Safari with \"Block All Cookies\", some in-app browsers), that read throws, and the script's own `catch` calls `sessionStorage.removeItem`, which throws again. The page still renders, but every page logs an error and loses scroll restoration. - Add apps/web/app/safe-scroll-restoration.tsx exporting `SCROLL_POSITIONS_KEY` (`'react-router-scroll-positions'`, React Router's own key), `RESTORE_SCROLL_SCRIPT` (React Router's restore function as a plain string, with every storage access inside try/catch) and `SafeScrollRestoration`, which calls React Router's `UNSAFE_useScrollRestoration` hook with that key and renders the guarded inline script. - apps/web/app/root.tsx: render `<SafeScrollRestoration />` where `<ScrollRestoration />` was, and drop the `ScrollRestoration` import. - apps/web/tests/blocked-storage.spec.tsx: run the rendered scroll script with storage blocked (must not throw), and with storage available check it scrolls to the saved position, keys an unkeyed history entry, and drops positions it cannot parse."
+        area: web
+        affectedPaths:
+          - apps/web/app/safe-scroll-restoration.tsx
+          - apps/web/app/root.tsx
+          - apps/web/tests/blocked-storage.spec.tsx
+        verification:
+          - pnpm exec nx test web --skip-nx-cache
+          - pnpm lint
+          - pnpm typecheck
+          - "pnpm build:web"
+        skipIf:
+          - The app does not render React Router's `<ScrollRestoration />` in its root layout.
+        agentHints:
+          - "If the app passes `getKey` or `storageKey` to `<ScrollRestoration />`, keep them: pass the same options to `UNSAFE_useScrollRestoration` and use the app's storage key in the inline script."
+          - If the app's own blocked-storage test leaves the scroll script out with a comment, include it now and remove the comment.
+        applyAfter:
+          - 2026-12-24-safe-browser-storage
+        patch: patches/2026-12-26-safe-scroll-restoration.diff
