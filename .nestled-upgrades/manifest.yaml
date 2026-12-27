@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-26
+generatedAt: 2026-12-27
 channels:
-  canary: 2026.12.24
+  canary: 2026.12.25
   stable: 2026.12.24
 releases:
   - id: 2026.08.0
@@ -5036,3 +5036,329 @@ releases:
         applyAfter:
           - 2026-12-24-safe-browser-storage
         patch: patches/2026-12-26-safe-scroll-restoration.diff
+  - id: 2026.12.25
+    date: 2026-12-27
+    title: Nestled stack alignment (React 19.3), Claude PR review, leaner CI
+    templateCommit: 8adae4f
+    notes:
+      - id: 2026-12-27-ci-trim-billed-minutes
+        title: "CI bills fewer minutes: the Windows check runs only when its inputs change, three sub-minute jobs fold into others, and develop pushes skip the formatting and generated-artifacts checks"
+        delivery: code-patch
+        intent: ".github/workflows/ci.yml stops paying for work that cannot have changed. Every check still runs on every pull request whose inputs it reads. Three check names go away (see the last item), so update branch protection when you take this. - `windows-process-cleanup` (Windows process cleanup) still runs on every pull request and push, but after checkout a `dorny/paths-filter` step (pinned by SHA) checks whether the change touches anything the tests read: `apps/api-e2e/src/support/api-process*`, `global-teardown.ts`, `process-tree-fixture.mjs`, `apps/api-e2e/vitest.support.config.mts`, `apps/api-e2e/tsconfig*.json`, `tsconfig.base.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, or ci.yml itself. When it does not, pnpm, Node, the install and the tests are skipped and the job reports success under the same name, so a rule that requires it is still satisfied. A Windows minute bills at twice a Linux minute. - The `gitleaks` job (Secret scan (gitleaks)) and the `lint` job (Lint) move into `static` (Static checks) as steps: the gitleaks install and scan right after checkout, unchanged (pull request commits on a pull request, the whole history on a push, the baseline when present), and `nx affected -t lint --parallel=3` last, with its 2 GB heap set on the step. `static` now checks out with `fetch-depth: 0` and runs `.github/actions/nx-base` after setup. Each of those jobs took under a minute but billed a whole one and repeated checkout and setup. - The `affected` job (Affected) moves into `api-e2e` (API e2e). The job always runs: it checks out with `fetch-depth: 0`, runs setup and nx-base, then the same decision as before (always on a push; on a pull request when Nx says api-e2e is affected or a file outside apps/ and libs/ changed, minus the same excluded paths). When the suite is not reached, the e2e run and the coverage upload are skipped and the job reports success. `api-e2e` no longer has `needs` or a job-level `if`. - On a push to develop, the `Check formatting` step in `static` and the `generated-artifacts` job are skipped (`if: github.event_name == 'pull_request'`); both already ran on the pull request. Tests, builds, typecheck, lint, the secret scan, API e2e and Sonar still run on every push. - `ci-ok` (CI) needs `static`, `build-api`, `build`, `typecheck`, `tests-api`, `tests-web`, `api-e2e`, `generated-artifacts`, `sonar` and `windows-process-cleanup`. Its one accepted skip is now `generated-artifacts` on a push (`api-e2e` no longer skips). The sonar job's `if` is unchanged. - The two build jobs stay split, to keep the API's webpack build alone on its machine. - Check names that no longer report: `Affected`, `Secret scan (gitleaks)` and `Lint`. Their work now reports under `API e2e` and `Static checks`. Every other name is unchanged: `Static checks`, `Build (api)`, `Build (everything else)`, `Typecheck`, `Tests (api)`, `Tests (web)`, `API e2e`, `Generated artifacts are up to date`, `SonarCloud`, `Windows process cleanup` and `CI`. Comments that called the scan \"CI's gitleaks job\" (.gitleaks.toml, .gitleaksignore, .githooks/pre-commit, docs/dev/README.md) now say \"CI's secret scan\"."
+        area: infra
+        affectedPaths:
+          - .github/workflows/ci.yml
+          - .gitleaks.toml
+          - .gitleaksignore
+          - .githooks/pre-commit
+          - docs/dev/README.md
+        verification:
+          - pnpm exec prettier --check .github/workflows/ci.yml
+          - actionlint .github/workflows/ci.yml
+          - "In the pull request: every job is green, including `CI`. `Windows process cleanup` runs its tests because the pull request changes ci.yml (one of its inputs); on the next pull request that touches none of its inputs it finishes in seconds after \"Nothing the Windows tests read changed\". On a pull request the API e2e suite does not reach, `API e2e` is green with its e2e step skipped."
+          - "After merging: the develop run is green with `Generated artifacts are up to date` skipped and `Check formatting` skipped inside `Static checks`."
+        skipIf:
+          - The project's CI has no Windows job, no separate affected, gitleaks or lint jobs, and already skips its formatting and generated-artifacts checks on develop pushes. Record `superseded`.
+        agentHints:
+          - "Update branch protection or the ruleset before or right after merging: remove `Affected`, `Secret scan (gitleaks)` and `Lint` from the required checks if they are listed. A required check that never reports blocks every pull request. Requiring only `CI` covers every job; that is what the aggregate check is for."
+          - Projects have customised CI. Do not copy the template's ci.yml over yours; apply the moves to your workflow. If your lint or static work is long enough that the merged `static` job would outlast your slowest job (usually API e2e), keep lint as its own job rather than lengthen the run, and still fold the secret scan and the affected decision.
+          - Extend the Windows filter with any file your Windows tests read beyond the template's. If your project has other jobs gated by the affected decision (a sharded suite), give each the same in-job decision step and short-circuit, or keep a shared decision job for them.
+          - If develop in your project can change without a pull request (direct pushes allowed), keep the formatting and generated-artifacts checks on push.
+          - nx.json's `sharedGlobals` usually lists ci.yml, so the pull request misses the Nx cache everywhere once; its first run is the slowest.
+        patch: patches/2026-12-27-ci-trim-billed-minutes.diff
+      - id: 2026-12-27-claude-pr-review-workflow
+        title: Add a Claude PR review workflow that actually posts, and passes quietly without a token
+        delivery: code-patch
+        intent: "Add .github/workflows/claude-code-review.yml and docs/claude-code-review.md from the template. Delete every other `claude-code-review*.yml` in .github/workflows (for example a `-manual` or `-on-demand` variant) and replace an existing `claude-code-review.yml` with the template's file: the template's single workflow covers automatic review on push and an on-demand review through the `claude-review` label. The workflow reviews pull requests that change code under apps/, libs/, scripts/ or tools/ (not docs-only, test-only or draft pull requests) and cancels the review of a superseded push. It: - checks for the CLAUDE_CODE_OAUTH_TOKEN secret first and, without it, passes with a notice and skips every other step; - grants the permissions (`issues: write`, `pull-requests: write`, `id-token: write`) and the `--allowedTools` the action needs to read the diff (`gh pr diff`, `gh pr view`) and comment (inline comments, plus `gh pr comment` as a fallback), with `track_progress: true` so the summary goes into one comment updated on every push, and the model pinned by the `sonnet` alias; - lets the review step fail without failing the job, then classifies the failure: a usage limit or service outage passes with a \"Claude review skipped\" warning, anything else fails the job. docs/template/README.md (the clone README) gains a \"Claude PR Review\" section pointing at docs/claude-code-review.md: what the review does, how to enable it (`claude setup-token`, the repository secret CLAUDE_CODE_OAUTH_TOKEN, the Claude GitHub App), that it uses the token owner's Claude subscription, and that without a token it does nothing."
+        area: infra
+        affectedPaths:
+          - .github/workflows/claude-code-review.yml
+          - docs/claude-code-review.md
+          - docs/template/README.md
+        verification:
+          - pnpm exec prettier --check .github/workflows/claude-code-review.yml docs/claude-code-review.md
+          - actionlint .github/workflows/claude-code-review.yml
+        agentHints:
+          - "Keep a local change to the old workflow only if it was deliberate and still applies, such as a prompt line about the app's own domain (for example \"weigh money arithmetic heavily\") or extra `paths` for code outside apps/ and libs/. Carry it into the new file; drop accidental drift, dated model ids, `direct_prompt`, and `issues: read`."
+          - Do not make the job a required check. If branch protection lists an old review job, remove it from the required checks.
+          - The action validates its workflow file against the default branch's copy, so the pull request that adds or changes this file gets no review (the job goes green in seconds having done nothing). Verify the review on the next code pull request after merging.
+          - "Do not add or edit the CLAUDE_CODE_OAUTH_TOKEN secret: that is the repository owner's decision, and without it the workflow is a no-op. A project whose README has no \"Claude PR Review\" section can add one in its own words, or link docs/claude-code-review.md from its own docs."
+        patch: patches/2026-12-27-claude-pr-review-workflow.diff
+      - id: 2026-12-27-nestled-stack-alignment
+        title: "The Nestled stack: one version of each shared library across every app, synced on every apply, with React 19.3 and a stack check"
+        delivery: code-patch
+        intent: "Stack alignment. The template now publishes a stack, .nestled-updates/stack.yaml: one exact version for each of its direct dependencies, the Nestled libraries it publishes, and packages several Nestled apps use that the template itself does not install. From @nestledjs/upgrades 0.5.0, `npx @nestledjs/upgrades apply` runs a stack sync after applying pending notes, on every apply: each stack package a project's package.json files already declare is set to the stack version, and nothing is added (align-if-present). It then runs `pnpm install` and the project's verification, and records what it changed under `stack:` in .nestled/upgrade-log.yaml. A project that has to keep another version records it under `stackExceptions` in .nestled/upgrade-log.yaml with a required `reason` and optional `paths`. docs/template/stack.md describes the stack, align-if-present and exceptions. React moves to 19.3: react and react-dom 19.3.0, @types/react 19.3.4, @types/react-dom 19.3.0. The stack sync applies it, together with every other stack version; this note does not bump packages itself. The files a project takes from this note: - scripts/check-stack.ts and its spec, scripts/check-stack.spec.mjs. - The `template:check-stack` script entry in package.json (`tsx scripts/check-stack.ts`). - A `pnpm template:check-stack` step in .github/workflows/ci.yml, next to `pnpm template:validate-upgrade-notes`. - docs/template/stack.md. In a project (one with .nestled/upgrade-log.yaml) the check passes when there is no .nestled-updates/stack.yaml. With one, it fails when a package.json declares a stack package with another specifier than the stack or the project's exception for it, or when an exception has no reason. Packages of the project's own are allowed. The template-only rules (every direct dependency listed, overrides and published library versions match) never run there."
+        area: infra
+        affectedPaths:
+          - scripts/check-stack.ts
+          - scripts/check-stack.spec.mjs
+          - package.json
+          - .github/workflows/ci.yml
+          - docs/template/stack.md
+        verification:
+          - "pnpm template:check-stack"
+          - node --test scripts/check-stack.spec.mjs
+          - "pnpm typecheck:workspace"
+          - pnpm exec prettier --check scripts/check-stack.ts scripts/check-stack.spec.mjs docs/template/stack.md
+        skipIf:
+          - "The project already has scripts/check-stack.ts and a `template:check-stack` script."
+        agentHints:
+          - "From package.json take only the `template:check-stack` script entry. Leave every dependency version to the stack sync in `npx @nestledjs/upgrades apply` (0.5.0 or later); do not copy the template's exact pins or its React 19.3 bump by hand."
+          - Run `npx @nestledjs/upgrades status` to see the drift before the first stack sync. A package the project cannot move yet (Expo pinning React in a mobile app, a major the app has not migrated to) gets a `stackExceptions` entry in .nestled/upgrade-log.yaml with a `reason`, scoped with `paths` when only part of the project is held back. Never edit the stack file to fit a project.
+          - "React 19.3 in an app with a mobile app on Expo: Expo pins React to its SDK. Record an exception for react, react-dom, @types/react and @types/react-dom with `paths` set to the mobile app's folder, so the web app still moves to 19.3."
+          - "The project may not have .nestled-updates/stack.yaml. That is expected: the check then passes and reports that there is nothing to check, and `apply` syncs the stack from the feed."
+          - "The CI step belongs in the job that already runs `pnpm template:validate-upgrade-notes`. A project without that step adds `pnpm template:check-stack` to the job that runs its other static checks after `pnpm install`."
+        applyAfter:
+          - 2026-12-27-ci-trim-billed-minutes
+        patch: patches/2026-12-27-nestled-stack-alignment.diff
+    stack:
+      "@apollo/client": 4.1.8
+      "@apollo/client-integration-react-router": 0.14.0-alpha.0
+      "@apollo/server": 5.5.1
+      "@as-integrations/express5": 1.1.2
+      "@aws-sdk/client-s3": 3.1107.0
+      "@aws-sdk/s3-request-presigner": 3.1107.0
+      "@babel/core": 7.29.7
+      "@babel/preset-react": 7.29.7
+      "@chromatic-com/storybook": 5.6.0
+      "@cloudinary/react": 1.14.4
+      "@cloudinary/url-gen": 1.22.0
+      "@dnd-kit/core": 6.3.1
+      "@dnd-kit/sortable": 10.0.0
+      "@dnd-kit/utilities": 3.2.2
+      "@eslint/js": 10.0.1
+      "@faker-js/faker": 10.6.0
+      "@forge42/seo-tools": 1.4.5
+      "@google-cloud/storage": 7.21.0
+      "@graphql-codegen/cli": 6.3.1
+      "@graphql-codegen/client-preset": 5.3.0
+      "@graphql-codegen/introspection": 5.0.2
+      "@graphql-codegen/typed-document-node": 6.1.8
+      "@graphql-codegen/typescript": 5.0.10
+      "@graphql-codegen/typescript-document-nodes": 5.0.10
+      "@graphql-codegen/typescript-operations": 5.1.0
+      "@graphql-codegen/typescript-react-apollo": 4.4.2
+      "@graphql-typed-document-node/core": 3.2.0
+      "@headlessui/react": 2.2.10
+      "@heroicons/react": 2.2.0
+      "@mdx-js/react": 3.1.1
+      "@mdx-js/rollup": 3.1.1
+      "@mdxeditor/editor": 3.51.0
+      "@modelcontextprotocol/client": 2.4.0
+      "@modelcontextprotocol/server": 2.4.0
+      "@nest-lab/throttler-storage-redis": 1.2.0
+      "@nestjs/apollo": 14.3.0
+      "@nestjs/axios": 12.0.3
+      "@nestjs/common": 12.7.6
+      "@nestjs/config": 12.1.2
+      "@nestjs/core": 12.7.6
+      "@nestjs/graphql": 14.3.0
+      "@nestjs/jwt": 12.0.6
+      "@nestjs/passport": 12.0.3
+      "@nestjs/platform-express": 12.7.6
+      "@nestjs/schedule": 12.0.5
+      "@nestjs/schematics": 12.1.0
+      "@nestjs/swagger": 12.2.0
+      "@nestjs/testing": 12.7.6
+      "@nestjs/throttler": 6.8.0
+      "@nestledjs/access-control": 0.0.4
+      "@nestledjs/data-browser": 1.0.33
+      "@nestledjs/doctor": 0.8.0
+      "@nestledjs/forms": 0.11.0
+      "@nestledjs/forms-core": 0.11.0
+      "@nestledjs/generators": 4.1.0
+      "@nestledjs/mcp": 0.7.0
+      "@nestledjs/shared-components": 1.0.21
+      "@nx/devkit": 24.1.1
+      "@nx/eslint": 24.1.1
+      "@nx/eslint-plugin": 24.1.1
+      "@nx/jest": 24.1.1
+      "@nx/js": 24.1.1
+      "@nx/nest": 24.1.1
+      "@nx/node": 24.1.1
+      "@nx/react": 24.1.1
+      "@nx/rollup": 24.1.1
+      "@nx/storybook": 24.1.1
+      "@nx/vite": 24.1.1
+      "@nx/vitest": 24.1.1
+      "@nx/web": 24.1.1
+      "@nx/webpack": 24.1.1
+      "@nx/workspace": 24.1.1
+      "@octokit/oauth-app": 8.0.4
+      "@playwright/test": 1.64.1
+      "@prisma/adapter-pg": 7.10.1
+      "@prisma/client": 7.10.1
+      "@prisma/internals": 7.10.1
+      "@radix-ui/react-slot": 1.3.3
+      "@react-router/dev": 7.18.5
+      "@react-router/express": 7.18.5
+      "@react-router/node": 7.18.5
+      "@react-router/serve": 7.18.5
+      "@rollup/plugin-url": 8.0.2
+      "@sendgrid/mail": 8.1.6
+      "@sindresorhus/slugify": 2.2.1
+      "@storybook/addon-a11y": 10.6.7
+      "@storybook/addon-docs": 10.6.3
+      "@storybook/addon-vitest": 10.6.7
+      "@storybook/react-vite": 10.6.7
+      "@stripe/stripe-js": 9.13.0
+      "@svgr/rollup": 8.1.0
+      "@swc-node/register": 1.11.1
+      "@swc/cli": 0.8.1
+      "@swc/core": 1.15.8
+      "@swc/helpers": 0.5.18
+      "@tailwindcss/postcss": 4.3.3
+      "@tailwindcss/typography": 0.5.20
+      "@tailwindcss/vite": 4.3.3
+      "@tanstack/react-table": 8.21.3
+      "@testcontainers/postgresql": 11.10.0
+      "@testing-library/dom": 10.4.0
+      "@testing-library/jest-dom": 6.9.1
+      "@testing-library/react": 16.1.0
+      "@testing-library/user-event": 14.6.3
+      "@types/apollo-upload-client": 19.0.0
+      "@types/cookie-parser": 1.4.10
+      "@types/express": 5.0.6
+      "@types/google-map-react": 2.1.10
+      "@types/graphql-fields": 1.3.9
+      "@types/jest": 30.0.0
+      "@types/js-cookie": 3.0.6
+      "@types/js-yaml": 4.0.9
+      "@types/mdx": 2.0.14
+      "@types/node": 24.13.3
+      "@types/nodemailer": 8.0.1
+      "@types/passport-jwt": 4.0.1
+      "@types/pg": 8.16.0
+      "@types/pluralize": 0.0.33
+      "@types/qrcode": 1.5.6
+      "@types/react": 19.3.4
+      "@types/react-dom": 19.3.0
+      "@types/speakeasy": 2.0.10
+      "@types/supertest": 6.0.3
+      "@types/ws": 8.18.2
+      "@userback/widget": 0.3.12
+      "@vitejs/plugin-react": 6.3.0
+      "@vitest/browser": 4.1.12
+      "@vitest/browser-playwright": 4.1.12
+      "@vitest/coverage-v8": 4.1.12
+      "@vitest/ui": 4.1.12
+      apollo-upload-client: 19.0.0
+      autoprefixer: 10.4.21
+      axios: 1.23.0
+      bcryptjs: 3.0.3
+      class-transformer: 0.5.1
+      class-validator: 0.14.4
+      class-variance-authority: 0.7.1
+      cloudinary: 2.10.0
+      clsx: 2.1.1
+      compression: 1.8.2
+      cookie-parser: 1.4.7
+      core-js: 3.50.0
+      dataloader: 2.2.3
+      dayjs: 1.11.21
+      decimal.js: 10.6.0
+      disposable-email-domains: 1.0.62
+      dotenv: 17.4.2
+      embla-carousel-react: 8.6.0
+      eslint: 10.14.0
+      eslint-config-prettier: 10.1.8
+      eslint-plugin-import-x: 4.20.4
+      eslint-plugin-jsx-a11y: 6.10.2
+      eslint-plugin-react: 7.37.5
+      eslint-plugin-react-hooks: 7.1.1
+      eslint-plugin-storybook: 10.6.3
+      exceljs: 4.4.0
+      express: 5.3.0
+      google-auth-library: 10.9.1
+      google-map-react: 2.2.5
+      graphql: 16.14.2
+      graphql-fields: 2.0.3
+      graphql-query-complexity: 1.1.0
+      graphql-redis-subscriptions: 2.7.0
+      graphql-scalars: 2.0.1
+      graphql-subscriptions: 3.0.0
+      graphql-tag: 2.12.7
+      graphql-type-json: 0.3.2
+      graphql-upload-minimal: 1.6.4
+      graphql-ws: 6.4.3
+      handlebars: 4.7.10
+      happy-dom: 21.0.4
+      helmet: 8.3.0
+      i18next-browser-languagedetector: 8.2.1
+      imagekit: 6.0.0
+      ioredis: 5.11.1
+      isbot: 5.1.28
+      jest: 30.5.2
+      jest-environment-node: 30.5.2
+      jest-util: 30.0.5
+      jiti: 2.4.2
+      joi: 18.3.2
+      jotai: 2.20.2
+      js-cookie: 3.0.8
+      js-yaml: 4.3.2
+      jsdom: 29.0.2
+      json5: 2.2.3
+      jsonc-eslint-parser: 2.4.0
+      jszip: 3.10.1
+      maplibre-gl: 6.23.1
+      morgan: 1.12.1
+      nodemailer: 10.2.1
+      nx: 24.1.1
+      passport-jwt: 4.0.1
+      pg: 8.16.0
+      playwright: 1.64.1
+      pluralize: 8.0.0
+      postcss: 8.5.34
+      prettier: 3.9.6
+      prisma: 7.10.1
+      prisma-graphql-type-decimal: 4.0.2
+      qrcode: 1.5.4
+      react: 19.3.0
+      react-a11y-footnotes: 0.8.0
+      react-dom: 19.3.0
+      react-hot-toast: 2.6.0
+      react-icons: 5.7.0
+      react-loading-skeleton: 3.5.0
+      react-markdown: 10.1.0
+      react-phone-number-input: 3.4.17
+      react-router: 7.18.5
+      recharts: 3.10.1
+      reflect-metadata: 0.2.2
+      rehype-katex: 7.0.1
+      rehype-raw: 7.0.0
+      remark-frontmatter: 5.0.0
+      remark-gfm: 4.0.1
+      remark-math: 6.0.0
+      remark-mdx-frontmatter: 6.0.0
+      rollup: 4.68.2
+      rxjs: 7.8.2
+      social-links: 1.15.1
+      speakeasy: 2.0.0
+      storybook: 10.6.7
+      stripe: 22.0.2
+      supertest: 7.1.4
+      tailwind-merge: 3.6.0
+      tailwindcss: 4.3.3
+      testcontainers: 11.10.0
+      ts-jest: 29.4.9
+      ts-loader: 9.6.2
+      ts-node: 10.9.2
+      tsconfig-paths: 4.2.0
+      tsconfig-paths-webpack-plugin: 4.2.0
+      tslib: 2.9.1
+      tsx: 4.23.12
+      twilio: 6.0.2
+      typescript: 6.0.3
+      typescript-eslint: 8.72.2
+      uuid: 14.0.1
+      vite: 8.3.7
+      vite-plugin-dts: 4.5.4
+      vite-tsconfig-paths: 5.1.4
+      vitest: 4.1.12
+      webpack: 5.112.2
+      webpack-cli: 7.3.1
+      webpack-dev-server: 5.2.7
+      webpack-node-externals: 3.0.0
+      ws: 8.23.1
+      yaml: 2.9.0
+      zod: 4.6.7
