@@ -1,0 +1,811 @@
+diff --git a/package.json b/package.json
+index 24c757a..43a7409 100644
+--- a/package.json
++++ b/package.json
+@@ -29,6 +29,7 @@
+     "test:e2e": "./scripts/run-e2e-tests.sh",
+     "test:e2e:auth": "./scripts/run-e2e-tests.sh auth",
+     "template:validate-upgrade-notes": "tsx scripts/validate-upgrade-notes.ts",
++    "template:check-stack": "tsx scripts/check-stack.ts",
+     "nestled-doctor": "nestled-doctor",
+     "security:update-guard-baseline": "nestled-doctor --update-guard-baseline",
+     "affected": "nx affected",
+@@ -88,43 +89,43 @@
+   },
+   "private": true,
+   "dependencies": {
+-    "@apollo/client": "^4.1.8",
++    "@apollo/client": "4.1.8",
+     "@apollo/client-integration-react-router": "0.14.0-alpha.0",
+-    "@apollo/server": "^5.5.1",
+-    "@as-integrations/express5": "^1.1.2",
+-    "@aws-sdk/client-s3": "^3.1107.0",
+-    "@aws-sdk/s3-request-presigner": "^3.1107.0",
++    "@apollo/server": "5.5.1",
++    "@as-integrations/express5": "1.1.2",
++    "@aws-sdk/client-s3": "3.1107.0",
++    "@aws-sdk/s3-request-presigner": "3.1107.0",
+     "@chromatic-com/storybook": "5.6.0",
+-    "@cloudinary/react": "^1.14.4",
+-    "@cloudinary/url-gen": "^1.22.0",
+-    "@forge42/seo-tools": "^1.4.5",
+-    "@google-cloud/storage": "^7.21.0",
+-    "@headlessui/react": "^2.2.10",
+-    "@heroicons/react": "^2.2.0",
+-    "@mdx-js/react": "^3.1.1",
+-    "@mdx-js/rollup": "^3.1.1",
+-    "@modelcontextprotocol/server": "^2.4.0",
+-    "@nest-lab/throttler-storage-redis": "^1.2.0",
+-    "@nestjs/apollo": "^14.0.0",
+-    "@nestjs/axios": "^12.0.0",
+-    "@nestjs/common": "^12.0.1",
+-    "@nestjs/config": "^12.0.0",
+-    "@nestjs/core": "^12.0.1",
+-    "@nestjs/graphql": "^14.0.0",
+-    "@nestjs/jwt": "^12.0.0",
+-    "@nestjs/passport": "^12.0.0",
+-    "@nestjs/platform-express": "^12.0.1",
+-    "@nestjs/throttler": "^6.6.0",
+-    "@nestledjs/data-browser": "^1.0.33",
++    "@cloudinary/react": "1.14.4",
++    "@cloudinary/url-gen": "1.22.0",
++    "@forge42/seo-tools": "1.4.5",
++    "@google-cloud/storage": "7.21.0",
++    "@headlessui/react": "2.2.10",
++    "@heroicons/react": "2.2.0",
++    "@mdx-js/react": "3.1.1",
++    "@mdx-js/rollup": "3.1.1",
++    "@modelcontextprotocol/server": "2.4.0",
++    "@nest-lab/throttler-storage-redis": "1.2.0",
++    "@nestjs/apollo": "14.3.0",
++    "@nestjs/axios": "12.0.3",
++    "@nestjs/common": "12.7.6",
++    "@nestjs/config": "12.1.2",
++    "@nestjs/core": "12.7.6",
++    "@nestjs/graphql": "14.3.0",
++    "@nestjs/jwt": "12.0.6",
++    "@nestjs/passport": "12.0.3",
++    "@nestjs/platform-express": "12.7.6",
++    "@nestjs/throttler": "6.8.0",
++    "@nestledjs/data-browser": "1.0.33",
+     "@nestledjs/forms": "0.11.0",
+     "@nestledjs/forms-core": "0.11.0",
+     "@nestledjs/generators": "4.1.0",
+-    "@nestledjs/mcp": "^0.7.0",
+-    "@nestledjs/shared-components": "^1.0.21",
++    "@nestledjs/mcp": "0.7.0",
++    "@nestledjs/shared-components": "1.0.21",
+     "@nx/devkit": "24.1.1",
+-    "@octokit/oauth-app": "^8.0.4",
+-    "@prisma/adapter-pg": "^7.10.1",
+-    "@prisma/client": "^7.10.1",
++    "@octokit/oauth-app": "8.0.4",
++    "@prisma/adapter-pg": "7.10.1",
++    "@prisma/client": "7.10.1",
+     "@react-router/dev": "7.18.5",
+     "@react-router/express": "7.18.5",
+     "@react-router/node": "7.18.5",
+@@ -132,87 +133,87 @@
+     "@storybook/addon-a11y": "10.6.7",
+     "@storybook/addon-docs": "10.6.3",
+     "@storybook/addon-vitest": "10.6.7",
+-    "@stripe/stripe-js": "^9.13.0",
+-    "@tailwindcss/postcss": "^4.3.3",
+-    "@tailwindcss/typography": "^0.5.20",
+-    "@types/js-cookie": "^3.0.6",
+-    "@types/js-yaml": "^4.0.9",
+-    "@types/pluralize": "^0.0.33",
+-    "apollo-upload-client": "^19.0.0",
+-    "axios": "^1.23.0",
+-    "bcryptjs": "^3.0.3",
+-    "class-transformer": "^0.5.1",
+-    "class-validator": "^0.14.4",
+-    "cloudinary": "^2.10.0",
+-    "clsx": "^2.1.1",
+-    "compression": "^1.8.2",
+-    "cookie-parser": "^1.4.7",
+-    "dataloader": "^2.2.3",
+-    "dayjs": "^1.11.21",
+-    "decimal.js": "^10.6.0",
+-    "disposable-email-domains": "^1.0.62",
+-    "dotenv": "^17.4.2",
+-    "express": "^5.2.1",
+-    "google-auth-library": "^10.9.1",
+-    "google-map-react": "^2.2.5",
+-    "graphql": "^16.14.2",
+-    "graphql-fields": "^2.0.3",
++    "@stripe/stripe-js": "9.13.0",
++    "@tailwindcss/postcss": "4.3.3",
++    "@tailwindcss/typography": "0.5.20",
++    "@types/js-cookie": "3.0.6",
++    "@types/js-yaml": "4.0.9",
++    "@types/pluralize": "0.0.33",
++    "apollo-upload-client": "19.0.0",
++    "axios": "1.23.0",
++    "bcryptjs": "3.0.3",
++    "class-transformer": "0.5.1",
++    "class-validator": "0.14.4",
++    "cloudinary": "2.10.0",
++    "clsx": "2.1.1",
++    "compression": "1.8.2",
++    "cookie-parser": "1.4.7",
++    "dataloader": "2.2.3",
++    "dayjs": "1.11.21",
++    "decimal.js": "10.6.0",
++    "disposable-email-domains": "1.0.62",
++    "dotenv": "17.4.2",
++    "express": "5.3.0",
++    "google-auth-library": "10.9.1",
++    "google-map-react": "2.2.5",
++    "graphql": "16.14.2",
++    "graphql-fields": "2.0.3",
+     "graphql-query-complexity": "1.1.0",
+-    "graphql-redis-subscriptions": "^2.7.0",
+-    "graphql-subscriptions": "^3.0.0",
+-    "graphql-tag": "^2.12.7",
+-    "graphql-upload-minimal": "^1.6.4",
+-    "graphql-ws": "^6.2.1",
+-    "handlebars": "^4.7.10",
+-    "helmet": "^8.3.0",
+-    "imagekit": "^6.0.0",
+-    "ioredis": "^5.11.1",
++    "graphql-redis-subscriptions": "2.7.0",
++    "graphql-subscriptions": "3.0.0",
++    "graphql-tag": "2.12.7",
++    "graphql-upload-minimal": "1.6.4",
++    "graphql-ws": "6.4.3",
++    "handlebars": "4.7.10",
++    "helmet": "8.3.0",
++    "imagekit": "6.0.0",
++    "ioredis": "5.11.1",
+     "isbot": "5.1.28",
+-    "joi": "^18.3.1",
+-    "jotai": "^2.20.2",
+-    "js-cookie": "^3.0.8",
+-    "json5": "^2.2.3",
+-    "morgan": "^1.12.1",
+-    "nodemailer": "^10.2.1",
+-    "passport-jwt": "^4.0.1",
+-    "pluralize": "^8.0.0",
+-    "qrcode": "^1.5.4",
+-    "react": "19.1.0",
+-    "react-dom": "19.1.0",
+-    "react-hot-toast": "^2.6.0",
+-    "react-icons": "^5.7.0",
+-    "react-loading-skeleton": "^3.5.0",
+-    "react-phone-number-input": "^3.4.17",
++    "joi": "18.3.2",
++    "jotai": "2.20.2",
++    "js-cookie": "3.0.8",
++    "json5": "2.2.3",
++    "morgan": "1.12.1",
++    "nodemailer": "10.2.1",
++    "passport-jwt": "4.0.1",
++    "pluralize": "8.0.0",
++    "qrcode": "1.5.4",
++    "react": "19.3.0",
++    "react-dom": "19.3.0",
++    "react-hot-toast": "2.6.0",
++    "react-icons": "5.7.0",
++    "react-loading-skeleton": "3.5.0",
++    "react-phone-number-input": "3.4.17",
+     "react-router": "7.18.5",
+-    "reflect-metadata": "^0.2.2",
+-    "remark-frontmatter": "^5.0.0",
+-    "remark-mdx-frontmatter": "^6.0.0",
+-    "rxjs": "^7.8.2",
+-    "social-links": "^1.15.1",
+-    "speakeasy": "^2.0.0",
++    "reflect-metadata": "0.2.2",
++    "remark-frontmatter": "5.0.0",
++    "remark-mdx-frontmatter": "6.0.0",
++    "rxjs": "7.8.2",
++    "social-links": "1.15.1",
++    "speakeasy": "2.0.0",
+     "stripe": "22.0.2",
+-    "tailwind-merge": "^3.6.0",
+-    "twilio": "^6.0.2",
+-    "uuid": "^14.0.1",
+-    "ws": "^8.23.0",
+-    "zod": "^4.6.7"
++    "tailwind-merge": "3.6.0",
++    "twilio": "6.0.2",
++    "uuid": "14.0.1",
++    "ws": "8.23.1",
++    "zod": "4.6.7"
+   },
+   "devDependencies": {
+-    "@babel/core": "^7.29.7",
+-    "@babel/preset-react": "^7.29.7",
+-    "@eslint/js": "^10.0.1",
+-    "@faker-js/faker": "^10.6.0",
+-    "@graphql-codegen/cli": "^6.3.1",
+-    "@graphql-codegen/client-preset": "^5.3.0",
+-    "@graphql-codegen/introspection": "^5.0.2",
+-    "@graphql-codegen/typescript": "^5.0.10",
+-    "@graphql-codegen/typescript-document-nodes": "^5.0.10",
+-    "@graphql-codegen/typescript-operations": "^5.1.0",
+-    "@graphql-codegen/typescript-react-apollo": "^4.4.2",
+-    "@graphql-typed-document-node/core": "^3.2.0",
+-    "@modelcontextprotocol/client": "^2.4.0",
+-    "@nestjs/schematics": "^12.0.1",
+-    "@nestjs/testing": "^12.0.1",
++    "@babel/core": "7.29.7",
++    "@babel/preset-react": "7.29.7",
++    "@eslint/js": "10.0.1",
++    "@faker-js/faker": "10.6.0",
++    "@graphql-codegen/cli": "6.3.1",
++    "@graphql-codegen/client-preset": "5.3.0",
++    "@graphql-codegen/introspection": "5.0.2",
++    "@graphql-codegen/typescript": "5.0.10",
++    "@graphql-codegen/typescript-document-nodes": "5.0.10",
++    "@graphql-codegen/typescript-operations": "5.1.0",
++    "@graphql-codegen/typescript-react-apollo": "4.4.2",
++    "@graphql-typed-document-node/core": "3.2.0",
++    "@modelcontextprotocol/client": "2.4.0",
++    "@nestjs/schematics": "12.1.0",
++    "@nestjs/testing": "12.7.6",
+     "@nestledjs/doctor": "0.8.0",
+     "@nx/eslint": "24.1.1",
+     "@nx/eslint-plugin": "24.1.1",
+@@ -228,90 +229,90 @@
+     "@nx/web": "24.1.1",
+     "@nx/webpack": "24.1.1",
+     "@nx/workspace": "24.1.1",
+-    "@playwright/test": "^1.64.1",
+-    "@prisma/internals": "^7.10.1",
+-    "@rollup/plugin-url": "^8.0.2",
++    "@playwright/test": "1.64.1",
++    "@prisma/internals": "7.10.1",
++    "@rollup/plugin-url": "8.0.2",
+     "@storybook/react-vite": "10.6.7",
+-    "@svgr/rollup": "^8.1.0",
++    "@svgr/rollup": "8.1.0",
+     "@swc-node/register": "1.11.1",
+     "@swc/cli": "0.8.1",
+     "@swc/core": "1.15.8",
+     "@swc/helpers": "0.5.18",
+-    "@tailwindcss/vite": "^4.3.3",
++    "@tailwindcss/vite": "4.3.3",
+     "@testing-library/dom": "10.4.0",
+-    "@testing-library/jest-dom": "^6.9.1",
++    "@testing-library/jest-dom": "6.9.1",
+     "@testing-library/react": "16.1.0",
+-    "@testing-library/user-event": "^14.6.3",
+-    "@types/apollo-upload-client": "^19.0.0",
+-    "@types/cookie-parser": "^1.4.10",
+-    "@types/express": "^5.0.6",
+-    "@types/google-map-react": "^2.1.10",
+-    "@types/graphql-fields": "^1.3.9",
++    "@testing-library/user-event": "14.6.3",
++    "@types/apollo-upload-client": "19.0.0",
++    "@types/cookie-parser": "1.4.10",
++    "@types/express": "5.0.6",
++    "@types/google-map-react": "2.1.10",
++    "@types/graphql-fields": "1.3.9",
+     "@types/jest": "30.0.0",
+-    "@types/node": "^24.13.3",
+-    "@types/nodemailer": "^8.0.1",
+-    "@types/passport-jwt": "^4.0.1",
++    "@types/node": "24.13.3",
++    "@types/nodemailer": "8.0.1",
++    "@types/passport-jwt": "4.0.1",
+     "@types/pg": "8.16.0",
+-    "@types/qrcode": "^1.5.6",
+-    "@types/react": "19.1.0",
+-    "@types/react-dom": "19.1.0",
+-    "@types/speakeasy": "^2.0.10",
+-    "@types/ws": "^8.18.1",
++    "@types/qrcode": "1.5.6",
++    "@types/react": "19.3.4",
++    "@types/react-dom": "19.3.0",
++    "@types/speakeasy": "2.0.10",
++    "@types/ws": "8.18.2",
+     "@vitejs/plugin-react": "6.3.0",
+     "@vitest/browser-playwright": "4.1.12",
+     "@vitest/coverage-v8": "4.1.12",
+     "@vitest/ui": "4.1.12",
+     "autoprefixer": "10.4.21",
+-    "core-js": "^3.50.0",
+-    "eslint": "^10.14.0",
+-    "eslint-config-prettier": "^10.1.8",
+-    "eslint-plugin-import-x": "^4.17.1",
++    "core-js": "3.50.0",
++    "eslint": "10.14.0",
++    "eslint-config-prettier": "10.1.8",
++    "eslint-plugin-import-x": "4.20.4",
+     "eslint-plugin-jsx-a11y": "6.10.2",
+     "eslint-plugin-react": "7.37.5",
+     "eslint-plugin-react-hooks": "7.1.1",
+     "eslint-plugin-storybook": "10.6.3",
+-    "graphql-type-json": "^0.3.2",
+-    "happy-dom": "^21.0.4",
+-    "jest": "^30.5.0",
+-    "jest-environment-node": "^30.5.0",
++    "graphql-type-json": "0.3.2",
++    "happy-dom": "21.0.4",
++    "jest": "30.5.2",
++    "jest-environment-node": "30.5.2",
+     "jest-util": "30.0.5",
+     "jiti": "2.4.2",
+-    "jsdom": "~29.0.2",
++    "jsdom": "29.0.2",
+     "jsonc-eslint-parser": "2.4.0",
+     "nx": "24.1.1",
+     "pg": "8.16.0",
+-    "prettier": "^3.9.6",
+-    "prisma": "^7.10.1",
++    "prettier": "3.9.6",
++    "prisma": "7.10.1",
+     "prisma-graphql-type-decimal": "4.0.2",
+     "rollup": "4.68.2",
+     "storybook": "10.6.7",
+-    "tailwindcss": "^4.3.3",
++    "tailwindcss": "4.3.3",
+     "ts-jest": "29.4.9",
+-    "ts-loader": "^9.6.2",
++    "ts-loader": "9.6.2",
+     "ts-node": "10.9.2",
+-    "tsconfig-paths": "^4.2.0",
+-    "tsconfig-paths-webpack-plugin": "^4.2.0",
+-    "tslib": "^2.8.1",
+-    "tsx": "^4.23.12",
++    "tsconfig-paths": "4.2.0",
++    "tsconfig-paths-webpack-plugin": "4.2.0",
++    "tslib": "2.9.1",
++    "tsx": "4.23.12",
+     "typescript": "6.0.3",
+     "typescript-eslint": "8.72.2",
+     "vite": "8.3.7",
+-    "vite-plugin-dts": "^4.5.4",
+-    "vite-tsconfig-paths": "^5.1.4",
++    "vite-plugin-dts": "4.5.4",
++    "vite-tsconfig-paths": "5.1.4",
+     "vitest": "4.1.12",
+     "webpack": "5.112.2",
+     "webpack-cli": "7.3.1",
+     "webpack-dev-server": "5.2.7",
+-    "webpack-node-externals": "^3.0.0",
+-    "yaml": "^2.9.0"
++    "webpack-node-externals": "3.0.0",
++    "yaml": "2.9.0"
+   },
+   "pnpm": {
+     "overrides": {
+       "sha.js": "^2.4.12",
+       "baseline-browser-mapping": "2.11.0",
+       "@apollo/client": "4.1.8",
+-      "react": "19.1.0",
+-      "react-dom": "19.1.0",
++      "react": "19.3.0",
++      "react-dom": "19.3.0",
+       "@nx/js>picomatch": "4.0.4",
+       "@nx/workspace>picomatch": "4.0.4",
+       "tinyglobby>picomatch": "4.0.4",
+diff --git a/scripts/check-stack.spec.mjs b/scripts/check-stack.spec.mjs
+new file mode 100644
+index 0000000..b1ed894
+--- /dev/null
++++ b/scripts/check-stack.spec.mjs
+@@ -0,0 +1,192 @@
++import assert from 'node:assert/strict'
++import { spawnSync } from 'node:child_process'
++import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { dirname, join } from 'node:path'
++import { afterEach, describe, it } from 'node:test'
++import { fileURLToPath } from 'node:url'
++
++const root = join(dirname(fileURLToPath(import.meta.url)), '..')
++const tsx = join(root, 'node_modules/.bin/tsx')
++const checker = join(root, 'scripts/check-stack.ts')
++
++const workspaces = []
++
++afterEach(() => {
++  for (const dir of workspaces.splice(0)) rmSync(dir, { recursive: true, force: true })
++})
++
++const stackYaml = packages =>
++  [
++    'schemaVersion: 1',
++    'packages:',
++    ...Object.entries(packages).map(([n, v]) => `  "${n}": ${v}`),
++  ].join('\n')
++
++/**
++ * Runs the check in a workspace built from `files` (relative path -> contents; objects are written
++ * as JSON), the same way CI does: from the workspace root.
++ */
++function check(files) {
++  const cwd = mkdtempSync(join(tmpdir(), 'check-stack-'))
++  workspaces.push(cwd)
++  for (const [path, contents] of Object.entries(files)) {
++    mkdirSync(dirname(join(cwd, path)), { recursive: true })
++    writeFileSync(
++      join(cwd, path),
++      typeof contents === 'string' ? contents : JSON.stringify(contents, null, 2),
++    )
++  }
++  const result = spawnSync(tsx, [checker], { cwd, encoding: 'utf8' })
++  return { status: result.status, output: `${result.stdout}${result.stderr}` }
++}
++
++const stack = { react: '19.3.0', zod: '4.6.7' }
++const stackFile = '.nestled-updates/stack.yaml'
++const log = '.nestled/upgrade-log.yaml'
++
++describe('check-stack in the template', () => {
++  it('passes when every package.json pins the stack versions', () => {
++    const result = check({
++      [stackFile]: stackYaml(stack),
++      'package.json': { private: true, dependencies: { react: '19.3.0', zod: '4.6.7' } },
++      'apps/web/package.json': {
++        private: true,
++        dependencies: { react: '19.3.0', '@scope/lib': 'workspace:*' },
++      },
++    })
++    assert.equal(result.status, 0, result.output)
++  })
++
++  it('fails on a range where the stack pins an exact version', () => {
++    const result = check({
++      [stackFile]: stackYaml(stack),
++      'package.json': { private: true, dependencies: { react: '19.3.0', zod: '4.6.7' } },
++      'apps/web/package.json': { private: true, dependencies: { react: '^19.3.0' } },
++    })
++    assert.equal(result.status, 1)
++    assert.match(result.output, /apps\/web\/package\.json: dependencies\.react is "\^19\.3\.0"/)
++  })
++
++  it('fails on a stack version that is not exact', () => {
++    const result = check({
++      [stackFile]: stackYaml({ react: '^19.3.0' }),
++      'package.json': { private: true },
++    })
++    assert.equal(result.status, 1)
++    assert.match(result.output, /react must be an exact version/)
++  })
++
++  it('fails on a direct dependency missing from the stack, but not on Expo or peers', () => {
++    const result = check({
++      [stackFile]: stackYaml(stack),
++      'package.json': {
++        private: true,
++        dependencies: { react: '19.3.0', 'left-pad': '1.3.0', expo: '58.0.0' },
++        peerDependencies: { 'some-peer': '^1.0.0' },
++      },
++    })
++    assert.equal(result.status, 1)
++    assert.match(result.output, /left-pad is a direct dependency but is not in/)
++    assert.doesNotMatch(result.output, /expo|some-peer/)
++  })
++
++  it('lets a published library keep ranges in dependencies and peers, and checks its version', () => {
++    const published = {
++      name: '@scope/lib',
++      version: '1.0.1',
++      publishConfig: { access: 'public' },
++      dependencies: { zod: '^4.0.0' },
++      peerDependencies: { react: '^19.0.0' },
++    }
++    const ok = check({
++      [stackFile]: stackYaml({ ...stack, '@scope/lib': '1.0.1' }),
++      'package.json': { private: true, dependencies: { zod: '4.6.7' } },
++      'libs/lib/package.json': published,
++    })
++    assert.equal(ok.status, 0, ok.output)
++
++    const stale = check({
++      [stackFile]: stackYaml({ ...stack, '@scope/lib': '1.0.0' }),
++      'package.json': { private: true, dependencies: { zod: '4.6.7' } },
++      'libs/lib/package.json': published,
++    })
++    assert.equal(stale.status, 1)
++    assert.match(stale.output, /@scope\/lib is version 1\.0\.1, but the stack lists 1\.0\.0/)
++  })
++
++  it('fails on a bare-name override holding another version', () => {
++    const result = check({
++      [stackFile]: stackYaml(stack),
++      'package.json': {
++        private: true,
++        dependencies: { react: '19.3.0' },
++        pnpm: { overrides: { react: '19.1.0', 'ws@<8': '8.0.0' } },
++      },
++    })
++    assert.equal(result.status, 1)
++    assert.match(result.output, /pnpm\.overrides\.react is "19\.1\.0"/)
++  })
++
++  it('ignores build output and node_modules', () => {
++    const result = check({
++      [stackFile]: stackYaml(stack),
++      'package.json': { private: true, dependencies: { react: '19.3.0' } },
++      'apps/web/build/client/package.json': { dependencies: { react: '^18.0.0' } },
++      'apps/web/node_modules/x/package.json': { dependencies: { react: '^18.0.0' } },
++    })
++    assert.equal(result.status, 0, result.output)
++  })
++})
++
++describe('check-stack in a project cloned from the template', () => {
++  it('passes without a stack file', () => {
++    const result = check({ [log]: 'upgrades: {}\n', 'package.json': { private: true } })
++    assert.equal(result.status, 0, result.output)
++    assert.match(result.output, /Nothing to check/)
++  })
++
++  it('allows packages the stack does not list', () => {
++    const result = check({
++      [log]: 'upgrades: {}\n',
++      [stackFile]: stackYaml(stack),
++      'package.json': { private: true, dependencies: { react: '19.3.0', 'left-pad': '^1.3.0' } },
++    })
++    assert.equal(result.status, 0, result.output)
++  })
++
++  it('holds a package covered by an exception to the exception, only under its paths', () => {
++    const exception = [
++      'stackExceptions:',
++      '  react:',
++      '    version: 19.1.0',
++      '    paths: [apps/mobile]',
++      '    reason: Expo pins React 19.1.',
++    ].join('\n')
++    const ok = check({
++      [log]: exception,
++      [stackFile]: stackYaml(stack),
++      'package.json': { private: true, dependencies: { react: '19.3.0' } },
++      'apps/mobile/package.json': { private: true, dependencies: { react: '19.1.0' } },
++    })
++    assert.equal(ok.status, 0, ok.output)
++
++    const outside = check({
++      [log]: exception,
++      [stackFile]: stackYaml(stack),
++      'package.json': { private: true, dependencies: { react: '19.1.0' } },
++    })
++    assert.equal(outside.status, 1)
++    assert.match(outside.output, /package\.json: dependencies\.react is "19\.1\.0"; the stack pins/)
++  })
++
++  it('requires a reason on every exception', () => {
++    const result = check({
++      [log]: 'stackExceptions:\n  react:\n    version: 19.1.0\n',
++      [stackFile]: stackYaml(stack),
++      'package.json': { private: true },
++    })
++    assert.equal(result.status, 1)
++    assert.match(result.output, /stackExceptions\.react needs a `reason`/)
++  })
++})
+diff --git a/scripts/check-stack.ts b/scripts/check-stack.ts
+new file mode 100644
+index 0000000..942bc8f
+--- /dev/null
++++ b/scripts/check-stack.ts
+@@ -0,0 +1,223 @@
++// Checks this repository's package.json files against the Nestled stack, .nestled-updates/stack.yaml.
++// See docs/template/stack.md.
++//
++// In the template (no .nestled/upgrade-log.yaml) it fails when:
++//   - a stack version is not exact (1.2.3, no ^ or ~),
++//   - a package.json declares a stack package with any other specifier,
++//   - a direct dependency (not Expo-managed, not workspace:) is missing from the stack,
++//   - a bare-name pnpm.overrides entry for a stack package holds another version,
++//   - a library published from this repository has another version than its stack entry.
++// In a project cloned from the template (.nestled/upgrade-log.yaml exists) only the first two
++// apply, packages the project's `stackExceptions` cover are held to the exception instead, and a
++// missing stack file is not an error: `npx @nestledjs/upgrades apply` syncs the stack there.
++//
++// A published library's `dependencies` and `peerDependencies` state the ranges it supports for its
++// consumers, so they keep ranges; its devDependencies are pinned like any other.
++import { existsSync, readdirSync, readFileSync } from 'node:fs'
++import { join } from 'node:path'
++import { parse } from 'yaml'
++
++const stackFile = '.nestled-updates/stack.yaml'
++const upgradeLogFile = '.nestled/upgrade-log.yaml'
++const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
++const localSpecifier = /^(?:workspace|link|file|portal):/
++const sections = ['dependencies', 'devDependencies', 'peerDependencies'] as const
++const manifestRoots = ['apps', 'libs', 'packages', 'tools']
++// Never package sources: dependency installs, build output (React Router writes
++// apps/web/build/client/package.json) and caches.
++const skippedDirs = new Set(['node_modules', 'dist', 'build', 'coverage', 'tmp', '.nx', '.cache'])
++
++type Section = (typeof sections)[number]
++type Manifest = {
++  name?: string
++  version?: string
++  private?: boolean
++  publishConfig?: unknown
++  pnpm?: { overrides?: Record<string, string> }
++} & Partial<Record<Section, Record<string, string>>>
++type StackException = { version?: string; paths: string[]; reason: string }
++
++const isExpoManaged = (name: string): boolean =>
++  name === 'expo' ||
++  name.startsWith('expo-') ||
++  name === 'react-native' ||
++  name.startsWith('react-native-') ||
++  name.startsWith('@expo/') ||
++  name === 'babel-preset-expo'
++
++const isRecord = (value: unknown): value is Record<string, unknown> =>
++  typeof value === 'object' && value !== null && !Array.isArray(value)
++
++const readYaml = (file: string): unknown => parse(readFileSync(file, 'utf8'))
++
++/** Every package.json that declares workspace dependencies: the root and the package folders. */
++function findManifests(root: string): string[] {
++  const found = existsSync(join(root, 'package.json')) ? ['package.json'] : []
++  const walk = (dir: string): void => {
++    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
++      if (entry.isDirectory() && !skippedDirs.has(entry.name) && !entry.name.startsWith('.')) {
++        walk(join(dir, entry.name))
++      } else if (entry.isFile() && entry.name === 'package.json') {
++        found.push(join(dir, entry.name))
++      }
++    }
++  }
++  for (const dir of manifestRoots) if (existsSync(join(root, dir))) walk(dir)
++  return found
++}
++
++function readStack(errors: string[]): Map<string, string> {
++  const stack = new Map<string, string>()
++  const doc = readYaml(stackFile)
++  if (!isRecord(doc) || doc.schemaVersion !== 1 || !isRecord(doc.packages)) {
++    errors.push(`${stackFile}: expected \`schemaVersion: 1\` and a \`packages\` map`)
++    return stack
++  }
++  for (const [name, version] of Object.entries(doc.packages)) {
++    if (typeof version !== 'string' || !exactVersion.test(version)) {
++      errors.push(`${stackFile}: ${name} must be an exact version (1.2.3), not ${String(version)}`)
++    } else if (isExpoManaged(name)) {
++      errors.push(`${stackFile}: ${name} is Expo-managed; leave it to \`npx expo install\``)
++    } else {
++      stack.set(name, version)
++    }
++  }
++  return stack
++}
++
++function readExceptions(errors: string[]): Map<string, StackException> {
++  const exceptions = new Map<string, StackException>()
++  if (!existsSync(upgradeLogFile)) return exceptions
++  const log = readYaml(upgradeLogFile)
++  const entries = isRecord(log) ? log.stackExceptions : undefined
++  if (entries === undefined || entries === null) return exceptions
++  if (!isRecord(entries)) {
++    errors.push(`${upgradeLogFile}: stackExceptions must be a map of package name to exception`)
++    return exceptions
++  }
++  for (const [name, entry] of Object.entries(entries)) {
++    const where = `${upgradeLogFile}: stackExceptions.${name}`
++    if (!isRecord(entry) || typeof entry.reason !== 'string' || !entry.reason.trim()) {
++      errors.push(`${where} needs a \`reason\``)
++      continue
++    }
++    if (entry.version !== undefined && typeof entry.version !== 'string') {
++      errors.push(`${where}.version must be a string`)
++      continue
++    }
++    const paths = entry.paths ?? []
++    if (!Array.isArray(paths) || !paths.every(p => typeof p === 'string' && p.trim())) {
++      errors.push(`${where}.paths must be a list of folders`)
++      continue
++    }
++    exceptions.set(name, {
++      version: entry.version,
++      reason: entry.reason,
++      paths: paths.map(p => p.replace(/\/\*\*$/, '').replace(/\/+$/, '')),
++    })
++  }
++  return exceptions
++}
++
++/** The exception covering `name` in the package.json at `manifest`, if any. */
++function exceptionFor(
++  exceptions: Map<string, StackException>,
++  name: string,
++  manifest: string,
++): StackException | undefined {
++  const exception = exceptions.get(name)
++  if (!exception) return undefined
++  if (exception.paths.length === 0) return exception
++  const dir = manifest === 'package.json' ? '.' : manifest.replace(/\/package\.json$/, '')
++  return exception.paths.some(p => p === '.' || dir === p || dir.startsWith(`${p}/`))
++    ? exception
++    : undefined
++}
++
++function main(): void {
++  const errors: string[] = []
++  const isTemplate = !existsSync(upgradeLogFile)
++
++  if (!existsSync(stackFile)) {
++    if (isTemplate) {
++      console.error(`${stackFile} is missing.`)
++      process.exit(1)
++    }
++    console.log(
++      `No ${stackFile} here: \`npx @nestledjs/upgrades apply\` syncs the stack. Nothing to check.`,
++    )
++    return
++  }
++
++  const stack = readStack(errors)
++  const exceptions = readExceptions(errors)
++  const manifests = findManifests(process.cwd())
++  const missing = new Map<string, string>()
++
++  for (const file of manifests) {
++    const manifest = JSON.parse(readFileSync(file, 'utf8')) as Manifest
++    const published = manifest.private !== true && manifest.publishConfig !== undefined
++
++    if (isTemplate && published && manifest.name && stack.has(manifest.name)) {
++      const listed = stack.get(manifest.name)
++      if (listed !== manifest.version) {
++        errors.push(
++          `${file}: ${manifest.name} is version ${manifest.version}, but the stack lists ${listed}`,
++        )
++      }
++    }
++
++    for (const section of sections) {
++      for (const [name, specifier] of Object.entries(manifest[section] ?? {})) {
++        if (localSpecifier.test(specifier) || isExpoManaged(name)) continue
++        const version = stack.get(name)
++        if (version === undefined) {
++          if (isTemplate && section !== 'peerDependencies') missing.set(name, file)
++          continue
++        }
++        if (published && section !== 'devDependencies') continue
++        const exception = isTemplate ? undefined : exceptionFor(exceptions, name, file)
++        if (exception) {
++          if (exception.version !== undefined && specifier !== exception.version) {
++            errors.push(
++              `${file}: ${section}.${name} is "${specifier}", but its stack exception keeps ${exception.version}`,
++            )
++          }
++          continue
++        }
++        if (specifier !== version) {
++          errors.push(`${file}: ${section}.${name} is "${specifier}"; the stack pins ${version}`)
++        }
++      }
++    }
++
++    if (isTemplate && file === 'package.json') {
++      for (const [name, value] of Object.entries(manifest.pnpm?.overrides ?? {})) {
++        const version = stack.get(name)
++        if (version !== undefined && value !== version) {
++          errors.push(
++            `package.json: pnpm.overrides.${name} is "${value}"; the stack pins ${version}`,
++          )
++        }
++      }
++    }
++  }
++
++  for (const [name, file] of missing) {
++    errors.push(`${file}: ${name} is a direct dependency but is not in ${stackFile}`)
++  }
++
++  if (errors.length > 0) {
++    for (const error of errors) console.error(`  - ${error}`)
++    console.error(
++      `\nStack check failed with ${errors.length} error(s). See docs/template/stack.md.`,
++    )
++    process.exit(1)
++  }
++
++  console.log(
++    `Stack check passed: ${stack.size} stack packages, ${manifests.length} package.json file(s).`,
++  )
++}
++
++main()
