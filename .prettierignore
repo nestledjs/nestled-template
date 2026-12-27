@@ -22,3 +22,7 @@ apps/web/.react-router/
 # agents/**) are still checked.
 apps/**/CLAUDE.md
 libs/**/CLAUDE.md
+
+# The Nestled stack. Its format is the upgrade tooling's contract: scoped names in double quotes,
+# which prettier's singleQuote would rewrite.
+.nestled-updates/stack.yaml

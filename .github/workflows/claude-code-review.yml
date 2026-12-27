@@ -1,0 +1,231 @@
+name: Claude Code Review
+
+# Claude reviews each pull request that changes code and posts one summary comment, updated in place
+# on every push, plus inline comments on specific lines. It is advisory: do not make it a required
+# check. See docs/claude-code-review.md.
+#
+# Without a CLAUDE_CODE_OAUTH_TOKEN secret the job passes and does nothing, so a clone that has not
+# set one up is never blocked. Pull requests from forks and from Dependabot get no secrets, so they
+# are skipped the same way.
+
+on:
+  pull_request:
+    # `labeled` lets someone ask for a fresh review by adding the `claude-review` label (other labels
+    # are ignored, see the job's `if`). The label is removed again after the run.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    # Only run on code changes, not docs or config.
+    paths:
+      - 'apps/**/*.ts'
+      - 'apps/**/*.tsx'
+      - 'apps/**/*.js'
+      - 'apps/**/*.jsx'
+      - 'libs/**/*.ts'
+      - 'libs/**/*.tsx'
+      - 'libs/**/*.js'
+      - 'libs/**/*.jsx'
+      - 'libs/**/*.prisma'
+      - 'scripts/**/*.ts'
+      - 'tools/**/*.ts'
+      # This workflow's own definition, so a change to how review runs surfaces the job rather than
+      # skipping it silently.
+      #
+      # NB: the action cannot actually review such a pull request. It validates this file against
+      # the default-branch copy before exchanging its OIDC token, so when the pull request edits it
+      # the job goes green in seconds having done nothing ("Exiting due to workflow validation
+      # skip"). Changes here take effect only once merged: verify them on the next code pull request.
+      - '.github/workflows/claude-code-review.yml'
+      - '!**/*.test.*'
+      - '!**/*.spec.*'
+      - '!**/*.stories.*'
+
+jobs:
+  claude-review:
+    # Skip drafts, and every label except the trigger label.
+    if: >-
+      github.event.pull_request.draft == false &&
+      (github.event.action != 'labeled' || github.event.label.name == 'claude-review')
+
+    # A new push makes the review of the previous one moot: cancel it to save minutes. This sits on
+    # the job, not the workflow, so a label event the `if` above skips never cancels a running review.
+    concurrency:
+      group: claude-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      # write (not read): the summary comment is posted and updated through the issue-comments API.
+      issues: write
+      id-token: write
+
+    steps:
+      # No token, no review: report it once and pass. Every later step is gated on this output.
+      - name: Check for a Claude token
+        id: token
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Claude review skipped::No CLAUDE_CODE_OAUTH_TOKEN secret is available to this run, so no review was attempted. See docs/claude-code-review.md to enable it."
+          fi
+
+      - name: Checkout repository
+        if: steps.token.outputs.present == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 1
+
+      # The step may fail without failing the job: the diagnosis below decides. A reviewer that could
+      # not run (usage limit, service down) is not a finding about the pull request, so that case ends
+      # green with a warning, and every other failure still fails the job.
+      - name: Run Claude Code Review
+        id: claude-review
+        if: steps.token.outputs.present == 'true'
+        continue-on-error: true
+        # Tracks the v1 major on purpose: the action and the service it authenticates against move
+        # together, and a pinned old release can stop working.
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Nx Cloud's bot can push commits (self-healing CI); let those pushes be reviewed too.
+          allowed_bots: 'nx-cloud[bot]'
+
+          # Post the summary into a tracking comment that is updated in place on every push, instead
+          # of appending a new comment per `synchronize`. Without this the action runs in automation
+          # mode, which publishes Claude's output nowhere at all.
+          track_progress: true
+
+          # Pin the model via a stable alias, not a dated id. Dated ids get retired and then the API
+          # 404s; the `sonnet` alias always resolves to the current Sonnet.
+          #
+          # --allowedTools is REQUIRED: the action grants no Bash and no inline-comment tool by
+          # default, so without it every run ends with permission denials and posts nothing while
+          # still reporting success.
+          #
+          # Two things about this flag that are easy to get wrong:
+          #
+          # 1. --allowedTools is ADDITIVE, not a whitelist: it lists tools to auto-approve without
+          #    prompting and does not restrict Claude to only these tools. Read/Grep/Glob stay
+          #    available and do NOT need listing here; only --disallowedTools removes a tool.
+          #
+          # 2. Do NOT add `env: GH_TOKEN:` for the `gh` grants. The action sets GITHUB_TOKEN and
+          #    GH_TOKEN in its own environment from the token it mints before starting Claude, and
+          #    a step-level value would just be overwritten.
+          #
+          # The two read-only `gh` grants earn their place: the checkout above is fetch-depth 1 on
+          # the pull request's merge ref, so no base ref exists locally and the working tree alone
+          # cannot yield a diff. `gh pr diff` is how the reviewer sees what actually changed.
+          #
+          # `Bash(gh pr comment:*)` is a fallback for the summary only. With track_progress the action
+          # pre-creates the tracking comment and grants its own comment-update tool, and its tool list
+          # is merged with this one. The prompt therefore scopes `gh pr comment` to "only if updating
+          # the tracking comment fails": left unscoped it would append a fresh comment on every push,
+          # which is the comment spam track_progress exists to avoid.
+          claude_args: '--model sonnet --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*)"'
+
+          # Direct prompt for automated review (no @claude mention needed).
+          # NB: the v1 action input is `prompt` (the old `direct_prompt` is ignored).
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Review this pull request and give feedback on:
+            - Code quality and best practices
+            - Potential bugs or issues
+            - Performance considerations
+            - Security concerns, especially authentication, authorization and
+              organization (tenant) boundaries
+            - Test coverage
+
+            Follow the conventions in this repository's AGENTS.md and CLAUDE.md.
+
+            Note: the PR branch is already checked out in the working directory.
+            Run `gh pr diff ${{ github.event.pull_request.number }}` to see what changed.
+
+            Put your overall summary in the tracking comment. Use
+            `mcp__github_inline_comment__create_inline_comment` (with
+            `confirmed: true`) for specific code issues. If you find nothing
+            worth flagging, say so explicitly in the summary: do not finish
+            silently.
+
+            Only if updating the tracking comment fails, fall back to
+            `gh pr comment` so the summary still reaches the PR. Prefer the
+            tracking comment: it is updated in place, whereas `gh pr comment`
+            appends a new comment on every push.
+
+          # Reuse one comment across pushes rather than adding a new one each time.
+          use_sticky_comment: true
+
+      # Pass when the reviewer could not run because of a usage limit or a service outage; fail on
+      # anything else (bad token, billing, unknown errors). Only fixed category names are printed:
+      # never model output, tool calls or raw errors.
+      - name: Diagnose review failure
+        if: steps.token.outputs.present == 'true' && steps.claude-review.outcome == 'failure'
+        env:
+          CLAUDE_EXECUTION_FILE: ${{ steps.claude-review.outputs.execution_file }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ.get('CLAUDE_EXECUTION_FILE') or os.environ['RUNNER_TEMP'] + '/claude-execution-output.json')
+          if not path.is_file():
+              print('Review diagnostic: execution output unavailable')
+              print('Error results: 0')
+              raise SystemExit(1)
+          try:
+              messages = json.loads(path.read_text())
+          except (OSError, ValueError):
+              print('Review diagnostic: execution output unreadable')
+              print('Error results: 0')
+              raise SystemExit(1)
+          if not isinstance(messages, list):
+              messages = [messages]
+          messages = [m for m in messages if isinstance(m, dict)]
+          results = [m for m in messages if m.get('type') == 'result' and m.get('is_error')]
+          text = ' '.join(str(m.get('result', '')) + ' ' + str(m.get('errors', '')) for m in results).lower()
+          categories = {
+              'usage limit': ['hit your limit', 'usage limit', 'quota', 'rate limit', 'rate_limit', 'out of extra usage'],
+              'authentication': ['oauth', 'unauthorized', 'authentication', 'invalid api key', 'token expired', 'login'],
+              'billing': ['credit balance', 'billing', 'payment'],
+              'model unavailable': ['model not found', 'not_found_error', 'model is not available'],
+              'network': ['connection', 'network', 'econn', 'fetch failed', 'timed out'],
+          }
+          # The SDK may put the cause on an assistant error message rather than the result.
+          # Emit only fixed, documented codes: never print model content, tools or raw errors.
+          native_categories = {
+              'authentication_failed': 'authentication',
+              'billing_error': 'billing',
+              'rate_limit': 'usage limit',
+              'invalid_request': 'invalid request',
+              'server_error': 'service unavailable',
+              'unknown': 'unclassified SDK error',
+          }
+          codes = sorted({m['error'] for m in messages
+                          if m.get('type') == 'assistant' and isinstance(m.get('error'), str)
+                          and m['error'] in native_categories})
+          matches = sorted({name for name, needles in categories.items() if any(needle in text for needle in needles)}
+                           | {native_categories[code] for code in codes})
+          print('Review diagnostic: ' + (', '.join(matches) if matches else 'unclassified execution failure'))
+          print('Error results:', len(results))
+          print('Native assistant error codes:', ', '.join(codes) if codes else 'none')
+          # The reviewer never ran: say so, and pass. Anything else is a real failure.
+          skippable = {'usage limit', 'service unavailable'}
+          if matches and set(matches) <= skippable:
+              print('::warning title=Claude review skipped::The reviewer could not run (' + ', '.join(matches) + '); no review was posted for this push.')
+              raise SystemExit(0)
+          raise SystemExit(1)
+          PYTHON
+
+      # Take the trigger label off so it can be added again to ask for another review.
+      - name: Remove the claude-review label
+        if: always() && github.event.action == 'labeled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels/claude-review" --silent || true

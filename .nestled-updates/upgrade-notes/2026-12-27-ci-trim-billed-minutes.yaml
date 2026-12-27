@@ -1,0 +1,112 @@
+id: 2026-12-27-ci-trim-billed-minutes
+title: >-
+  CI bills fewer minutes: the Windows check runs only when its inputs change, three sub-minute jobs
+  fold into others, and develop pushes skip the formatting and generated-artifacts checks
+priority: normal
+area: infra
+type: infra
+delivery: code-patch
+
+intent: >
+  .github/workflows/ci.yml stops paying for work that cannot have changed. Every check still runs
+  on every pull request whose inputs it reads. Three check names go away (see the last item), so
+  update branch protection when you take this.
+
+  - `windows-process-cleanup` (Windows process cleanup) still runs on every pull request and push,
+  but after checkout a `dorny/paths-filter` step (pinned by SHA) checks whether the change touches
+  anything the tests read: `apps/api-e2e/src/support/api-process*`, `global-teardown.ts`,
+  `process-tree-fixture.mjs`, `apps/api-e2e/vitest.support.config.mts`, `apps/api-e2e/tsconfig*.json`,
+  `tsconfig.base.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, or
+  ci.yml itself. When it does not, pnpm, Node, the install and the tests are skipped and the job
+  reports success under the same name, so a rule that requires it is still satisfied. A Windows
+  minute bills at twice a Linux minute.
+
+  - The `gitleaks` job (Secret scan (gitleaks)) and the `lint` job (Lint) move into `static`
+  (Static checks) as steps: the gitleaks install and scan right after checkout, unchanged (pull
+  request commits on a pull request, the whole history on a push, the baseline when present), and
+  `nx affected -t lint --parallel=3` last, with its 2 GB heap set on the step. `static` now checks
+  out with `fetch-depth: 0` and runs `.github/actions/nx-base` after setup. Each of those jobs took
+  under a minute but billed a whole one and repeated checkout and setup.
+
+  - The `affected` job (Affected) moves into `api-e2e` (API e2e). The job always runs: it checks out
+  with `fetch-depth: 0`, runs setup and nx-base, then the same decision as before (always on a push;
+  on a pull request when Nx says api-e2e is affected or a file outside apps/ and libs/ changed,
+  minus the same excluded paths). When the suite is not reached, the e2e run and the coverage upload
+  are skipped and the job reports success. `api-e2e` no longer has `needs` or a job-level `if`.
+
+  - On a push to develop, the `Check formatting` step in `static` and the `generated-artifacts` job
+  are skipped (`if: github.event_name == 'pull_request'`); both already ran on the pull request.
+  Tests, builds, typecheck, lint, the secret scan, API e2e and Sonar still run on every push.
+
+  - `ci-ok` (CI) needs `static`, `build-api`, `build`, `typecheck`, `tests-api`, `tests-web`,
+  `api-e2e`, `generated-artifacts`, `sonar` and `windows-process-cleanup`. Its one accepted skip is
+  now `generated-artifacts` on a push (`api-e2e` no longer skips). The sonar job's `if` is
+  unchanged.
+
+  - The two build jobs stay split, to keep the API's webpack build alone on its machine.
+
+  - Check names that no longer report: `Affected`, `Secret scan (gitleaks)` and `Lint`. Their work
+  now reports under `API e2e` and `Static checks`. Every other name is unchanged: `Static checks`,
+  `Build (api)`, `Build (everything else)`, `Typecheck`, `Tests (api)`, `Tests (web)`, `API e2e`,
+  `Generated artifacts are up to date`, `SonarCloud`, `Windows process cleanup` and `CI`.
+
+  Comments that called the scan "CI's gitleaks job" (.gitleaks.toml, .gitleaksignore,
+  .githooks/pre-commit, docs/dev/README.md) now say "CI's secret scan".
+
+why: >
+  Measured over several days on projects built from the template, each CI run billed about 46
+  minutes across 13 jobs. The Windows job was about 9% of that for a small piece of
+  cross-platform code that rarely changes; the jobs that finish in under a minute were about 8%,
+  because GitHub rounds every job up to a whole minute; the develop run's repeat of the formatting
+  and generated-artifacts checks was about 3%. Together this saves about 5 billed minutes on a
+  pull request run that leaves the Windows inputs alone and about 7 on a develop push (roughly 11%
+  to 15%), without dropping any check a pull request needs. The wall clock does not grow:
+  folding the affected decision into API e2e removes a job from the slowest path, and the larger
+  static job still finishes well before API e2e.
+
+affectedPaths:
+  - .github/workflows/ci.yml
+  - .gitleaks.toml
+  - .gitleaksignore
+  - .githooks/pre-commit
+  - docs/dev/README.md
+
+skipIf:
+  - >-
+    The project's CI has no Windows job, no separate affected, gitleaks or lint jobs, and already
+    skips its formatting and generated-artifacts checks on develop pushes. Record `superseded`.
+
+verification:
+  - pnpm exec prettier --check .github/workflows/ci.yml
+  - actionlint .github/workflows/ci.yml
+  - >-
+    In the pull request: every job is green, including `CI`. `Windows process cleanup` runs its
+    tests because the pull request changes ci.yml (one of its inputs); on the next pull request that
+    touches none of its inputs it finishes in seconds after "Nothing the Windows tests read
+    changed". On a pull request the API e2e suite does not reach, `API e2e` is green with its e2e
+    step skipped.
+  - >-
+    After merging: the develop run is green with `Generated artifacts are up to date` skipped and
+    `Check formatting` skipped inside `Static checks`.
+
+agentHints:
+  - >
+    Update branch protection or the ruleset before or right after merging: remove `Affected`,
+    `Secret scan (gitleaks)` and `Lint` from the required checks if they are listed. A required check
+    that never reports blocks every pull request. Requiring only `CI` covers every job; that is what
+    the aggregate check is for.
+  - >
+    Projects have customised CI. Do not copy the template's ci.yml over yours; apply the moves to
+    your workflow. If your lint or static work is long enough that the merged `static` job would
+    outlast your slowest job (usually API e2e), keep lint as its own job rather than lengthen the
+    run, and still fold the secret scan and the affected decision.
+  - >
+    Extend the Windows filter with any file your Windows tests read beyond the template's. If your
+    project has other jobs gated by the affected decision (a sharded suite), give each the same
+    in-job decision step and short-circuit, or keep a shared decision job for them.
+  - >
+    If develop in your project can change without a pull request (direct pushes allowed), keep the
+    formatting and generated-artifacts checks on push.
+  - >
+    nx.json's `sharedGlobals` usually lists ci.yml, so the pull request misses the Nx cache
+    everywhere once; its first run is the slowest.

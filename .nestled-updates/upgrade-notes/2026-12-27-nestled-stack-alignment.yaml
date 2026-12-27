@@ -1,0 +1,76 @@
+id: 2026-12-27-nestled-stack-alignment
+title: >-
+  The Nestled stack: one version of each shared library across every app, synced on every apply,
+  with React 19.3 and a stack check
+priority: normal
+area: infra
+type: deps
+delivery: code-patch
+intent: >
+  Stack alignment. The template now publishes a stack, .nestled-updates/stack.yaml: one exact
+  version for each of its direct dependencies, the Nestled libraries it publishes, and packages
+  several Nestled apps use that the template itself does not install. From
+  @nestledjs/upgrades 0.5.0, `npx @nestledjs/upgrades apply` runs a stack sync after applying
+  pending notes, on every apply: each stack package a project's package.json files already declare
+  is set to the stack version, and nothing is added (align-if-present). It then runs `pnpm install`
+  and the project's verification, and records what it changed under `stack:` in
+  .nestled/upgrade-log.yaml. A project that has to keep another version records it under
+  `stackExceptions` in .nestled/upgrade-log.yaml with a required `reason` and optional `paths`.
+  docs/template/stack.md describes the stack, align-if-present and exceptions.
+
+  React moves to 19.3: react and react-dom 19.3.0, @types/react 19.3.4, @types/react-dom 19.3.0.
+  The stack sync applies it, together with every other stack version; this note does not bump
+  packages itself.
+
+  The files a project takes from this note:
+    - scripts/check-stack.ts and its spec, scripts/check-stack.spec.mjs.
+    - The `template:check-stack` script entry in package.json (`tsx scripts/check-stack.ts`).
+    - A `pnpm template:check-stack` step in .github/workflows/ci.yml, next to
+      `pnpm template:validate-upgrade-notes`.
+    - docs/template/stack.md.
+
+  In a project (one with .nestled/upgrade-log.yaml) the check passes when there is no
+  .nestled-updates/stack.yaml. With one, it fails when a package.json declares a stack package with
+  another specifier than the stack or the project's exception for it, or when an exception has no
+  reason. Packages of the project's own are allowed. The template-only rules (every direct
+  dependency listed, overrides and published library versions match) never run there.
+why: >
+  Apps built from the template drifted apart: the same library at different versions in different
+  apps, so a fix or an upgrade tested in the template did not hold in an app, and each app's
+  dependency upgrades were separate work. Upgrade notes only moved the packages they named. A stack
+  carried in every release, applied on every apply and checked in CI, keeps every app on the
+  versions the template was tested with, with each deliberate difference written down.
+affectedPaths:
+  - scripts/check-stack.ts
+  - scripts/check-stack.spec.mjs
+  - package.json
+  - .github/workflows/ci.yml
+  - docs/template/stack.md
+skipIf:
+  - The project already has scripts/check-stack.ts and a `template:check-stack` script.
+verification:
+  - pnpm template:check-stack
+  - node --test scripts/check-stack.spec.mjs
+  - pnpm typecheck:workspace
+  - pnpm exec prettier --check scripts/check-stack.ts scripts/check-stack.spec.mjs docs/template/stack.md
+agentHints:
+  - >
+    From package.json take only the `template:check-stack` script entry. Leave every dependency
+    version to the stack sync in `npx @nestledjs/upgrades apply` (0.5.0 or later); do not copy the
+    template's exact pins or its React 19.3 bump by hand.
+  - >
+    Run `npx @nestledjs/upgrades status` to see the drift before the first stack sync. A package the
+    project cannot move yet (Expo pinning React in a mobile app, a major the app has not migrated
+    to) gets a `stackExceptions` entry in .nestled/upgrade-log.yaml with a `reason`, scoped with
+    `paths` when only part of the project is held back. Never edit the stack file to fit a project.
+  - >
+    React 19.3 in an app with a mobile app on Expo: Expo pins React to its SDK. Record an exception
+    for react, react-dom, @types/react and @types/react-dom with `paths` set to the mobile app's
+    folder, so the web app still moves to 19.3.
+  - >
+    The project may not have .nestled-updates/stack.yaml. That is expected: the check then passes
+    and reports that there is nothing to check, and `apply` syncs the stack from the feed.
+  - >
+    The CI step belongs in the job that already runs `pnpm template:validate-upgrade-notes`. A
+    project without that step adds `pnpm template:check-stack` to the job that runs its other static
+    checks after `pnpm install`.
