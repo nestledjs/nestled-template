@@ -6,7 +6,7 @@
 #    common reason a run goes red, each a full CI round trip for a one-second fix.
 # 2. gitleaks scans what is staged for secrets, when it is installed (`gitleaks git --pre-commit
 #    --staged`, or `gitleaks protect --staged` before gitleaks 8.19). Without it the hook prints one
-#    line with install instructions and lets the commit through. CI's gitleaks job is the enforced
+#    line with install instructions and lets the commit through. CI's secret scan is the enforced
 #    layer; this one only catches a secret before it is in history at all.
 #
 # Wired up by package.json's `prepare` script (`git config core.hooksPath .githooks || true`) on

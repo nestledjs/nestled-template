@@ -1,0 +1,66 @@
+id: 2026-12-27-claude-pr-review-workflow
+title: 'Add a Claude PR review workflow that actually posts, and passes quietly without a token'
+priority: normal
+area: infra
+type: infra
+delivery: code-patch
+
+intent: >
+  Add .github/workflows/claude-code-review.yml and docs/claude-code-review.md from the template.
+  Delete every other `claude-code-review*.yml` in .github/workflows (for example a `-manual` or
+  `-on-demand` variant) and replace an existing `claude-code-review.yml` with the template's file:
+  the template's single workflow covers automatic review on push and an on-demand review through the
+  `claude-review` label.
+
+  The workflow reviews pull requests that change code under apps/, libs/, scripts/ or tools/ (not
+  docs-only, test-only or draft pull requests) and cancels the review of a superseded push. It:
+
+  - checks for the CLAUDE_CODE_OAUTH_TOKEN secret first and, without it, passes with a notice and
+  skips every other step;
+
+  - grants the permissions (`issues: write`, `pull-requests: write`, `id-token: write`) and the
+  `--allowedTools` the action needs to read the diff (`gh pr diff`, `gh pr view`) and comment
+  (inline comments, plus `gh pr comment` as a fallback), with `track_progress: true` so the summary
+  goes into one comment updated on every push, and the model pinned by the `sonnet` alias;
+
+  - lets the review step fail without failing the job, then classifies the failure: a usage limit
+  or service outage passes with a "Claude review skipped" warning, anything else fails the job.
+
+  docs/template/README.md (the clone README) gains a "Claude PR Review" section pointing at
+  docs/claude-code-review.md: what the review does, how to enable it (`claude setup-token`, the
+  repository secret CLAUDE_CODE_OAUTH_TOKEN, the Claude GitHub App), that it uses the token owner's
+  Claude subscription, and that without a token it does nothing.
+
+why: >
+  Most copies of the review workflow post nothing. Without `--allowedTools` the action has no Bash
+  and no inline-comment tool, and without `track_progress` it publishes its output nowhere, so each
+  run ends in permission denials while reporting success. Copies without a token failed on every
+  pull request, and a usage limit showed up as a failed check that looked like a finding about the
+  pull request.
+
+affectedPaths:
+  - .github/workflows/claude-code-review.yml
+  - docs/claude-code-review.md
+  - docs/template/README.md
+
+verification:
+  - pnpm exec prettier --check .github/workflows/claude-code-review.yml docs/claude-code-review.md
+  - actionlint .github/workflows/claude-code-review.yml
+
+agentHints:
+  - >
+    Keep a local change to the old workflow only if it was deliberate and still applies, such as a
+    prompt line about the app's own domain (for example "weigh money arithmetic heavily") or extra
+    `paths` for code outside apps/ and libs/. Carry it into the new file; drop accidental drift,
+    dated model ids, `direct_prompt`, and `issues: read`.
+  - >
+    Do not make the job a required check. If branch protection lists an old review job, remove it
+    from the required checks.
+  - >
+    The action validates its workflow file against the default branch's copy, so the pull request
+    that adds or changes this file gets no review (the job goes green in seconds having done
+    nothing). Verify the review on the next code pull request after merging.
+  - >
+    Do not add or edit the CLAUDE_CODE_OAUTH_TOKEN secret: that is the repository owner's decision,
+    and without it the workflow is a no-op. A project whose README has no "Claude PR Review"
+    section can add one in its own words, or link docs/claude-code-review.md from its own docs.

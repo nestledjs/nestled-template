@@ -1,4 +1,4 @@
-# gitleaks configuration, read by the pre-commit hook (.githooks/pre-commit) and CI's gitleaks job.
+# gitleaks configuration, read by the pre-commit hook (.githooks/pre-commit) and CI's secret scan.
 # It extends gitleaks' default rules; the allowlist below names only test fixtures that look like
 # secrets and are not. Add to it only a value that is provably not a credential (a placeholder in a
 # spec), never a real key: a leaked key is rotated, not allowlisted.
@@ -17,7 +17,7 @@
 # fails only on new ones. From that full clone:
 #   gitleaks git . --redact --report-format json --report-path gitleaks-baseline.json
 # Review the report and rotate every credential in it that is still live, then commit
-# gitleaks-baseline.json at the repository root. CI's gitleaks job passes it with --baseline-path
+# gitleaks-baseline.json at the repository root. CI's secret scan passes it with --baseline-path
 # whenever the file exists; locally, `gitleaks git . --baseline-path gitleaks-baseline.json`.
 # --redact keeps the secrets themselves out of the committed report, and gitleaks still matches
 # findings against it. Regenerate it only to absorb findings you have reviewed, never to silence a
