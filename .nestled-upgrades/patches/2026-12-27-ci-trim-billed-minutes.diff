@@ -1,0 +1,454 @@
+diff --git a/.githooks/pre-commit b/.githooks/pre-commit
+index b945256..03f7026 100755
+--- a/.githooks/pre-commit
++++ b/.githooks/pre-commit
+@@ -6,7 +6,7 @@
+ #    common reason a run goes red, each a full CI round trip for a one-second fix.
+ # 2. gitleaks scans what is staged for secrets, when it is installed (`gitleaks git --pre-commit
+ #    --staged`, or `gitleaks protect --staged` before gitleaks 8.19). Without it the hook prints one
+-#    line with install instructions and lets the commit through. CI's gitleaks job is the enforced
++#    line with install instructions and lets the commit through. CI's secret scan is the enforced
+ #    layer; this one only catches a secret before it is in history at all.
+ #
+ # Wired up by package.json's `prepare` script (`git config core.hooksPath .githooks || true`) on
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 51ccac1..bb7ba60 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -64,65 +64,64 @@ env:
+   WEB_TEST_PROJECTS: web,web-ui,web-components,data-browser,shared-components,utils,apollo,sdk,access-control
+ 
+ jobs:
+-  # Which never-cached suite this change reaches. The API e2e run is uncached by design (every
+-  # green result comes from a run that just happened), so it is the one job where "run everything"
+-  # costs real minutes on a change that cannot touch it. On a pull request it runs when Nx says
+-  # api-e2e is affected or a file outside every project changed; on a develop push it always runs, so every develop run stays a complete
+-  # baseline. Every other job runs the whole workspace (or `nx affected`) and lets the remote cache
+-  # skip what is unchanged.
+-  affected:
+-    name: Affected
++  # Checks that read committed files, plus the secret scan and lint. The secret scan and lint were
++  # their own jobs, each finishing in under a minute; GitHub bills every job rounded up to a whole
++  # minute and each one repeated checkout and setup, so they run here instead. This job still
++  # finishes well before the API e2e job, which sets the wall clock.
++  static:
++    name: Static checks
+     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+-    outputs:
+-      api_e2e: ${{ steps.affected.outputs.api_e2e }}
++    env:
++      NODE_OPTIONS: --max-old-space-size=3072
++      GITLEAKS_VERSION: 8.30.1
++      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+     steps:
++      # Full history: the secret scan reads every commit it scans, and lint is `nx affected`.
+       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+         with:
+           fetch-depth: 0
+-      - uses: ./.github/actions/setup
+-      - uses: ./.github/actions/nx-base
+-      # A membership check, not `--projects`: `nx affected` forwards an unknown --projects flag to
+-      # every task as an override instead of filtering by it. --json, because Nx prints a JSON array
+-      # instead of one name per line when it detects an AI agent's environment.
+-      - id: affected
++
++      # The enforced secret scan. The pre-commit hook runs gitleaks too, but only where it is
++      # installed and only for commits made with the hook, so this is the layer that cannot be
++      # skipped. On a pull request it scans ONLY the pull request's commits. On a develop push it
++      # scans the WHOLE history: a newer push replaces a queued run (see the concurrency group), so
++      # scanning only the pushed range would leave the replaced run's commits unscanned for good.
++      # The whole history takes seconds. A green pull request therefore says nothing about older
++      # history: before the first merge after enabling this full-history scan, run `gitleaks git .`
++      # from a fresh full clone (`git clone` without `--filter` or `--depth`; a worktree or CI
++      # checkout may be partial or shallow, and then gitleaks silently misses history) and deal with
++      # every finding, or the develop push goes red on commits the pull request never scanned. A few
++      # findings that cannot be rewritten are ignored by fingerprint in .gitleaksignore. Hundreds or
++      # thousands go in a baseline instead: generate gitleaks-baseline.json from that clone, rotate
++      # anything live, and commit it; the scan below passes it with --baseline-path when it exists,
++      # so only new findings fail (see .gitleaks.toml). The binary is downloaded from the gitleaks
++      # release and checked against its published SHA-256; the gitleaks GitHub Action needs a paid
++      # licence for organisation repositories.
++      - name: Install gitleaks
+         run: |
+           set -euo pipefail
+-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+-            echo "api_e2e=true" >> "$GITHUB_OUTPUT"
+-            echo "Not a pull request: every suite runs."
+-            exit 0
+-          fi
+-          projects="$(pnpm exec nx show projects --affected --json | jq -r '.[]')"
+-          echo "Affected projects:"; echo "$projects"
+-          # Nx maps a change to the project that owns the file. A root file the e2e run reads
+-          # (prisma.config.ts, package.json, the lockfile, .env.example, tsconfig.base.json,
+-          # scripts/, .github/actions/) belongs to no project, so it can leave api-e2e unaffected.
+-          # Any change outside apps/ and libs/ therefore runs the suite, except the paths listed
+-          # here, which nothing at runtime reads.
+-          root_changes="$(git diff --name-only "$NX_BASE...$NX_HEAD" -- . \
+-            ':(glob,exclude)apps/**' ':(glob,exclude)libs/**' ':(glob,exclude)docs/**' \
+-            ':(glob,exclude)**/*.md' ':(glob,exclude).nestled-updates/**' \
+-            ':(glob,exclude).claude/**' ':(glob,exclude).githooks/**' \
+-            ':(glob,exclude).cursor/**' ':(glob,exclude).vscode/**' ':(glob,exclude)LICENSE')"
+-          if printf '%s\n' "$projects" | grep -qx api-e2e; then
+-            echo "api_e2e=true" >> "$GITHUB_OUTPUT"
+-          elif [ -n "$root_changes" ]; then
+-            echo "api_e2e=true" >> "$GITHUB_OUTPUT"
+-            echo "api-e2e is not affected, but these files outside any project changed:"
+-            printf '%s\n' "$root_changes" | sed 's/^/  /'
++          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
++          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
++            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
++          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
++          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
++      - name: Secret scan (gitleaks)
++        env:
++          PR_BASE: ${{ github.event.pull_request.base.sha }}
++        run: |
++          set -euo pipefail
++          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
++            range="$PR_BASE..$GITHUB_SHA"
+           else
+-            echo "api_e2e=false" >> "$GITHUB_OUTPUT"
+-            echo "api-e2e is not affected: the API e2e job is skipped."
++            range=""
+           fi
+-
+-  # Fast checks that read committed files and need no Nx task graph.
+-  static:
+-    name: Static checks
+-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+-    env:
+-      NODE_OPTIONS: --max-old-space-size=3072
+-    steps:
+-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
++          baseline=""
++          if [ -f gitleaks-baseline.json ]; then
++            baseline="gitleaks-baseline.json"
++          fi
++          echo "Scanning: ${range:-all commits}${baseline:+, ignoring the findings in $baseline}"
++          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --verbose \
++            ${range:+--log-opts="$range"} ${baseline:+--baseline-path="$baseline"} .
+ 
+       # nestled-template is the clone source for new projects: an nxCloudId committed here would make
+       # every new project report to the template's Nx Cloud workspace. Its own CI authenticates with
+@@ -140,17 +139,23 @@ jobs:
+         run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
+ 
+       - uses: ./.github/actions/setup
++      - uses: ./.github/actions/nx-base
+ 
+       - run: pnpm template:validate-upgrade-notes
+ 
++      # Every package.json pins the versions in .nestled-updates/stack.yaml (docs/template/stack.md).
++      - run: pnpm template:check-stack
++
+       - run: pnpm run nestled-doctor
+ 
+       # Formatting is checked in CI or it is not checked at all: `nx format:check --base=<ref>`
+       # only inspects files a branch CHANGED, so anything already on the default branch is invisible
+       # to a local run. The whole repository, with the pinned prettier: a scoped glob let two dozen
+       # unformatted files elsewhere through. The pre-commit hook (.githooks/pre-commit) formats
+-      # staged files, so this should only fail for a commit made without it.
++      # staged files, so this should only fail for a commit made without it. Pull requests only:
++      # develop changes by merging a pull request, whose run already checked the whole repository.
+       - name: Check formatting
++        if: github.event_name == 'pull_request'
+         run: pnpm exec prettier --check .
+ 
+       # The SDL/select invariants typecheck cannot see, against the committed api-schema.graphql.
+@@ -178,71 +183,12 @@ jobs:
+       - name: Sonar rules digest is up to date
+         run: node scripts/sonar-rules-digest.mjs --check
+ 
+-  # The enforced secret scan. The pre-commit hook runs gitleaks too, but only where it is installed
+-  # and only for commits made with the hook, so this is the layer that cannot be skipped. On a pull
+-  # request it scans ONLY the pull request's commits. On a develop push it scans the WHOLE history:
+-  # a newer push replaces a queued run (see the concurrency group), so scanning only the pushed
+-  # range would leave the replaced run's commits unscanned for good. The whole history takes
+-  # seconds. A green pull request therefore says nothing about older history: before the first
+-  # merge after enabling this full-history scan, run `gitleaks git .` from a fresh full clone
+-  # (`git clone` without `--filter` or `--depth`; a worktree or CI checkout may be partial or
+-  # shallow, and then gitleaks silently misses history) and deal with every finding, or the develop
+-  # push goes red on commits the pull request never scanned. A few findings that cannot be
+-  # rewritten are ignored by fingerprint in .gitleaksignore. Hundreds or thousands go in a baseline
+-  # instead: generate gitleaks-baseline.json from that clone, rotate anything live, and commit it;
+-  # the scan below passes it with --baseline-path when it exists, so only new findings fail (see
+-  # .gitleaks.toml). The binary is downloaded from the gitleaks release and checked against its
+-  # published SHA-256; the gitleaks GitHub Action needs a paid licence for organisation
+-  # repositories.
+-  gitleaks:
+-    name: Secret scan (gitleaks)
+-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+-    env:
+-      GITLEAKS_VERSION: 8.30.1
+-      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+-    steps:
+-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+-        with:
+-          fetch-depth: 0
+-      - name: Install gitleaks
+-        run: |
+-          set -euo pipefail
+-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+-          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+-      - name: Scan for secrets
++      # `lint` is every project's ESLint target (nx.json names the inferred target `lint`). Three
++      # ESLint processes at once, so the 2 GB per-process heap (see the top of this file).
++      - name: Lint
+         env:
+-          PR_BASE: ${{ github.event.pull_request.base.sha }}
+-        run: |
+-          set -euo pipefail
+-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+-            range="$PR_BASE..$GITHUB_SHA"
+-          else
+-            range=""
+-          fi
+-          baseline=""
+-          if [ -f gitleaks-baseline.json ]; then
+-            baseline="gitleaks-baseline.json"
+-          fi
+-          echo "Scanning: ${range:-all commits}${baseline:+, ignoring the findings in $baseline}"
+-          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --verbose \
+-            ${range:+--log-opts="$range"} ${baseline:+--baseline-path="$baseline"} .
+-
+-  # `lint` is every project's ESLint target (nx.json names the inferred target `lint`).
+-  lint:
+-    name: Lint
+-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+-    env:
+-      NODE_OPTIONS: --max-old-space-size=2048
+-    steps:
+-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+-        with:
+-          fetch-depth: 0
+-      - uses: ./.github/actions/setup
+-      - uses: ./.github/actions/nx-base
+-      - run: pnpm exec nx affected -t lint --parallel=3
++          NODE_OPTIONS: --max-old-space-size=2048
++        run: pnpm exec nx affected -t lint --parallel=3
+ 
+   # The API's webpack build is the heaviest single process, so it builds alone with a larger heap;
+   # every other build shares a machine, two at a time at 3 GB each. Both are `affected`, so a build the diff does not
+@@ -379,11 +325,16 @@ jobs:
+   # (apps/api-e2e/run-tests.sh). It boots the API with `nx serve api`, a cold webpack build in CI,
+   # so the readiness wait is generous (E2E_API_START_TIMEOUT_SECONDS) and prints the API's last
+   # output lines if it is exceeded. One process alone on its machine, so a larger heap.
++  #
++  # The run is uncached by design (every green result comes from a run that just happened), so it
++  # is the one job where "run everything" costs real minutes on a change that cannot touch it. Its
++  # first step decides whether this change reaches it; when it does not, the later steps are skipped
++  # and the job still reports success under the same check name. The decision used to be a separate
++  # `Affected` job that this one waited for; deciding here saves that job's machine and setup, and
++  # shortens the path to the slowest job in the run.
+   api-e2e:
+     name: API e2e
+     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+-    needs: [affected]
+-    if: ${{ needs.affected.outputs.api_e2e == 'true' }}
+     env:
+       NODE_OPTIONS: --max-old-space-size=6144
+     services:
+@@ -411,8 +362,48 @@ jobs:
+           - 6379:6379
+     steps:
+       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
++        with:
++          fetch-depth: 0
+       - uses: ./.github/actions/setup
++      - uses: ./.github/actions/nx-base
++      # On a pull request the suite runs when Nx says api-e2e is affected or a file outside every
++      # project changed; on a develop push it always runs, so every develop run stays a complete
++      # baseline. A membership check, not `--projects`: `nx affected` forwards an unknown
++      # --projects flag to every task as an override instead of filtering by it. --json, because Nx
++      # prints a JSON array instead of one name per line when it detects an AI agent's environment.
++      - name: Does this change reach the API e2e suite?
++        id: affected
++        run: |
++          set -euo pipefail
++          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
++            echo "api_e2e=true" >> "$GITHUB_OUTPUT"
++            echo "Not a pull request: the API e2e suite runs."
++            exit 0
++          fi
++          projects="$(pnpm exec nx show projects --affected --json | jq -r '.[]')"
++          echo "Affected projects:"; echo "$projects"
++          # Nx maps a change to the project that owns the file. A root file the e2e run reads
++          # (prisma.config.ts, package.json, the lockfile, .env.example, tsconfig.base.json,
++          # scripts/, .github/actions/) belongs to no project, so it can leave api-e2e unaffected.
++          # Any change outside apps/ and libs/ therefore runs the suite, except the paths listed
++          # here, which nothing at runtime reads.
++          root_changes="$(git diff --name-only "$NX_BASE...$NX_HEAD" -- . \
++            ':(glob,exclude)apps/**' ':(glob,exclude)libs/**' ':(glob,exclude)docs/**' \
++            ':(glob,exclude)**/*.md' ':(glob,exclude).nestled-updates/**' \
++            ':(glob,exclude).claude/**' ':(glob,exclude).githooks/**' \
++            ':(glob,exclude).cursor/**' ':(glob,exclude).vscode/**' ':(glob,exclude)LICENSE')"
++          if printf '%s\n' "$projects" | grep -qx api-e2e; then
++            echo "api_e2e=true" >> "$GITHUB_OUTPUT"
++          elif [ -n "$root_changes" ]; then
++            echo "api_e2e=true" >> "$GITHUB_OUTPUT"
++            echo "api-e2e is not affected, but these files outside any project changed:"
++            printf '%s\n' "$root_changes" | sed 's/^/  /'
++          else
++            echo "api_e2e=false" >> "$GITHUB_OUTPUT"
++            echo "api-e2e is not affected: the API e2e suite is skipped."
++          fi
+       - name: Run API e2e with coverage
++        if: steps.affected.outputs.api_e2e == 'true'
+         run: pnpm exec nx run api-e2e:e2e -- --coverage
+         env:
+           TEST_DATABASE_URL: postgresql://prisma:prisma@localhost:5432/nestled_template_test
+@@ -422,6 +413,7 @@ jobs:
+           EMAIL_PROVIDER: mock
+           E2E_API_START_TIMEOUT_SECONDS: 300
+       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        if: steps.affected.outputs.api_e2e == 'true'
+         with:
+           name: coverage-api-e2e
+           path: coverage
+@@ -433,8 +425,13 @@ jobs:
+   # stale output the truth they verify against, and the drift is invisible. This runs db-update
+   # (schema refresh, Prisma client, CRUD, models, SDK) and fails on any change to a tracked file,
+   # or any new file that is not ignored.
++  #
++  # Pull requests only. The output depends only on the committed schema and generators, which the
++  # pull request's run already checked; the develop run that follows the merge would redo the same
++  # work. `ci-ok` accepts this job as skipped on a push.
+   generated-artifacts:
+     name: Generated artifacts are up to date
++    if: github.event_name == 'pull_request'
+     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+     env:
+       NODE_OPTIONS: --max-old-space-size=4096
+@@ -477,9 +474,8 @@ jobs:
+     name: SonarCloud
+     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+     needs: [tests-api, tests-web, api-e2e]
+-    # Runs when every test job passed OR was skipped by the affected gate (a skipped job is not a
+-    # missing one: a web-only PR has no API e2e coverage to report). GitHub's default would skip this
+-    # job whenever any dependency was skipped.
++    # Runs when no test job failed or was cancelled. A pull request the API e2e suite does not reach
++    # uploads no API e2e coverage, and the scan reports the coverage that is there.
+     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+     env:
+       # Surfaced at job scope so the steps below can gate on its presence; the secrets context is
+@@ -517,41 +513,71 @@ jobs:
+ 
+   # Native Windows has no process groups: e2e teardown stops the API's launcher and descendants
+   # with taskkill. These tests start a real launcher and descendant and check both stop.
++  #
++  # A Windows minute bills at twice a Linux minute, and the code under test rarely changes, so the
++  # first steps check whether this change touches anything the tests read: the files below, the
++  # dependency manifests, or this workflow. When it does not, the remaining steps are skipped and
++  # the job still reports success under the same check name, so a branch rule that requires it is
++  # satisfied. Add a file here when the tests start reading it.
+   windows-process-cleanup:
+     name: Windows process cleanup
+     runs-on: windows-latest
+     steps:
+       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+ 
++      # On a pull request this lists the pull request's files through the API; on a develop push
++      # it compares against the commit before the push.
++      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
++        id: changes
++        with:
++          filters: |
++            windows:
++              - .github/workflows/ci.yml
++              - apps/api-e2e/src/support/api-process*
++              - apps/api-e2e/src/support/global-teardown.ts
++              - apps/api-e2e/src/support/process-tree-fixture.mjs
++              - apps/api-e2e/vitest.support.config.mts
++              - apps/api-e2e/tsconfig*.json
++              - tsconfig.base.json
++              - package.json
++              - pnpm-lock.yaml
++              - pnpm-workspace.yaml
++              - .npmrc
++
++      - name: Nothing the Windows tests read changed
++        if: steps.changes.outputs.windows != 'true'
++        shell: bash
++        run: echo "No file the Windows process cleanup tests read changed; skipping them."
++
+       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
++        if: steps.changes.outputs.windows == 'true'
+         name: Install pnpm
+         with:
+           run_install: false
+ 
+       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
++        if: steps.changes.outputs.windows == 'true'
+         with:
+           node-version: 24.23.0
+           cache: 'pnpm'
+ 
+-      - run: pnpm install --frozen-lockfile --ignore-scripts
++      - if: steps.changes.outputs.windows == 'true'
++        run: pnpm install --frozen-lockfile --ignore-scripts
+ 
+       - name: Test API process cleanup on Windows
++        if: steps.changes.outputs.windows == 'true'
+         run: pnpm exec vitest run --config apps/api-e2e/vitest.support.config.mts src/support/api-process
+ 
+   # One status for the whole run, for branch rules and for nrwl/nx-set-shas, which bases a develop
+   # run's `affected` on the last run that succeeded. A skipped or cancelled job fails it too (a run
+-  # that did not check something is not a green run), with one exception: the API e2e job the
+-  # `affected` gate may skip on a pull request, which the gate itself vouches for (and the gate's
+-  # own failure fails this job).
++  # that did not check something is not a green run), with one exception: `generated-artifacts`
++  # runs on pull requests only, so it is skipped on a develop push.
+   ci-ok:
+     name: CI
+     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+     if: always()
+     needs:
+-      - affected
+       - static
+-      - gitleaks
+-      - lint
+       - build-api
+       - build
+       - typecheck
+@@ -571,6 +597,6 @@ jobs:
+             to_entries
+             | map(select(
+                 .value.result != "success"
+-                and ((($event == "pull_request") and .key == "api-e2e" and .value.result == "skipped") | not)
++                and ((($event == "push") and .key == "generated-artifacts" and .value.result == "skipped") | not)
+               ))
+             | if length == 0 then true else (map("\(.key): \(.value.result)") | join(", ") | error) end'
+diff --git a/.gitleaks.toml b/.gitleaks.toml
+index 70f6ccf..77bdaac 100644
+--- a/.gitleaks.toml
++++ b/.gitleaks.toml
+@@ -1,4 +1,4 @@
+-# gitleaks configuration, read by the pre-commit hook (.githooks/pre-commit) and CI's gitleaks job.
++# gitleaks configuration, read by the pre-commit hook (.githooks/pre-commit) and CI's secret scan.
+ # It extends gitleaks' default rules; the allowlist below names only test fixtures that look like
+ # secrets and are not. Add to it only a value that is provably not a credential (a placeholder in a
+ # spec), never a real key: a leaked key is rotated, not allowlisted.
+@@ -17,7 +17,7 @@
+ # fails only on new ones. From that full clone:
+ #   gitleaks git . --redact --report-format json --report-path gitleaks-baseline.json
+ # Review the report and rotate every credential in it that is still live, then commit
+-# gitleaks-baseline.json at the repository root. CI's gitleaks job passes it with --baseline-path
++# gitleaks-baseline.json at the repository root. CI's secret scan passes it with --baseline-path
+ # whenever the file exists; locally, `gitleaks git . --baseline-path gitleaks-baseline.json`.
+ # --redact keeps the secrets themselves out of the committed report, and gitleaks still matches
+ # findings against it. Regenerate it only to absorb findings you have reviewed, never to silence a
+diff --git a/.gitleaksignore b/.gitleaksignore
+index 49939fd..26d623c 100644
+--- a/.gitleaksignore
++++ b/.gitleaksignore
+@@ -1,6 +1,6 @@
+ # gitleaks findings to ignore, by fingerprint: one `<commit>:<file>:<rule-id>:<line>` per line, as
+ # gitleaks prints it with each finding. gitleaks reads this file from the repository root, in CI's
+-# gitleaks job, the pre-commit hook and a local `gitleaks git .`.
++# secret scan, the pre-commit hook and a local `gitleaks git .`.
+ #
+ # Only for a finding in history that cannot be rewritten: a key committed in the past and since
+ # rotated, or a placeholder in an old commit. Say why above each entry. A value that is provably
