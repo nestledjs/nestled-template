@@ -22,7 +22,7 @@ export type SettingsOrganizationMember = NonNullable<
 
 export function useSettingsOrganization() {
   const { user } = useGlobalCtx()
-  const { data, loading } = useQuery<MyOrganizationsWithMembersQuery>(MyOrganizationsWithMembers)
+  const { data, loading } = useQuery(MyOrganizationsWithMembers)
   const organizations = data?.myOrganizations || []
   const activeOrganization = resolveActiveOrganization(organizations, user?.activeOrganizationId)
   const activeOrganizationMember =

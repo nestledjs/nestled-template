@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApolloClient, ApolloLink, gql, InMemoryCache, Observable } from '@apollo/client'
 import { ApolloProvider, useMutation } from '@apollo/client/react'
-import { makeClient } from '@nestled-template/shared/apollo'
+import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
 import { EmulationBanner } from '@nestled-template/web'
 
 const mockUseGlobalCtx = vi.fn()
@@ -18,7 +18,7 @@ const REFUSAL: ApolloLink.Result = {
   errors: [{ message: 'You cannot do that here', extensions: { code: 'FORBIDDEN' } }],
 }
 
-/** A client with the app's real defaults (`makeClient`) that answers every request with `result`. */
+/** A client with the app's real defaults (`apolloDefaultOptions`) that answers every request with `result`. */
 function clientAnswering(result: ApolloLink.Result) {
   const link = new ApolloLink(
     () =>
@@ -30,8 +30,7 @@ function clientAnswering(result: ApolloLink.Result) {
   return new ApolloClient({
     link,
     cache: new InMemoryCache(),
-    defaultOptions: makeClient(undefined, { apiUrl: 'http://localhost:3000/graphql' })
-      .defaultOptions,
+    defaultOptions: apolloDefaultOptions(),
   })
 }
 

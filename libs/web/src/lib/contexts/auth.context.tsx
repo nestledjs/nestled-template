@@ -97,7 +97,7 @@ export function AuthProvider({ children, initialUser = null }: AuthProviderProps
     data: orgsData,
     loading: orgsLoading,
     refetch: refetchOrgs,
-  } = useQuery<MyOrganizationsWithMembersQuery>(MyOrganizationsWithMembers, {
+  } = useQuery(MyOrganizationsWithMembers, {
     skip: !user?.id,
   })
 

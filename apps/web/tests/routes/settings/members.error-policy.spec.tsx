@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
 import { ApolloProvider } from '@apollo/client/react'
-import { makeClient } from '@nestled-template/shared/apollo'
+import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
 import { OrganizationInvitations, OrganizationRoles } from '@nestled-template/shared/sdk'
 import { createTestRouter } from '../../helpers/createTestRouter'
 import MembersSettings from '../../../app/routes/settings/members'
@@ -63,12 +63,11 @@ function renderMembers(result: ApolloLink.Result) {
         observer.complete()
       }),
   )
-  // The app client's real defaults (`makeClient`): the page must treat a refusal as a failure.
+  // The app client's real defaults (`apolloDefaultOptions`): the page must treat a refusal as a failure.
   const client = new ApolloClient({
     link,
     cache: new InMemoryCache(),
-    defaultOptions: makeClient(undefined, { apiUrl: 'http://localhost:3000/graphql' })
-      .defaultOptions,
+    defaultOptions: apolloDefaultOptions(),
   })
   const Router = createTestRouter([{ path: '/settings/members', Component: MembersSettings }])
   render(

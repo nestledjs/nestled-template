@@ -2,11 +2,7 @@ import React, { Fragment } from 'react'
 import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@headlessui/react'
 import { XMarkIcon, CheckIcon } from '@heroicons/react/24/outline'
 import { useQuery, useMutation } from '@apollo/client/react'
-import {
-  AvailablePlans,
-  CreateCheckoutSession,
-  type AvailablePlansQuery,
-} from '@nestled-template/shared/sdk'
+import { AvailablePlans, CreateCheckoutSession } from '@nestled-template/shared/sdk'
 import { useSubscription } from '../hooks/use-subscription'
 
 interface UpgradeModalProps {
@@ -35,7 +31,7 @@ interface UpgradeModalProps {
  */
 export function UpgradeModal({ isOpen, onClose, feature, reason }: UpgradeModalProps) {
   const { plan: currentPlan } = useSubscription()
-  const { data, loading } = useQuery<AvailablePlansQuery>(AvailablePlans)
+  const { data, loading } = useQuery(AvailablePlans)
   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
   const [createCheckout, { loading: checkoutLoading }] = useMutation(CreateCheckoutSession, {
     errorPolicy: 'none',

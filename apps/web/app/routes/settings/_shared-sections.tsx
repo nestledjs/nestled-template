@@ -42,10 +42,9 @@ export function ExportDataSection() {
     setExportSuccess(false)
 
     try {
+      // Under the default `errorPolicy: 'none'` a failed query rejects (handled below); it never
+      // resolves with `error` set.
       const result = await exportUserData()
-      if (result.error) {
-        throw new Error(result.error.message || 'Failed to export data')
-      }
       const exportData = result.data?.exportUserData
       if (!exportData) {
         throw new Error('No export data returned')

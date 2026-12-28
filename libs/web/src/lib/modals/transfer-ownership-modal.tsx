@@ -9,7 +9,6 @@ import {
   MyOrganizationsWithMembers,
   TransferOrganizationOwnership,
   Me,
-  type MyOrganizationsWithMembersQuery,
 } from '@nestled-template/shared/sdk'
 
 /**
@@ -42,9 +41,7 @@ export default function TransferOwnershipModal({
   const [isTransferring, setIsTransferring] = useState(false)
 
   const { data: meData } = useQuery(Me)
-  const { data: organizationsData, loading } = useQuery<MyOrganizationsWithMembersQuery>(
-    MyOrganizationsWithMembers,
-  )
+  const { data: organizationsData, loading } = useQuery(MyOrganizationsWithMembers)
   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
   const [transferOwnershipMutation] = useMutation(TransferOrganizationOwnership, {
     errorPolicy: 'none',

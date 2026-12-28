@@ -7,7 +7,7 @@ settings:
 overrides:
   sha.js: ^2.4.12
   baseline-browser-mapping: 2.11.0
-  '@apollo/client': 4.1.8
+  '@apollo/client': 4.2.12
   react: 19.3.0
   react-dom: 19.3.0
   '@nx/js>picomatch': 4.0.4
@@ -77,11 +77,11 @@ importers:
   .:
     dependencies:
       '@apollo/client':
-        specifier: 4.1.8
-        version: 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+        specifier: 4.2.12
+        version: 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
       '@apollo/client-integration-react-router':
         specifier: 0.14.0-alpha.0
-        version: 0.14.0-alpha.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+        version: 0.14.0-alpha.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@apollo/server':
         specifier: 5.5.1
         version: 5.5.1(graphql@16.14.2)
@@ -159,13 +159,13 @@ importers:
         version: 6.8.0(@nestjs/common@12.7.6(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.7.6)(reflect-metadata@0.2.2)
       '@nestledjs/data-browser':
         specifier: 1.0.33
-        version: 1.0.33(7bb965e04aab4603220a84db52f0dfc8)
+        version: 1.0.33(30dbc125ff88bfc93d7dde19d45f90cf)
       '@nestledjs/forms':
         specifier: 0.11.0
-        version: 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+        version: 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
       '@nestledjs/forms-core':
         specifier: 0.11.0
-        version: 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+        version: 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
       '@nestledjs/generators':
         specifier: 4.1.0
         version: 4.1.0(d6a4f25022b550f75506142d6a33155b)
@@ -228,7 +228,7 @@ importers:
         version: 0.0.33
       apollo-upload-client:
         specifier: 19.0.0
-        version: 19.0.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(graphql@16.14.2)(rxjs@7.8.2)
+        version: 19.0.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(graphql@16.14.2)(rxjs@7.8.2)
       axios:
         specifier: 1.23.0
         version: 1.23.0
@@ -838,7 +838,7 @@ packages:
   '@apollo/client-integration-react-router@0.14.0-alpha.0':
     resolution: {integrity: sha512-yKXtUp2sRp56kMdibNv96UOEsZ57QJ6yYGgfSLhOR5+lHo5/6sIVSJgBGIvKQZv7+Rs1QKA+O8tA6A/hDSzeEg==}
     peerDependencies:
-      '@apollo/client': 4.1.8
+      '@apollo/client': 4.2.12
       react: 19.3.0
       react-router: 7.18.5
       rxjs: ^7.3.0
@@ -846,16 +846,16 @@ packages:
   '@apollo/client-react-streaming@0.14.0':
     resolution: {integrity: sha512-CaKhL/RFQMLZdJYE3JHiBLnDzc6aIcIPKD+bjMVaKY805mE1uIhHrjdxDmassKr3WlLL3AK4x4TAUeaxK8EhmA==}
     peerDependencies:
-      '@apollo/client': 4.1.8
+      '@apollo/client': 4.2.12
       graphql: ^16 || >=17.0.0-alpha.2
       react: 19.3.0
       react-dom: 19.3.0
       rxjs: ^7.3.0
 
-  '@apollo/client@4.1.8':
-    resolution: {integrity: sha512-0joBqkgwxDTzAni0azryXQjbSIKBFqfzEa1eh8KX6aWl4RHWAlfNwZAaWlIpOYWTeRnSZu2glnyGiHGPMAAerA==}
+  '@apollo/client@4.2.12':
+    resolution: {integrity: sha512-+KS+LM/gZ58z92p9owZZpI54yCc27KfUi1HOtLrxmxz9kDIqUcp/zh+mNjCWCbNZkWGzWslvbbmXGGtTWT8nkw==}
     peerDependencies:
-      graphql: ^16.0.0
+      graphql: ^16.0.0 || ^17.0.0
       graphql-ws: ^5.5.5 || ^6.0.3
       react: 19.3.0
       react-dom: 19.3.0
@@ -3559,7 +3559,7 @@ packages:
   '@nestledjs/data-browser@1.0.33':
     resolution: {integrity: sha512-EqBSZniH8SmjniH3XbiZxJgpO5bWlwktCLUCoW98Pznp0nktWXk7mzwWfToFIDJJRmnMYy/0S4/1+r6rCTSsmQ==}
     peerDependencies:
-      '@apollo/client': 4.1.8
+      '@apollo/client': 4.2.12
       '@heroicons/react': ^2.0.0
       '@nestledjs/forms': ^0.9.0 || ^0.10.0 || ^0.11.0
       '@nestledjs/forms-core': ^0.9.0 || ^0.10.0 || ^0.11.0
@@ -3579,7 +3579,7 @@ packages:
   '@nestledjs/forms-core@0.11.0':
     resolution: {integrity: sha512-1C2xw68Ury0GJ2yQ/bpytdBe2HjZHTXVKAY9stumNS7oYgNB45uv/2sedaAs2824aGMrOnpUaaI/8PPxLMWDAQ==}
     peerDependencies:
-      '@apollo/client': 4.1.8
+      '@apollo/client': 4.2.12
       dayjs: ^1.11.0
       react: 19.3.0
       react-hook-form: ^7.0.0
@@ -3591,7 +3591,7 @@ packages:
   '@nestledjs/forms@0.11.0':
     resolution: {integrity: sha512-ZrtVfcQ4cmmIp9M89hD98j1ZEy0Ea3M2Dgc4U6WfotcXj7vm5gfpl2Gsb4BPARxYs4YCn2brCQu2VUDMMCXkZw==}
     peerDependencies:
-      '@apollo/client': 4.1.8
+      '@apollo/client': 4.2.12
       '@mdxeditor/editor': ^3.39.1
       dayjs: ^1.11.0
       react: 19.3.0
@@ -7199,7 +7199,7 @@ packages:
     resolution: {integrity: sha512-SOORV4GB71Pd1Ktdb5D8qBthu/gtTQirTx6rAhgujR+Z24dwmLU47hUERFVeffnFpCMRsir/V5ijOSfqqJdC4A==}
     engines: {node: ^20.9.0 || >=22.0.0}
     peerDependencies:
-      '@apollo/client': 4.1.8
+      '@apollo/client': 4.2.12
       graphql: 14 - 16
       rxjs: ^7.3.0
 
@@ -14063,10 +14063,10 @@ snapshots:
     dependencies:
       graphql: 16.14.2
 
-  '@apollo/client-integration-react-router@0.14.0-alpha.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
+  '@apollo/client-integration-react-router@0.14.0-alpha.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
     dependencies:
-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
-      '@apollo/client-react-streaming': 0.14.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+      '@apollo/client-react-streaming': 0.14.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@types/react-dom': 19.3.0(@types/react@19.3.4)
       promiscade: 0.0.2
       react: 19.3.0
@@ -14077,9 +14077,9 @@ snapshots:
       - graphql
       - react-dom
 
-  '@apollo/client-react-streaming@0.14.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
+  '@apollo/client-react-streaming@0.14.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
     dependencies:
-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
       '@types/react-dom': 19.3.0(@types/react@19.3.4)
       '@wry/equality': 0.5.7
       graphql: 16.14.2
@@ -14089,7 +14089,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
 
-  '@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))':
+  '@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))':
     dependencies:
       '@graphql-typed-document-node/core': 3.2.0(graphql@16.14.2)
       '@wry/caches': 1.0.1
@@ -17838,12 +17838,12 @@ snapshots:
     dependencies:
       react: 19.3.0
 
-  '@nestledjs/data-browser@1.0.33(7bb965e04aab4603220a84db52f0dfc8)':
+  '@nestledjs/data-browser@1.0.33(30dbc125ff88bfc93d7dde19d45f90cf)':
     dependencies:
-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
       '@heroicons/react': 2.2.0(react@19.3.0)
-      '@nestledjs/forms': 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
-      '@nestledjs/forms-core': 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+      '@nestledjs/forms': 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+      '@nestledjs/forms-core': 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
       '@nestledjs/shared-components': 1.0.21(@heroicons/react@2.2.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)
       react: 19.3.0
       react-router: 7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -17858,7 +17858,7 @@ snapshots:
     optionalDependencies:
       '@prisma/internals': 7.10.1(magicast@0.5.5)(typescript@6.0.3)
 
-  '@nestledjs/forms-core@0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
+  '@nestledjs/forms-core@0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
     dependencies:
       '@graphql-typed-document-node/core': 3.2.0(graphql@16.14.2)
       dayjs: 1.11.23
@@ -17867,11 +17867,11 @@ snapshots:
       react-hook-form: 7.94.0(@types/react@19.3.4)(react@19.3.0)
       zod: 4.6.7
     optionalDependencies:
-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
 
-  '@nestledjs/forms@0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
+  '@nestledjs/forms@0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
     dependencies:
-      '@nestledjs/forms-core': 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+      '@nestledjs/forms-core': 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
       dayjs: 1.11.23
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
@@ -17879,7 +17879,7 @@ snapshots:
       react-phone-number-input: 3.4.18(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       zod: 4.6.7
     optionalDependencies:
-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
       '@mdxeditor/editor': 3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27)
 
   '@nestledjs/generators@4.1.0(d6a4f25022b550f75506142d6a33155b)':
@@ -20503,7 +20503,7 @@ snapshots:
 
   '@types/apollo-upload-client@19.0.0(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))':
     dependencies:
-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
       '@types/extract-files': 13.0.2
       graphql: 16.14.2
     transitivePeerDependencies:
@@ -21772,9 +21772,9 @@ snapshots:
 
   anynum@1.0.1: {}
 
-  apollo-upload-client@19.0.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(graphql@16.14.2)(rxjs@7.8.2):
+  apollo-upload-client@19.0.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(graphql@16.14.2)(rxjs@7.8.2):
     dependencies:
-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
       extract-files: 13.0.0
       graphql: 16.14.2
       rxjs: 7.8.2

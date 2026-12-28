@@ -6,7 +6,10 @@ import { ApolloProvider, createQueryPreloader } from '@apollo/client/react'
 import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
 import { MyOrganizationsWithMembers } from '@nestled-template/shared/sdk'
 import { useGlobalCtx } from '@nestled-template/web'
-import { APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT } from '@nestled-template/shared/apollo'
+import {
+  apolloDefaultOptions,
+  APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT,
+} from '@nestled-template/shared/apollo'
 import { App } from '../../app/app'
 import AuthenticatedLayout, { middleware } from '../../app/routes/_authenticated/_layout'
 import { requireSession } from '../../app/session/session-middleware.server'
@@ -62,6 +65,7 @@ async function renderMembers(organizations: unknown[] | null = [ORGANIZATION]) {
   const client = new ApolloClient({
     link: organizationsLink(organizations),
     cache: new InMemoryCache(),
+    defaultOptions: apolloDefaultOptions(),
   })
   const preload = createQueryPreloader(client)
   const router = createMemoryRouter(
@@ -149,7 +153,11 @@ describe('the signed-in layout', () => {
 
 describe('an account that has not verified its email', () => {
   async function renderUnverified() {
-    const client = new ApolloClient({ link: organizationsLink([]), cache: new InMemoryCache() })
+    const client = new ApolloClient({
+      link: organizationsLink([]),
+      cache: new InMemoryCache(),
+      defaultOptions: apolloDefaultOptions(),
+    })
     const user = { ...TEST_USER, emailValidated: false, emailVerificationPending: true }
     const router = createMemoryRouter(
       [

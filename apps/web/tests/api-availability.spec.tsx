@@ -7,6 +7,7 @@ import {
 } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  apolloDefaultOptions,
   APOLLO_ACCESS_FORBIDDEN_EVENT,
   APOLLO_SERVICE_UNAVAILABLE_EVENT,
 } from '@nestled-template/shared/apollo'
@@ -88,7 +89,11 @@ async function advance(ms: number) {
 const SIGNED_OUT = { session: { kind: 'signed-out', reason: 'no-session' } }
 
 async function renderApp(loader: () => unknown = () => SIGNED_OUT) {
-  const client = new ApolloClient({ cache: new InMemoryCache(), link: ApolloLink.empty() })
+  const client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: ApolloLink.empty(),
+    defaultOptions: apolloDefaultOptions(),
+  })
   const router = createMemoryRouter(
     [
       {

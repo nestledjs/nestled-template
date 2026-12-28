@@ -4,10 +4,10 @@ import { renderToString } from 'react-dom/server'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { gql } from '@apollo/client'
+import { gql, type TypedDocumentNode } from '@apollo/client'
 import { ApolloProvider, createQueryPreloader, useQuery } from '@apollo/client/react'
 import { makeClient } from '@nestled-template/shared/apollo'
-import { Me, type MeQuery } from '@nestled-template/shared/sdk'
+import { Me } from '@nestled-template/shared/sdk'
 import { useGlobalCtx } from '@nestled-template/web'
 import { App } from '../../app/app'
 import AuthenticatedLayout from '../../app/routes/_authenticated/_layout'
@@ -33,7 +33,10 @@ const MY_ORGANIZATIONS_WITH_MEMBERS = gql`
     }
   }
 `
-const ORGANIZATION_DATA = gql`
+const ORGANIZATION_DATA: TypedDocumentNode<
+  { organizationData: string },
+  Record<string, never>
+> = gql`
   query OrganizationData {
     organizationData
   }
@@ -121,7 +124,7 @@ function fakeApi(initialActiveOrganizationId: string | null) {
 }
 
 function OrganizationPage() {
-  const { data } = useQuery<{ organizationData: string }>(ORGANIZATION_DATA)
+  const { data } = useQuery(ORGANIZATION_DATA)
   const { user, activeOrganization } = useGlobalCtx()
   return (
     <>
@@ -137,7 +140,7 @@ function OrganizationPage() {
 
 /** The verdict the session middleware judges: the user Me answers, as the root loader returns it. */
 async function signedInSession(client: ReturnType<typeof makeClient>) {
-  const { data } = await client.query<MeQuery>({ query: Me, fetchPolicy: 'no-cache' })
+  const { data } = await client.query({ query: Me, fetchPolicy: 'no-cache' })
   return { session: { kind: 'signed-in' as const, user: data!.me! } }
 }
 

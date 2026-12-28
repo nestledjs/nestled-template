@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react'
 import { BellAlertIcon, BellIcon, EnvelopeIcon } from '@heroicons/react/24/outline'
 import {
   UserPreferences,
-  UserPreferencesQuery,
   UserCreateUserPreference,
   UserUpdateUserPreference,
 } from '@nestled-template/shared/sdk'
@@ -86,7 +85,7 @@ const DEFAULT_NOTIFICATIONS: NotificationSetting[] = [
 export const loader = () => ({})
 
 export default function NotificationsSettings() {
-  const { data: preferencesData, loading } = useQuery<UserPreferencesQuery>(UserPreferences)
+  const { data: preferencesData, loading } = useQuery(UserPreferences)
   const preferences = preferencesData?.userPreferences || []
 
   const [formSuccess, setFormSuccess] = useState<string | null>(null)

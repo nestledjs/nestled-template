@@ -3,6 +3,7 @@ import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/cli
 import { ApolloProvider } from '@apollo/client/react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
 import { UserPreferences } from '@nestled-template/shared/sdk'
 import { createTestRouter } from '../../helpers/createTestRouter'
 import NotificationsSettings from '../../../app/routes/settings/notifications'
@@ -74,7 +75,7 @@ function renderPage(rows: Preference[], { cached }: { cached?: Preference[] } = 
     link,
     cache: new InMemoryCache(),
     // As the app's own client.
-    defaultOptions: { watchQuery: { fetchPolicy: 'cache-and-network' } },
+    defaultOptions: apolloDefaultOptions(),
   })
   if (cached) client.writeQuery({ query: UserPreferences, data: { userPreferences: cached } })
   const Router = createTestRouter([
