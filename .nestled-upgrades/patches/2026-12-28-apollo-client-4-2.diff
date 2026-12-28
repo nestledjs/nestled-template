@@ -1,0 +1,1349 @@
+diff --git a/.nestled-updates/stack.yaml b/.nestled-updates/stack.yaml
+index afb392b..b4795d6 100644
+--- a/.nestled-updates/stack.yaml
++++ b/.nestled-updates/stack.yaml
+@@ -11,7 +11,7 @@
+ schemaVersion: 1
+ packages:
+   # Every direct dependency of the template, pinned to exactly this version in its package.json files.
+-  "@apollo/client": 4.1.8
++  "@apollo/client": 4.2.12
+   "@apollo/client-integration-react-router": 0.14.0-alpha.0
+   "@apollo/server": 5.5.1
+   "@as-integrations/express5": 1.1.2
+diff --git a/.nestled-updates/upgrade-notes/2026-12-28-apollo-client-4-2.yaml b/.nestled-updates/upgrade-notes/2026-12-28-apollo-client-4-2.yaml
+new file mode 100644
+index 0000000..b020405
+--- /dev/null
++++ b/.nestled-updates/upgrade-notes/2026-12-28-apollo-client-4-2.yaml
+@@ -0,0 +1,129 @@
++id: 2026-12-28-apollo-client-4-2
++title: >-
++  Apollo Client 4.2.12: hook and client calls infer their types from the generated documents
++  (no explicit type arguments), and every ApolloClient takes the declared default options
++priority: normal
++area: web
++type: deps
++delivery: code-patch
++applyAfter: [2026-12-27-nestled-stack-alignment]
++intent: >
++  The stack moves @apollo/client from 4.1.8 to 4.2.12 (root `dependencies` and the
++  `pnpm.overrides` entry, both exact "4.2.12"). The stack sync in `npx @nestledjs/upgrades apply`
++  sets the version; this note covers the source changes the new version needs. There is no runtime
++  change in Apollo that the template had to adapt to: the changes below are type-level.
++
++  What changes in 4.2. Apollo Client 4.2 adds "modern" method and hook signatures beside the
++  "classic" ones. A project switches to modern signatures, globally, as soon as it declares any
++  non-optional default in `ApolloClient.DeclareDefaultOptions` (module augmentation of
++  '@apollo/client'). The template declares `Query.errorPolicy: 'all'` and
++  `Mutate.errorPolicy: 'none'` in libs/shared/apollo/src/lib/apollo.ts, to match the defaults
++  `makeClient` sets, so in the template every hook and client method uses the modern signatures.
++  Modern signatures:
++    - infer data and variables from the document's `TypedDocumentNode` type, and reject explicit
++      type arguments: `useQuery<MyQuery>(MyDocument, ...)`, `useLazyQuery<...>`,
++      `useMutation<MyMutation, MyMutationVariables>(...)` and `client.query<MyQuery>(...)` fail with
++      TS2558 ("Expected 3 type arguments, but got 1"). A failed call then cascades into TS2345 and
++      TS2322 errors where `data` comes out as `DeepPartialObject<...>` with optional ids; those
++      go away once the type arguments are removed, and need no fix of their own.
++    - type results by the effective `errorPolicy`: under 'none' a result's `error` is `never`
++      (the promise from `client.query`, `client.mutate`, a `useMutation` mutate function or a
++      `useLazyQuery` execute function rejects instead), so a `if (result.error)` check after
++      awaiting one of them is a type error (TS2339 "Property 'message' does not exist on type
++      'never'"). It was already dead code at runtime: Apollo 4 rejects under 'none'.
++  Declared defaults are also required on every client: `new ApolloClient({ link, cache })` without
++  `defaultOptions`, or with defaults that differ from the declaration (a test's
++  `defaultOptions: { mutate: { errorPolicy: 'all' } }`), fails with TS2345/TS2322/TS2739 ("missing
++  the following properties from type 'Input': query, mutate"), and so does passing another
++  client's `client.defaultOptions` (typed as the loose `DefaultOptions`).
++
++  A project without a `DeclareDefaultOptions` augmentation stays on the classic signatures, which
++  still accept explicit type arguments; that is why such a project typechecks on 4.2 unchanged.
++  Declaring the defaults is still the recommended state, since it makes `data` and `error` match the
++  error policy the client really uses.
++
++  The template's changes, to adapt at the project's own call sites:
++    1. Remove explicit type arguments from Apollo hooks and client methods and pass the generated
++       document (the codegen output in libs/shared/sdk/src/generated/graphql.ts is typed
++       `TypedDocumentNode<TQuery, TVariables>`). Remove the `...Query`, `...Mutation` and
++       `...Variables` type imports that become unused. A hand-written `gql` document in a test gets
++       an annotation instead, for example
++       `const ITEMS: TypedDocumentNode<{ items: { id: string }[] }, Record<string, never>> = gql\`...\``,
++       and the hook call drops its type argument.
++    2. libs/shared/apollo/src/lib/apollo.ts exports `apolloDefaultOptions()`, a function returning
++       the client defaults (`watchQuery.fetchPolicy: 'cache-and-network'`, `query.errorPolicy:
++       'all'`, `mutate.errorPolicy: 'none'`) checked with
++       `satisfies ApolloClient.DefaultOptions.Input` (type import from '@apollo/client', aliased
++       `BaseApolloClient` there because the file's `ApolloClient` comes from the React Router
++       integration). `makeClient` passes `defaultOptions: apolloDefaultOptions()`; the values are
++       the same as before, and each call returns a fresh object, as the inline literal did. The
++       type checker now fails when the declaration and the defaults drift apart.
++    3. Tests that build their own `ApolloClient` pass `defaultOptions: apolloDefaultOptions()`
++       instead of none, an inline subset, or `makeClient(...).defaultOptions`. A test that has to
++       simulate a client with other defaults than the declared ones (the template's
++       switch-active-organization spec checks a client that defaults mutations to 'all') builds the
++       client with `apolloDefaultOptions()` and then sets the other default with
++       `Object.assign(client.defaultOptions, { mutate: { errorPolicy: 'all' } })`.
++    4. apps/web/app/routes/settings/_shared-sections.tsx: the `if (result.error)` check after the
++       lazy export query is removed; the surrounding try/catch already handles the rejection with
++       the same message. Its test (apps/web/tests/routes/settings/account.spec.tsx) now mocks the
++       execute function rejecting, as Apollo does, instead of resolving with `error`.
++  No `as` casts are needed; never use `as unknown as` to silence these errors.
++why: >
++  Staying on one Apollo version across the stack, and 4.2 brings defaultOptions-aware result types
++  that the template's declared error policies rely on. Explicit type arguments repeated what the
++  generated TypedDocumentNode already says, and could silently disagree with it; under the modern
++  signatures they are a compile error, so projects need to know the pattern for fixing their own
++  call sites.
++affectedPaths:
++  - libs/shared/apollo/src/lib/apollo.ts
++  - libs/web/src/lib/contexts/auth.context.tsx
++  - libs/web/src/lib/contexts/subscription.context.tsx
++  - libs/web/src/lib/components/upgrade-modal.tsx
++  - libs/web/src/lib/modals/transfer-ownership-modal.tsx
++  - libs/web/src/lib/organization/switch-active-organization.ts
++  - libs/web/src/lib/organization/switch-active-organization.spec.tsx
++  - apps/web/app/**
++  - apps/web/tests/**
++skipIf:
++  - >-
++    The project has no `DeclareDefaultOptions` augmentation of '@apollo/client' and does not want
++    one yet: it stays on the classic signatures and typechecks on 4.2.12 unchanged (record
++    not-applicable, or adapted once the stack sync has moved the version).
++verification:
++  - pnpm install --frozen-lockfile
++  - pnpm template:check-stack
++  - pnpm typecheck
++  - pnpm exec nx run-many -t lint -p web web-components apollo
++  - pnpm exec nx run-many -t test -p web web-components apollo --skip-nx-cache
++  - pnpm build:web
++agentHints:
++  - >
++    Leave the version bump to the stack sync (`npx @nestledjs/upgrades apply`, 0.5.0 or later). By
++    hand, set "@apollo/client": "4.2.12" in the root `dependencies` and in `pnpm.overrides`, and run
++    `pnpm install --no-frozen-lockfile`.
++  - >
++    Find the call sites with
++    `grep -rnE "\b(useQuery|useLazyQuery|useMutation|useSuspenseQuery|useBackgroundQuery|useSubscription)<|client\.(query|mutate)<" apps libs`,
++    or run the typecheck and fix every TS2558 first: most TS2345/TS2322 errors about
++    `DeepPartialObject` disappear with them. `useReadQuery<TData, TDataState>(queryRef)` and
++    `client.writeQuery<TData>(...)` still accept type arguments and need no change.
++  - >
++    Do not "fix" the errors by making the `DeclareDefaultOptions` properties optional, removing the
++    declaration, or setting `TypeOverrides.signatureStyle: "classic"`: that brings back result
++    types that ignore the declared error policies. If the project's `makeClient` (or equivalent)
++    sets different defaults from the template's, declare the project's own values and keep them in
++    one `satisfies`-checked function, as the template does.
++  - >
++    A project whose client defaults live elsewhere (no libs/shared/apollo, a client created in the
++    app) puts `apolloDefaultOptions()` beside its own client factory and exports it for its tests.
++  - >
++    These are type-only changes; do not change fetch or error policies, or the order of auth,
++    organization or subscription logic, while removing type arguments. A `result.error` check that
++    becomes a TS2339 on `never` is dead under errorPolicy 'none' (the call rejects) and can be
++    removed when a try/catch around it already handles the rejection; if there is no try/catch,
++    add one rather than changing the error policy.
++  - >
++    package.json and the lockfile change, so a merge can redeploy every service that watches them.
++    A project with a long-running worker confirms it is idle before merging and says in its report
++    which services the merge restarts.
+diff --git a/apps/web/app/organization-required.tsx b/apps/web/app/organization-required.tsx
+index c2afd98..5da2fdb 100644
+--- a/apps/web/app/organization-required.tsx
++++ b/apps/web/app/organization-required.tsx
+@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
+ import { CombinedGraphQLErrors } from '@apollo/client'
+ import { useQuery } from '@apollo/client/react'
+ import { ORGANIZATION_CONTEXT_REQUIRED_CODE } from '@nestled-template/shared/apollo'
+-import { MyOrganizations, type MyOrganizationsQuery } from '@nestled-template/shared/sdk'
++import { MyOrganizations } from '@nestled-template/shared/sdk'
+ import { isOrganizationSwitchSuperseded, useSwitchActiveOrganization } from '@nestled-template/web'
+ import { isRouteErrorResponse, Link } from 'react-router'
+ 
+@@ -77,7 +77,7 @@ const buttonClass =
+  * it. With none, it says so and offers a normal sign-out.
+  */
+ export function OrganizationRequired() {
+-  const organizations = useQuery<MyOrganizationsQuery>(MyOrganizations, {
++  const organizations = useQuery(MyOrganizations, {
+     fetchPolicy: 'network-only',
+   })
+   // Throws when the API refuses the switch, with nothing stored, so the catch below shows the
+diff --git a/apps/web/app/routes/admin/_index.tsx b/apps/web/app/routes/admin/_index.tsx
+index 47c4982..042dbcf 100644
+--- a/apps/web/app/routes/admin/_index.tsx
++++ b/apps/web/app/routes/admin/_index.tsx
+@@ -1,6 +1,6 @@
+ import { Link } from 'react-router'
+ import { useQuery } from '@apollo/client/react'
+-import { AdminDashboardStats, type AdminDashboardStatsQuery } from '@nestled-template/shared/sdk'
++import { AdminDashboardStats } from '@nestled-template/shared/sdk'
+ import {
+   UsersIcon,
+   BuildingOfficeIcon,
+@@ -10,7 +10,7 @@ import {
+ } from '@heroicons/react/24/outline'
+ 
+ export default function AdminDashboard() {
+-  const { data, loading, error } = useQuery<AdminDashboardStatsQuery>(AdminDashboardStats, {
++  const { data, loading, error } = useQuery(AdminDashboardStats, {
+     fetchPolicy: 'cache-and-network',
+   })
+ 
+diff --git a/apps/web/app/routes/admin/_layout.tsx b/apps/web/app/routes/admin/_layout.tsx
+index 1a03053..e400fe9 100644
+--- a/apps/web/app/routes/admin/_layout.tsx
++++ b/apps/web/app/routes/admin/_layout.tsx
+@@ -15,10 +15,7 @@ import {
+ } from '@heroicons/react/24/outline'
+ import { useGlobalCtx } from '@nestled-template/web'
+ import { cn } from '@nestled-template/shared/utils'
+-import {
+-  MyPlatformPermissions,
+-  type MyPlatformPermissionsQuery,
+-} from '@nestled-template/shared/sdk'
++import { MyPlatformPermissions } from '@nestled-template/shared/sdk'
+ import { useQuery } from '@apollo/client/react'
+ 
+ interface NavItem {
+@@ -38,10 +35,9 @@ interface NavSection {
+ export default function AdminLayout() {
+   const location = useLocation()
+   const { user } = useGlobalCtx()
+-  const { data: permissionData, loading: permissionsLoading } =
+-    useQuery<MyPlatformPermissionsQuery>(MyPlatformPermissions, {
+-      skip: !user || user.isSuperAdmin,
+-    })
++  const { data: permissionData, loading: permissionsLoading } = useQuery(MyPlatformPermissions, {
++    skip: !user || user.isSuperAdmin,
++  })
+   const platformPermissions = permissionData?.myPlatformPermissions ?? []
+ 
+   // Show loading if no user data yet
+diff --git a/apps/web/app/routes/admin/analytics/_index.tsx b/apps/web/app/routes/admin/analytics/_index.tsx
+index 1375304..9e2207c 100644
+--- a/apps/web/app/routes/admin/analytics/_index.tsx
++++ b/apps/web/app/routes/admin/analytics/_index.tsx
+@@ -1,5 +1,5 @@
+ import { useQuery } from '@apollo/client/react'
+-import { AdminAnalytics, type AdminAnalyticsQuery } from '@nestled-template/shared/sdk'
++import { AdminAnalytics } from '@nestled-template/shared/sdk'
+ import {
+   ChartBarIcon,
+   ClockIcon,
+@@ -69,7 +69,7 @@ function TableLoadingState({ message }: { readonly message: string }) {
+ }
+ 
+ export default function AdminAnalyticsPage() {
+-  const { data, loading, error, refetch } = useQuery<AdminAnalyticsQuery>(AdminAnalytics, {
++  const { data, loading, error, refetch } = useQuery(AdminAnalytics, {
+     fetchPolicy: 'cache-and-network',
+   })
+ 
+diff --git a/apps/web/app/routes/admin/audit-logs/_index.tsx b/apps/web/app/routes/admin/audit-logs/_index.tsx
+index 2395981..d6136e4 100644
+--- a/apps/web/app/routes/admin/audit-logs/_index.tsx
++++ b/apps/web/app/routes/admin/audit-logs/_index.tsx
+@@ -2,7 +2,6 @@ import { useState } from 'react'
+ import { useQuery } from '@apollo/client/react'
+ import {
+   AdminPlatformAuditLogFacets,
+-  AdminPlatformAuditLogFacetsQuery,
+   AdminPlatformAuditLogs,
+   AdminPlatformAuditLogsQuery,
+ } from '@nestled-template/shared/sdk'
+@@ -187,9 +186,7 @@ export default function AdminAuditLogsPage() {
+ 
+   // Filter dropdown values come from a dedicated query fetched once (cache-first),
+   // not from the paged list — the distinct values are stable across pages/filters.
+-  const { data: facetData } = useQuery<AdminPlatformAuditLogFacetsQuery>(
+-    AdminPlatformAuditLogFacets,
+-  )
++  const { data: facetData } = useQuery(AdminPlatformAuditLogFacets)
+ 
+   const logs = data?.adminAuditLogs?.logs || []
+   const total = data?.adminAuditLogs?.total || 0
+diff --git a/apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx b/apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
+index 4e4b7dd..41bfd9f 100644
+--- a/apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
++++ b/apps/web/app/routes/admin/users/_admin-user-api-tokens.tsx
+@@ -1,14 +1,6 @@
+ import { useState } from 'react'
+ import { useMutation, useQuery } from '@apollo/client/react'
+-import {
+-  AdminApiTokens,
+-  AdminRevokeApiToken,
+-  ApiTokenStatus,
+-  type AdminApiTokensQuery,
+-  type AdminApiTokensQueryVariables,
+-  type AdminRevokeApiTokenMutation,
+-  type AdminRevokeApiTokenMutationVariables,
+-} from '@nestled-template/shared/sdk'
++import { AdminApiTokens, AdminRevokeApiToken, ApiTokenStatus } from '@nestled-template/shared/sdk'
+ import { TokenStatusBadge } from '../../settings/_mcp-shared'
+ 
+ function formatDate(value?: string | null): string {
+@@ -25,14 +17,11 @@ export function AdminUserApiTokens({ userId }: Readonly<{ userId: string }>) {
+     data,
+     loading,
+     error: loadError,
+-  } = useQuery<AdminApiTokensQuery, AdminApiTokensQueryVariables>(AdminApiTokens, {
++  } = useQuery(AdminApiTokens, {
+     variables: { userId },
+     fetchPolicy: 'network-only',
+   })
+-  const [revoke, { loading: revoking }] = useMutation<
+-    AdminRevokeApiTokenMutation,
+-    AdminRevokeApiTokenMutationVariables
+-  >(AdminRevokeApiToken, { errorPolicy: 'none' })
++  const [revoke, { loading: revoking }] = useMutation(AdminRevokeApiToken, { errorPolicy: 'none' })
+ 
+   const tokens = data?.adminApiTokens ?? []
+ 
+diff --git a/apps/web/app/routes/pricing.tsx b/apps/web/app/routes/pricing.tsx
+index 0f872ff..804ddb3 100644
+--- a/apps/web/app/routes/pricing.tsx
++++ b/apps/web/app/routes/pricing.tsx
+@@ -2,11 +2,7 @@ import React from 'react'
+ import { Link } from 'react-router'
+ import { CheckIcon, XMarkIcon } from '@heroicons/react/24/outline'
+ import { useMutation, useQuery } from '@apollo/client/react'
+-import {
+-  AvailablePlans,
+-  CreateCheckoutSession,
+-  type AvailablePlansQuery,
+-} from '@nestled-template/shared/sdk'
++import { AvailablePlans, CreateCheckoutSession } from '@nestled-template/shared/sdk'
+ import { useSubscription, useGlobalCtx } from '@nestled-template/web'
+ 
+ type PricingFeature = {
+@@ -17,7 +13,7 @@ type PricingFeature = {
+ export default function PricingPage() {
+   const { user } = useGlobalCtx()
+   const { plan: currentPlan } = useSubscription()
+-  const { data, loading } = useQuery<AvailablePlansQuery>(AvailablePlans)
++  const { data, loading } = useQuery(AvailablePlans)
+   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
+   const [createCheckoutSession, { loading: checkoutLoading }] = useMutation(CreateCheckoutSession, {
+     errorPolicy: 'none',
+diff --git a/apps/web/app/routes/settings/_admin-data-token.tsx b/apps/web/app/routes/settings/_admin-data-token.tsx
+index 6d74096..e10b1ae 100644
+--- a/apps/web/app/routes/settings/_admin-data-token.tsx
++++ b/apps/web/app/routes/settings/_admin-data-token.tsx
+@@ -1,12 +1,7 @@
+ import { useState } from 'react'
+ import type { SyntheticEvent } from 'react'
+ import { ShieldExclamationIcon } from '@heroicons/react/24/outline'
+-import {
+-  ListApiTokens,
+-  MintAdminDataToken,
+-  type MintAdminDataTokenMutation,
+-  type MintAdminDataTokenMutationVariables,
+-} from '@nestled-template/shared/sdk'
++import { ListApiTokens, MintAdminDataToken } from '@nestled-template/shared/sdk'
+ import { useMutation } from '@apollo/client/react'
+ import {
+   AccountConfirmationFields,
+@@ -38,10 +33,7 @@ export function AdminDataTokenCard({
+   const [error, setError] = useState<string | null>(null)
+   const [minted, setMinted] = useState<{ token: string; name: string } | null>(null)
+ 
+-  const [mintAdminDataToken, { loading }] = useMutation<
+-    MintAdminDataTokenMutation,
+-    MintAdminDataTokenMutationVariables
+-  >(MintAdminDataToken, { errorPolicy: 'none' })
++  const [mintAdminDataToken, { loading }] = useMutation(MintAdminDataToken, { errorPolicy: 'none' })
+ 
+   async function handleSubmit(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
+     event.preventDefault()
+diff --git a/apps/web/app/routes/settings/_settings-access.ts b/apps/web/app/routes/settings/_settings-access.ts
+index 810ff12..2391b10 100644
+--- a/apps/web/app/routes/settings/_settings-access.ts
++++ b/apps/web/app/routes/settings/_settings-access.ts
+@@ -22,7 +22,7 @@ export type SettingsOrganizationMember = NonNullable<
+ 
+ export function useSettingsOrganization() {
+   const { user } = useGlobalCtx()
+-  const { data, loading } = useQuery<MyOrganizationsWithMembersQuery>(MyOrganizationsWithMembers)
++  const { data, loading } = useQuery(MyOrganizationsWithMembers)
+   const organizations = data?.myOrganizations || []
+   const activeOrganization = resolveActiveOrganization(organizations, user?.activeOrganizationId)
+   const activeOrganizationMember =
+diff --git a/apps/web/app/routes/settings/_shared-sections.tsx b/apps/web/app/routes/settings/_shared-sections.tsx
+index 38bbdab..8db7253 100644
+--- a/apps/web/app/routes/settings/_shared-sections.tsx
++++ b/apps/web/app/routes/settings/_shared-sections.tsx
+@@ -42,10 +42,9 @@ export function ExportDataSection() {
+     setExportSuccess(false)
+ 
+     try {
++      // Under the default `errorPolicy: 'none'` a failed query rejects (handled below); it never
++      // resolves with `error` set.
+       const result = await exportUserData()
+-      if (result.error) {
+-        throw new Error(result.error.message || 'Failed to export data')
+-      }
+       const exportData = result.data?.exportUserData
+       if (!exportData) {
+         throw new Error('No export data returned')
+diff --git a/apps/web/app/routes/settings/ai.tsx b/apps/web/app/routes/settings/ai.tsx
+index a50e9bb..9e47541 100644
+--- a/apps/web/app/routes/settings/ai.tsx
++++ b/apps/web/app/routes/settings/ai.tsx
+@@ -7,11 +7,7 @@ import {
+   ListApiTokens,
+   RevokeApiToken,
+   type AccountConfirmationInput,
+-  type GenerateApiTokenMutation,
+-  type GenerateApiTokenMutationVariables,
+   type ListApiTokensQuery,
+-  type RevokeApiTokenMutation,
+-  type RevokeApiTokenMutationVariables,
+ } from '@nestled-template/shared/sdk'
+ import { useGlobalCtx } from '@nestled-template/web'
+ import { useMutation, useReadQuery } from '@apollo/client/react'
+@@ -43,14 +39,10 @@ export default function AiSettingsPage() {
+   const [error, setError] = useState<string | null>(null)
+ 
+   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
+-  const [generateApiToken, { loading: generating }] = useMutation<
+-    GenerateApiTokenMutation,
+-    GenerateApiTokenMutationVariables
+-  >(GenerateApiToken, { errorPolicy: 'none' })
+-  const [revokeApiToken] = useMutation<RevokeApiTokenMutation, RevokeApiTokenMutationVariables>(
+-    RevokeApiToken,
+-    { errorPolicy: 'none' },
+-  )
++  const [generateApiToken, { loading: generating }] = useMutation(GenerateApiToken, {
++    errorPolicy: 'none',
++  })
++  const [revokeApiToken] = useMutation(RevokeApiToken, { errorPolicy: 'none' })
+ 
+   const canManageAi =
+     user?.isSuperAdmin ||
+diff --git a/apps/web/app/routes/settings/api-tokens.tsx b/apps/web/app/routes/settings/api-tokens.tsx
+index cce5bdf..7235511 100644
+--- a/apps/web/app/routes/settings/api-tokens.tsx
++++ b/apps/web/app/routes/settings/api-tokens.tsx
+@@ -7,11 +7,7 @@ import {
+   ListApiTokens,
+   RevokeApiToken,
+   type AccountConfirmationInput,
+-  type GenerateApiTokenMutation,
+-  type GenerateApiTokenMutationVariables,
+   type ListApiTokensQuery,
+-  type RevokeApiTokenMutation,
+-  type RevokeApiTokenMutationVariables,
+ } from '@nestled-template/shared/sdk'
+ import { useGlobalCtx } from '@nestled-template/web'
+ import { useMutation, useReadQuery } from '@apollo/client/react'
+@@ -45,14 +41,10 @@ export default function ApiTokensSettings() {
+   const [error, setError] = useState<string | null>(null)
+ 
+   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
+-  const [generateApiToken, { loading: generating }] = useMutation<
+-    GenerateApiTokenMutation,
+-    GenerateApiTokenMutationVariables
+-  >(GenerateApiToken, { errorPolicy: 'none' })
+-  const [revokeApiToken] = useMutation<RevokeApiTokenMutation, RevokeApiTokenMutationVariables>(
+-    RevokeApiToken,
+-    { errorPolicy: 'none' },
+-  )
++  const [generateApiToken, { loading: generating }] = useMutation(GenerateApiToken, {
++    errorPolicy: 'none',
++  })
++  const [revokeApiToken] = useMutation(RevokeApiToken, { errorPolicy: 'none' })
+ 
+   const personalTokens = tokens.filter(token => !token.organizationId)
+   // Unrevoked, so still revocable; a token the API would refuse carries a TokenStatusBadge.
+diff --git a/apps/web/app/routes/settings/notifications.tsx b/apps/web/app/routes/settings/notifications.tsx
+index df95417..ee68027 100644
+--- a/apps/web/app/routes/settings/notifications.tsx
++++ b/apps/web/app/routes/settings/notifications.tsx
+@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react'
+ import { BellAlertIcon, BellIcon, EnvelopeIcon } from '@heroicons/react/24/outline'
+ import {
+   UserPreferences,
+-  UserPreferencesQuery,
+   UserCreateUserPreference,
+   UserUpdateUserPreference,
+ } from '@nestled-template/shared/sdk'
+@@ -86,7 +85,7 @@ const DEFAULT_NOTIFICATIONS: NotificationSetting[] = [
+ export const loader = () => ({})
+ 
+ export default function NotificationsSettings() {
+-  const { data: preferencesData, loading } = useQuery<UserPreferencesQuery>(UserPreferences)
++  const { data: preferencesData, loading } = useQuery(UserPreferences)
+   const preferences = preferencesData?.userPreferences || []
+ 
+   const [formSuccess, setFormSuccess] = useState<string | null>(null)
+diff --git a/apps/web/app/routes/settings/roles.tsx b/apps/web/app/routes/settings/roles.tsx
+index c0a9015..7c116db 100644
+--- a/apps/web/app/routes/settings/roles.tsx
++++ b/apps/web/app/routes/settings/roles.tsx
+@@ -17,7 +17,6 @@ import {
+   UserCreateOrganizationRole,
+   UserDeleteOrganizationRole,
+   UserUpdateOrganizationRole,
+-  type MyOrganizationsWithMembersQuery,
+   type OrganizationRolesQuery,
+ } from '@nestled-template/shared/sdk'
+ 
+@@ -197,9 +196,7 @@ export default function OrganizationRolesSettings() {
+   const [editing, setEditing] = useState<OrganizationRole | 'new' | null>(null)
+   const [busy, setBusy] = useState(false)
+   const [message, setMessage] = useState<{ tone: 'error' | 'success'; text: string } | null>(null)
+-  const { data: organizationData } = useQuery<MyOrganizationsWithMembersQuery>(
+-    MyOrganizationsWithMembers,
+-  )
++  const { data: organizationData } = useQuery(MyOrganizationsWithMembers)
+   const organizations = organizationData?.myOrganizations ?? []
+   const activeOrganization = resolveActiveOrganization(organizations, user?.activeOrganizationId)
+   const activeMember = activeOrganization?.members?.find(member => member.userId === user?.id)
+diff --git a/apps/web/tests/api-availability.spec.tsx b/apps/web/tests/api-availability.spec.tsx
+index a4e148d..cdf2990 100644
+--- a/apps/web/tests/api-availability.spec.tsx
++++ b/apps/web/tests/api-availability.spec.tsx
+@@ -7,6 +7,7 @@ import {
+ } from 'react-router'
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ import {
++  apolloDefaultOptions,
+   APOLLO_ACCESS_FORBIDDEN_EVENT,
+   APOLLO_SERVICE_UNAVAILABLE_EVENT,
+ } from '@nestled-template/shared/apollo'
+@@ -88,7 +89,11 @@ async function advance(ms: number) {
+ const SIGNED_OUT = { session: { kind: 'signed-out', reason: 'no-session' } }
+ 
+ async function renderApp(loader: () => unknown = () => SIGNED_OUT) {
+-  const client = new ApolloClient({ cache: new InMemoryCache(), link: ApolloLink.empty() })
++  const client = new ApolloClient({
++    cache: new InMemoryCache(),
++    link: ApolloLink.empty(),
++    defaultOptions: apolloDefaultOptions(),
++  })
+   const router = createMemoryRouter(
+     [
+       {
+diff --git a/apps/web/tests/auth-error-navigation.spec.tsx b/apps/web/tests/auth-error-navigation.spec.tsx
+index a5c2f41..cc261d2 100644
+--- a/apps/web/tests/auth-error-navigation.spec.tsx
++++ b/apps/web/tests/auth-error-navigation.spec.tsx
+@@ -9,6 +9,7 @@ import {
+ import { ApolloProvider } from '@apollo/client/react'
+ import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router'
+ import {
++  apolloDefaultOptions,
+   APOLLO_ACCESS_FORBIDDEN_EVENT,
+   APOLLO_ORGANIZATION_REQUIRED_EVENT,
+ } from '@nestled-template/shared/apollo'
+@@ -39,7 +40,11 @@ function organizationsClient() {
+         observer.complete()
+       }),
+   )
+-  return new ApolloClient({ link, cache: new InMemoryCache() })
++  return new ApolloClient({
++    link,
++    cache: new InMemoryCache(),
++    defaultOptions: apolloDefaultOptions(),
++  })
+ }
+ 
+ /**
+diff --git a/apps/web/tests/components/TransferOwnershipModal.error-policy.spec.tsx b/apps/web/tests/components/TransferOwnershipModal.error-policy.spec.tsx
+index 17f1d9a..773eda3 100644
+--- a/apps/web/tests/components/TransferOwnershipModal.error-policy.spec.tsx
++++ b/apps/web/tests/components/TransferOwnershipModal.error-policy.spec.tsx
+@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
+ import { ApolloProvider } from '@apollo/client/react'
+-import { makeClient } from '@nestled-template/shared/apollo'
++import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
+ import { Me } from '@nestled-template/shared/sdk'
+ import { TransferOwnershipModal } from '@nestled-template/web'
+ 
+@@ -48,12 +48,11 @@ function renderModal(result: ApolloLink.Result) {
+         observer.complete()
+       }),
+   )
+-  // The app client's real defaults (`makeClient`): the modal must treat a refusal as a failure.
++  // The app client's real defaults (`apolloDefaultOptions`): the modal must treat a refusal as a failure.
+   const client = new ApolloClient({
+     link,
+     cache: new InMemoryCache(),
+-    defaultOptions: makeClient(undefined, { apiUrl: 'http://localhost:3000/graphql' })
+-      .defaultOptions,
++    defaultOptions: apolloDefaultOptions(),
+   })
+   const onClose = vi.fn()
+   const onSuccess = vi.fn()
+diff --git a/apps/web/tests/mutation-error-policy.spec.tsx b/apps/web/tests/mutation-error-policy.spec.tsx
+index 21146c9..b17f348 100644
+--- a/apps/web/tests/mutation-error-policy.spec.tsx
++++ b/apps/web/tests/mutation-error-policy.spec.tsx
+@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
+ import { afterEach, describe, expect, it, vi } from 'vitest'
+ import { ApolloClient, ApolloLink, gql, InMemoryCache, Observable } from '@apollo/client'
+ import { ApolloProvider, useMutation } from '@apollo/client/react'
+-import { makeClient } from '@nestled-template/shared/apollo'
++import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
+ import { EmulationBanner } from '@nestled-template/web'
+ 
+ const mockUseGlobalCtx = vi.fn()
+@@ -18,7 +18,7 @@ const REFUSAL: ApolloLink.Result = {
+   errors: [{ message: 'You cannot do that here', extensions: { code: 'FORBIDDEN' } }],
+ }
+ 
+-/** A client with the app's real defaults (`makeClient`) that answers every request with `result`. */
++/** A client with the app's real defaults (`apolloDefaultOptions`) that answers every request with `result`. */
+ function clientAnswering(result: ApolloLink.Result) {
+   const link = new ApolloLink(
+     () =>
+@@ -30,8 +30,7 @@ function clientAnswering(result: ApolloLink.Result) {
+   return new ApolloClient({
+     link,
+     cache: new InMemoryCache(),
+-    defaultOptions: makeClient(undefined, { apiUrl: 'http://localhost:3000/graphql' })
+-      .defaultOptions,
++    defaultOptions: apolloDefaultOptions(),
+   })
+ }
+ 
+diff --git a/apps/web/tests/organization-required.spec.tsx b/apps/web/tests/organization-required.spec.tsx
+index 8c05c49..aff04a4 100644
+--- a/apps/web/tests/organization-required.spec.tsx
++++ b/apps/web/tests/organization-required.spec.tsx
+@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router'
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ import { ApolloProvider } from '@apollo/client/react'
+ import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
+-import { makeClient, storeActiveOrganizationId } from '@nestled-template/shared/apollo'
++import { apolloDefaultOptions, storeActiveOrganizationId } from '@nestled-template/shared/apollo'
+ import {
+   NO_ORGANIZATIONS_TITLE,
+   ORGANIZATION_PICKER_TITLE,
+@@ -77,13 +77,12 @@ function renderPicker({
+         observer.complete()
+       }),
+   )
+-  // The app's client defaults (`makeClient`: `errorPolicy: 'all'` for queries, `'none'` for
+-  // mutations), so a GraphQL refusal behaves here as it does in the app.
++  // The app's client defaults (`apolloDefaultOptions`: `errorPolicy: 'all'` for queries,
++  // `'none'` for mutations), so a GraphQL refusal behaves here as it does in the app.
+   const client = new ApolloClient({
+     link,
+     cache: new InMemoryCache(),
+-    defaultOptions: makeClient(undefined, { apiUrl: 'http://localhost:3000/graphql' })
+-      .defaultOptions,
++    defaultOptions: apolloDefaultOptions(),
+   })
+   render(
+     <ApolloProvider client={client}>
+diff --git a/apps/web/tests/routes/active-organization.spec.tsx b/apps/web/tests/routes/active-organization.spec.tsx
+index d808ed1..5d4b3c4 100644
+--- a/apps/web/tests/routes/active-organization.spec.tsx
++++ b/apps/web/tests/routes/active-organization.spec.tsx
+@@ -4,10 +4,10 @@ import { renderToString } from 'react-dom/server'
+ import { act, fireEvent, render, screen } from '@testing-library/react'
+ import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router'
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+-import { gql } from '@apollo/client'
++import { gql, type TypedDocumentNode } from '@apollo/client'
+ import { ApolloProvider, createQueryPreloader, useQuery } from '@apollo/client/react'
+ import { makeClient } from '@nestled-template/shared/apollo'
+-import { Me, type MeQuery } from '@nestled-template/shared/sdk'
++import { Me } from '@nestled-template/shared/sdk'
+ import { useGlobalCtx } from '@nestled-template/web'
+ import { App } from '../../app/app'
+ import AuthenticatedLayout from '../../app/routes/_authenticated/_layout'
+@@ -33,7 +33,10 @@ const MY_ORGANIZATIONS_WITH_MEMBERS = gql`
+     }
+   }
+ `
+-const ORGANIZATION_DATA = gql`
++const ORGANIZATION_DATA: TypedDocumentNode<
++  { organizationData: string },
++  Record<string, never>
++> = gql`
+   query OrganizationData {
+     organizationData
+   }
+@@ -121,7 +124,7 @@ function fakeApi(initialActiveOrganizationId: string | null) {
+ }
+ 
+ function OrganizationPage() {
+-  const { data } = useQuery<{ organizationData: string }>(ORGANIZATION_DATA)
++  const { data } = useQuery(ORGANIZATION_DATA)
+   const { user, activeOrganization } = useGlobalCtx()
+   return (
+     <>
+@@ -137,7 +140,7 @@ function OrganizationPage() {
+ 
+ /** The verdict the session middleware judges: the user Me answers, as the root loader returns it. */
+ async function signedInSession(client: ReturnType<typeof makeClient>) {
+-  const { data } = await client.query<MeQuery>({ query: Me, fetchPolicy: 'no-cache' })
++  const { data } = await client.query({ query: Me, fetchPolicy: 'no-cache' })
+   return { session: { kind: 'signed-in' as const, user: data!.me! } }
+ }
+ 
+diff --git a/apps/web/tests/routes/authenticated-layout.spec.tsx b/apps/web/tests/routes/authenticated-layout.spec.tsx
+index f8ca01c..efc7f68 100644
+--- a/apps/web/tests/routes/authenticated-layout.spec.tsx
++++ b/apps/web/tests/routes/authenticated-layout.spec.tsx
+@@ -6,7 +6,10 @@ import { ApolloProvider, createQueryPreloader } from '@apollo/client/react'
+ import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
+ import { MyOrganizationsWithMembers } from '@nestled-template/shared/sdk'
+ import { useGlobalCtx } from '@nestled-template/web'
+-import { APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT } from '@nestled-template/shared/apollo'
++import {
++  apolloDefaultOptions,
++  APOLLO_EMAIL_VERIFICATION_REQUIRED_EVENT,
++} from '@nestled-template/shared/apollo'
+ import { App } from '../../app/app'
+ import AuthenticatedLayout, { middleware } from '../../app/routes/_authenticated/_layout'
+ import { requireSession } from '../../app/session/session-middleware.server'
+@@ -62,6 +65,7 @@ async function renderMembers(organizations: unknown[] | null = [ORGANIZATION]) {
+   const client = new ApolloClient({
+     link: organizationsLink(organizations),
+     cache: new InMemoryCache(),
++    defaultOptions: apolloDefaultOptions(),
+   })
+   const preload = createQueryPreloader(client)
+   const router = createMemoryRouter(
+@@ -149,7 +153,11 @@ describe('the signed-in layout', () => {
+ 
+ describe('an account that has not verified its email', () => {
+   async function renderUnverified() {
+-    const client = new ApolloClient({ link: organizationsLink([]), cache: new InMemoryCache() })
++    const client = new ApolloClient({
++      link: organizationsLink([]),
++      cache: new InMemoryCache(),
++      defaultOptions: apolloDefaultOptions(),
++    })
+     const user = { ...TEST_USER, emailValidated: false, emailVerificationPending: true }
+     const router = createMemoryRouter(
+       [
+diff --git a/apps/web/tests/routes/settings/account.spec.tsx b/apps/web/tests/routes/settings/account.spec.tsx
+index 87987ef..ddb88f6 100644
+--- a/apps/web/tests/routes/settings/account.spec.tsx
++++ b/apps/web/tests/routes/settings/account.spec.tsx
+@@ -227,11 +227,11 @@ describe('AccountSettings', () => {
+       expect(mockExportUserData).toHaveBeenCalled()
+     })
+ 
+-    it('should show an error when export returns an Apollo error', async () => {
++    it('should show an error when export fails with an Apollo error', async () => {
+       const user = userEvent.setup()
+-      mockExportUserData.mockResolvedValue({
+-        error: { message: 'Export unavailable' },
+-      })
++      // Under errorPolicy 'none' (the default for queries run through useLazyQuery) Apollo rejects
++      // the execute promise; it never resolves with `error` set.
++      mockExportUserData.mockRejectedValue(new Error('Export unavailable'))
+ 
+       renderWithRouter()
+ 
+diff --git a/apps/web/tests/routes/settings/members.error-policy.spec.tsx b/apps/web/tests/routes/settings/members.error-policy.spec.tsx
+index 54de652..02a7ecf 100644
+--- a/apps/web/tests/routes/settings/members.error-policy.spec.tsx
++++ b/apps/web/tests/routes/settings/members.error-policy.spec.tsx
+@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
+ import { beforeEach, describe, expect, it, vi } from 'vitest'
+ import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
+ import { ApolloProvider } from '@apollo/client/react'
+-import { makeClient } from '@nestled-template/shared/apollo'
++import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
+ import { OrganizationInvitations, OrganizationRoles } from '@nestled-template/shared/sdk'
+ import { createTestRouter } from '../../helpers/createTestRouter'
+ import MembersSettings from '../../../app/routes/settings/members'
+@@ -63,12 +63,11 @@ function renderMembers(result: ApolloLink.Result) {
+         observer.complete()
+       }),
+   )
+-  // The app client's real defaults (`makeClient`): the page must treat a refusal as a failure.
++  // The app client's real defaults (`apolloDefaultOptions`): the page must treat a refusal as a failure.
+   const client = new ApolloClient({
+     link,
+     cache: new InMemoryCache(),
+-    defaultOptions: makeClient(undefined, { apiUrl: 'http://localhost:3000/graphql' })
+-      .defaultOptions,
++    defaultOptions: apolloDefaultOptions(),
+   })
+   const Router = createTestRouter([{ path: '/settings/members', Component: MembersSettings }])
+   render(
+diff --git a/apps/web/tests/routes/settings/notifications-cache.spec.tsx b/apps/web/tests/routes/settings/notifications-cache.spec.tsx
+index 73381eb..2a37958 100644
+--- a/apps/web/tests/routes/settings/notifications-cache.spec.tsx
++++ b/apps/web/tests/routes/settings/notifications-cache.spec.tsx
+@@ -3,6 +3,7 @@ import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/cli
+ import { ApolloProvider } from '@apollo/client/react'
+ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+ import { afterEach, describe, expect, it, vi } from 'vitest'
++import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
+ import { UserPreferences } from '@nestled-template/shared/sdk'
+ import { createTestRouter } from '../../helpers/createTestRouter'
+ import NotificationsSettings from '../../../app/routes/settings/notifications'
+@@ -74,7 +75,7 @@ function renderPage(rows: Preference[], { cached }: { cached?: Preference[] } =
+     link,
+     cache: new InMemoryCache(),
+     // As the app's own client.
+-    defaultOptions: { watchQuery: { fetchPolicy: 'cache-and-network' } },
++    defaultOptions: apolloDefaultOptions(),
+   })
+   if (cached) client.writeQuery({ query: UserPreferences, data: { userPreferences: cached } })
+   const Router = createTestRouter([
+diff --git a/apps/web/tests/session/session-revalidator.spec.tsx b/apps/web/tests/session/session-revalidator.spec.tsx
+index 52da4e1..c97efbc 100644
+--- a/apps/web/tests/session/session-revalidator.spec.tsx
++++ b/apps/web/tests/session/session-revalidator.spec.tsx
+@@ -7,6 +7,7 @@ import {
+   InMemoryCache,
+   Observable,
+   ServerError,
++  type TypedDocumentNode,
+ } from '@apollo/client'
+ import { ApolloProvider, useMutation, useQuery } from '@apollo/client/react'
+ import {
+@@ -18,6 +19,7 @@ import {
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ import {
+   API_UNAUTHENTICATED_CODE,
++  apolloDefaultOptions,
+   APOLLO_SESSION_SUSPECT_EVENT,
+   SESSION_REVALIDATE_COOLDOWN_MS,
+ } from '@nestled-template/shared/apollo'
+@@ -367,14 +369,17 @@ describe('root ErrorBoundary with a route 401', () => {
+ })
+ 
+ describe('SessionRevalidator: queries refused by a transient 401 are retried once the server confirms the session', () => {
+-  const ITEMS = gql`
++  const ITEMS: TypedDocumentNode<{ items: { id: string }[] }, Record<string, never>> = gql`
+     query Items {
+       items {
+         id
+       }
+     }
+   `
+-  const ADMIN_ITEMS = gql`
++  const ADMIN_ITEMS: TypedDocumentNode<
++    { adminItems: { id: string }[] },
++    Record<string, never>
++  > = gql`
+     query AdminItems {
+       adminItems {
+         id
+@@ -437,23 +442,27 @@ describe('SessionRevalidator: queries refused by a transient 401 are retried onc
+           return () => clearTimeout(timer)
+         }),
+     )
+-    const client = new ApolloClient({ cache: new InMemoryCache(), link })
++    const client = new ApolloClient({
++      cache: new InMemoryCache(),
++      link,
++      defaultOptions: apolloDefaultOptions(),
++    })
+     return { client, requests: (name: string) => requests[name] ?? 0 }
+   }
+ 
+   function Items() {
+-    const { data, error } = useQuery<{ items: { id: string }[] }>(ITEMS)
++    const { data, error } = useQuery(ITEMS)
+     if (data) return <p>items: {data.items.length}</p>
+     return <p>{error ? 'items failed' : 'items loading'}</p>
+   }
+ 
+   function AdminItems() {
+-    const { data, error } = useQuery<{ adminItems: { id: string }[] }>(ADMIN_ITEMS)
++    const { data, error } = useQuery(ADMIN_ITEMS)
+     if (data) return <p>admin items: {data.adminItems.length}</p>
+     return <p>{error ? 'admin items failed' : 'admin items loading'}</p>
+   }
+ 
+-  const OTHERS = gql`
++  const OTHERS: TypedDocumentNode<{ others: { id: string }[] }, Record<string, never>> = gql`
+     query Others {
+       others {
+         id
+@@ -462,7 +471,7 @@ describe('SessionRevalidator: queries refused by a transient 401 are retried onc
+   `
+ 
+   function Others() {
+-    const { data, error } = useQuery<{ others: { id: string }[] }>(OTHERS)
++    const { data, error } = useQuery(OTHERS)
+     if (data) return <p>others: {data.others.length}</p>
+     return <p>{error ? 'others failed' : 'others loading'}</p>
+   }
+diff --git a/libs/shared/apollo/src/lib/apollo.ts b/libs/shared/apollo/src/lib/apollo.ts
+index 58e33d7..6fad147 100644
+--- a/libs/shared/apollo/src/lib/apollo.ts
++++ b/libs/shared/apollo/src/lib/apollo.ts
+@@ -64,6 +64,7 @@ if (globalThis !== undefined && globalThis.crypto === undefined) {
+ }
+ 
+ import { ApolloLink, CombinedGraphQLErrors, Observable } from '@apollo/client'
++import type { ApolloClient as BaseApolloClient } from '@apollo/client'
+ import { ApolloClient } from '@apollo/client-integration-react-router'
+ import { SetContextLink } from '@apollo/client/link/context'
+ import { ErrorLink } from '@apollo/client/link/error'
+@@ -86,9 +87,14 @@ import { recordApiOutage } from './session/outage-memory'
+  * The `errorPolicy` defaults `makeClient` sets, declared to TypeScript. From Apollo Client 4.2 a
+  * default `errorPolicy` that is not declared here fails to type-check (TS2322, "A default option
+  * for mutate.errorPolicy must be declared in ApolloClient.DeclareDefaultOptions before usage"),
+- * because the result types of `client.query`, `client.mutate` and the hooks depend on it. Keep
+- * these two in step with `defaultOptions` in `makeClient`: change one, change the other. On Apollo
+- * Client 4.1 the interfaces are not read yet and the declaration is harmless.
++ * because the result types of `client.query`, `client.mutate` and the hooks depend on it.
++ * `apolloDefaultOptions` below is checked against this declaration, so the two cannot drift.
++ *
++ * Declaring a non-optional default also switches every Apollo method and hook to its "modern"
++ * signature (Apollo Client 4.2): types are inferred from the `TypedDocumentNode` the codegen
++ * emits, and explicit type arguments such as `useQuery<MyQuery>(MyDocument)` are a type error
++ * (TS2558). Pass the generated document and let it infer. Every `new ApolloClient` must also set
++ * these defaults; tests build theirs with `apolloDefaultOptions()`.
+  * See https://www.apollographql.com/docs/react/data/typescript#declaring-default-options-for-type-safety
+  */
+ // Apollo declares these as namespaces; an augmentation has to use the same shape.
+@@ -836,6 +842,23 @@ function createLinkChain(
+   return ApolloLink.from(links)
+ }
+ 
++/**
++ * The client defaults `makeClient` uses, checked against the `DeclareDefaultOptions` declaration
++ * above. A fresh object per call, so no two clients share one. Tests that build their own
++ * `ApolloClient` pass these too, to run against the app's defaults (and because Apollo Client 4.2
++ * requires the declared defaults on every client).
++ */
++export function apolloDefaultOptions() {
++  return {
++    watchQuery: { fetchPolicy: 'cache-and-network' },
++    query: { errorPolicy: 'all' },
++    // A refused mutation rejects, so no caller can mistake a refusal for success: under 'all' it
++    // resolved with the error beside `data` and any caller that only awaited it moved on. A
++    // call site that really uses partial data from a failed mutation sets 'all' itself.
++    mutate: { errorPolicy: 'none' },
++  } satisfies BaseApolloClient.DefaultOptions.Input
++}
++
+ export function makeClient(request?: Request, options?: ClientOptions) {
+   const uri = options?.apiUrl ?? 'http://localhost:3000/graphql'
+ 
+@@ -861,13 +884,6 @@ export function makeClient(request?: Request, options?: ClientOptions) {
+     cache: createCache(), // Create a fresh cache for each client to avoid SSR cache pollution
+     ssrMode: globalThis.window === undefined,
+     assumeImmutableResults: true, // This can help with fragment handling
+-    defaultOptions: {
+-      watchQuery: { fetchPolicy: 'cache-and-network' },
+-      query: { errorPolicy: 'all' },
+-      // A refused mutation rejects, so no caller can mistake a refusal for success: under 'all' it
+-      // resolved with the error beside `data` and any caller that only awaited it moved on. A
+-      // call site that really uses partial data from a failed mutation sets 'all' itself.
+-      mutate: { errorPolicy: 'none' },
+-    },
++    defaultOptions: apolloDefaultOptions(),
+   })
+ }
+diff --git a/libs/web/src/lib/components/upgrade-modal.tsx b/libs/web/src/lib/components/upgrade-modal.tsx
+index 52f2bd8..4f9d068 100644
+--- a/libs/web/src/lib/components/upgrade-modal.tsx
++++ b/libs/web/src/lib/components/upgrade-modal.tsx
+@@ -2,11 +2,7 @@ import React, { Fragment } from 'react'
+ import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@headlessui/react'
+ import { XMarkIcon, CheckIcon } from '@heroicons/react/24/outline'
+ import { useQuery, useMutation } from '@apollo/client/react'
+-import {
+-  AvailablePlans,
+-  CreateCheckoutSession,
+-  type AvailablePlansQuery,
+-} from '@nestled-template/shared/sdk'
++import { AvailablePlans, CreateCheckoutSession } from '@nestled-template/shared/sdk'
+ import { useSubscription } from '../hooks/use-subscription'
+ 
+ interface UpgradeModalProps {
+@@ -35,7 +31,7 @@ interface UpgradeModalProps {
+  */
+ export function UpgradeModal({ isOpen, onClose, feature, reason }: UpgradeModalProps) {
+   const { plan: currentPlan } = useSubscription()
+-  const { data, loading } = useQuery<AvailablePlansQuery>(AvailablePlans)
++  const { data, loading } = useQuery(AvailablePlans)
+   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
+   const [createCheckout, { loading: checkoutLoading }] = useMutation(CreateCheckoutSession, {
+     errorPolicy: 'none',
+diff --git a/libs/web/src/lib/contexts/auth.context.tsx b/libs/web/src/lib/contexts/auth.context.tsx
+index a770e78..c038004 100644
+--- a/libs/web/src/lib/contexts/auth.context.tsx
++++ b/libs/web/src/lib/contexts/auth.context.tsx
+@@ -97,7 +97,7 @@ export function AuthProvider({ children, initialUser = null }: AuthProviderProps
+     data: orgsData,
+     loading: orgsLoading,
+     refetch: refetchOrgs,
+-  } = useQuery<MyOrganizationsWithMembersQuery>(MyOrganizationsWithMembers, {
++  } = useQuery(MyOrganizationsWithMembers, {
+     skip: !user?.id,
+   })
+ 
+diff --git a/libs/web/src/lib/contexts/subscription.context.tsx b/libs/web/src/lib/contexts/subscription.context.tsx
+index 3ec803e..085086c 100644
+--- a/libs/web/src/lib/contexts/subscription.context.tsx
++++ b/libs/web/src/lib/contexts/subscription.context.tsx
+@@ -4,8 +4,6 @@ import {
+   CurrentPlan,
+   CurrentSubscription,
+   CurrentSubscriptionActive,
+-  type CurrentPlanQuery,
+-  type CurrentSubscriptionActiveQuery,
+   type CurrentSubscriptionQuery,
+ } from '@nestled-template/shared/sdk'
+ import { useGlobalCtx } from './global.context'
+@@ -74,16 +72,16 @@ export function SubscriptionProvider({ children }: SubscriptionProviderProps) {
+   const hasOrganization = Boolean(activeOrganization?.id)
+ 
+   // Billing readers get the full subscription for the active organization.
+-  const detailed = useQuery<CurrentSubscriptionQuery>(CurrentSubscription, {
++  const detailed = useQuery(CurrentSubscription, {
+     skip: !hasOrganization || !billingReadable,
+     fetchPolicy: 'cache-and-network',
+   })
+   // Everyone else gets what feature gating needs: the plan, and whether the subscription is active.
+-  const memberPlan = useQuery<CurrentPlanQuery>(CurrentPlan, {
++  const memberPlan = useQuery(CurrentPlan, {
+     skip: !hasOrganization || billingReadable,
+     fetchPolicy: 'cache-and-network',
+   })
+-  const memberStatus = useQuery<CurrentSubscriptionActiveQuery>(CurrentSubscriptionActive, {
++  const memberStatus = useQuery(CurrentSubscriptionActive, {
+     skip: !hasOrganization || billingReadable,
+     fetchPolicy: 'cache-and-network',
+   })
+diff --git a/libs/web/src/lib/modals/transfer-ownership-modal.tsx b/libs/web/src/lib/modals/transfer-ownership-modal.tsx
+index 4f786a9..4b27f97 100644
+--- a/libs/web/src/lib/modals/transfer-ownership-modal.tsx
++++ b/libs/web/src/lib/modals/transfer-ownership-modal.tsx
+@@ -9,7 +9,6 @@ import {
+   MyOrganizationsWithMembers,
+   TransferOrganizationOwnership,
+   Me,
+-  type MyOrganizationsWithMembersQuery,
+ } from '@nestled-template/shared/sdk'
+ 
+ /**
+@@ -42,9 +41,7 @@ export default function TransferOwnershipModal({
+   const [isTransferring, setIsTransferring] = useState(false)
+ 
+   const { data: meData } = useQuery(Me)
+-  const { data: organizationsData, loading } = useQuery<MyOrganizationsWithMembersQuery>(
+-    MyOrganizationsWithMembers,
+-  )
++  const { data: organizationsData, loading } = useQuery(MyOrganizationsWithMembers)
+   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
+   const [transferOwnershipMutation] = useMutation(TransferOrganizationOwnership, {
+     errorPolicy: 'none',
+diff --git a/libs/web/src/lib/organization/switch-active-organization.spec.tsx b/libs/web/src/lib/organization/switch-active-organization.spec.tsx
+index 79304e1..c05e24b 100644
+--- a/libs/web/src/lib/organization/switch-active-organization.spec.tsx
++++ b/libs/web/src/lib/organization/switch-active-organization.spec.tsx
+@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react'
+ import { afterEach, describe, expect, it } from 'vitest'
+ import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
+ import { ApolloProvider } from '@apollo/client/react'
++import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
+ import { useSwitchActiveOrganization } from './switch-active-organization'
+ 
+ function renderSwitch(refuse: boolean) {
+@@ -29,12 +30,15 @@ function renderSwitch(refuse: boolean) {
+       }),
+   )
+   // A client that defaults mutations to 'all' (as `makeClient` did before 2026.11.9, and as some
+-  // apps still do): the hook's own 'none' must still make a refusal throw.
++  // apps still do): the hook's own 'none' must still make a refusal throw. This app declares
++  // 'none' to Apollo's types (`DeclareDefaultOptions`), so the constructor refuses 'all'; the
++  // default is set on the client afterwards, as an app that declares nothing would set it.
+   const client = new ApolloClient({
+     link,
+     cache: new InMemoryCache(),
+-    defaultOptions: { mutate: { errorPolicy: 'all' } },
++    defaultOptions: apolloDefaultOptions(),
+   })
++  Object.assign(client.defaultOptions, { mutate: { errorPolicy: 'all' } })
+   const wrapper = ({ children }: { children: React.ReactNode }) => (
+     <ApolloProvider client={client}>{children}</ApolloProvider>
+   )
+diff --git a/libs/web/src/lib/organization/switch-active-organization.ts b/libs/web/src/lib/organization/switch-active-organization.ts
+index b0bb18d..d0da8a0 100644
+--- a/libs/web/src/lib/organization/switch-active-organization.ts
++++ b/libs/web/src/lib/organization/switch-active-organization.ts
+@@ -4,11 +4,7 @@ import {
+   activeOrganizationSession,
+   storeActiveOrganizationId,
+ } from '@nestled-template/shared/apollo'
+-import {
+-  SwitchActiveOrganization,
+-  type SwitchActiveOrganizationMutation,
+-  type SwitchActiveOrganizationMutationVariables,
+-} from '@nestled-template/shared/sdk'
++import { SwitchActiveOrganization } from '@nestled-template/shared/sdk'
+ 
+ export interface SwitchActiveOrganizationOptions {
+   /**
+@@ -62,10 +58,10 @@ export function isOrganizationSwitchSuperseded(
+  */
+ export function useSwitchActiveOrganization(): ActiveOrganizationSwitch {
+   const client = useApolloClient()
+-  const [switchOrganization] = useMutation<
+-    SwitchActiveOrganizationMutation,
+-    SwitchActiveOrganizationMutationVariables
+-  >(SwitchActiveOrganization, { errorPolicy: 'none', fetchPolicy: 'no-cache' })
++  const [switchOrganization] = useMutation(SwitchActiveOrganization, {
++    errorPolicy: 'none',
++    fetchPolicy: 'no-cache',
++  })
+ 
+   const mountedRef = useRef(true)
+   useEffect(() => {
+diff --git a/package.json b/package.json
+index 3c0b9e4..3a777ba 100644
+--- a/package.json
++++ b/package.json
+@@ -89,7 +89,7 @@
+   },
+   "private": true,
+   "dependencies": {
+-    "@apollo/client": "4.1.8",
++    "@apollo/client": "4.2.12",
+     "@apollo/client-integration-react-router": "0.14.0-alpha.0",
+     "@apollo/server": "5.5.1",
+     "@as-integrations/express5": "1.1.2",
+@@ -310,7 +310,7 @@
+     "overrides": {
+       "sha.js": "^2.4.12",
+       "baseline-browser-mapping": "2.11.0",
+-      "@apollo/client": "4.1.8",
++      "@apollo/client": "4.2.12",
+       "react": "19.3.0",
+       "react-dom": "19.3.0",
+       "@nx/js>picomatch": "4.0.4",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 5f75193..fc93bc6 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -7,7 +7,7 @@ settings:
+ overrides:
+   sha.js: ^2.4.12
+   baseline-browser-mapping: 2.11.0
+-  '@apollo/client': 4.1.8
++  '@apollo/client': 4.2.12
+   react: 19.3.0
+   react-dom: 19.3.0
+   '@nx/js>picomatch': 4.0.4
+@@ -77,11 +77,11 @@ importers:
+   .:
+     dependencies:
+       '@apollo/client':
+-        specifier: 4.1.8
+-        version: 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
++        specifier: 4.2.12
++        version: 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       '@apollo/client-integration-react-router':
+         specifier: 0.14.0-alpha.0
+-        version: 0.14.0-alpha.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
++        version: 0.14.0-alpha.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+       '@apollo/server':
+         specifier: 5.5.1
+         version: 5.5.1(graphql@16.14.2)
+@@ -159,13 +159,13 @@ importers:
+         version: 6.8.0(@nestjs/common@12.7.6(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.7.6)(reflect-metadata@0.2.2)
+       '@nestledjs/data-browser':
+         specifier: 1.0.33
+-        version: 1.0.33(7bb965e04aab4603220a84db52f0dfc8)
++        version: 1.0.33(30dbc125ff88bfc93d7dde19d45f90cf)
+       '@nestledjs/forms':
+         specifier: 0.11.0
+-        version: 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
++        version: 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+       '@nestledjs/forms-core':
+         specifier: 0.11.0
+-        version: 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
++        version: 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+       '@nestledjs/generators':
+         specifier: 4.1.0
+         version: 4.1.0(d6a4f25022b550f75506142d6a33155b)
+@@ -228,7 +228,7 @@ importers:
+         version: 0.0.33
+       apollo-upload-client:
+         specifier: 19.0.0
+-        version: 19.0.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(graphql@16.14.2)(rxjs@7.8.2)
++        version: 19.0.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(graphql@16.14.2)(rxjs@7.8.2)
+       axios:
+         specifier: 1.23.0
+         version: 1.23.0
+@@ -838,7 +838,7 @@ packages:
+   '@apollo/client-integration-react-router@0.14.0-alpha.0':
+     resolution: {integrity: sha512-yKXtUp2sRp56kMdibNv96UOEsZ57QJ6yYGgfSLhOR5+lHo5/6sIVSJgBGIvKQZv7+Rs1QKA+O8tA6A/hDSzeEg==}
+     peerDependencies:
+-      '@apollo/client': 4.1.8
++      '@apollo/client': 4.2.12
+       react: 19.3.0
+       react-router: 7.18.5
+       rxjs: ^7.3.0
+@@ -846,16 +846,16 @@ packages:
+   '@apollo/client-react-streaming@0.14.0':
+     resolution: {integrity: sha512-CaKhL/RFQMLZdJYE3JHiBLnDzc6aIcIPKD+bjMVaKY805mE1uIhHrjdxDmassKr3WlLL3AK4x4TAUeaxK8EhmA==}
+     peerDependencies:
+-      '@apollo/client': 4.1.8
++      '@apollo/client': 4.2.12
+       graphql: ^16 || >=17.0.0-alpha.2
+       react: 19.3.0
+       react-dom: 19.3.0
+       rxjs: ^7.3.0
+ 
+-  '@apollo/client@4.1.8':
+-    resolution: {integrity: sha512-0joBqkgwxDTzAni0azryXQjbSIKBFqfzEa1eh8KX6aWl4RHWAlfNwZAaWlIpOYWTeRnSZu2glnyGiHGPMAAerA==}
++  '@apollo/client@4.2.12':
++    resolution: {integrity: sha512-+KS+LM/gZ58z92p9owZZpI54yCc27KfUi1HOtLrxmxz9kDIqUcp/zh+mNjCWCbNZkWGzWslvbbmXGGtTWT8nkw==}
+     peerDependencies:
+-      graphql: ^16.0.0
++      graphql: ^16.0.0 || ^17.0.0
+       graphql-ws: ^5.5.5 || ^6.0.3
+       react: 19.3.0
+       react-dom: 19.3.0
+@@ -3559,7 +3559,7 @@ packages:
+   '@nestledjs/data-browser@1.0.33':
+     resolution: {integrity: sha512-EqBSZniH8SmjniH3XbiZxJgpO5bWlwktCLUCoW98Pznp0nktWXk7mzwWfToFIDJJRmnMYy/0S4/1+r6rCTSsmQ==}
+     peerDependencies:
+-      '@apollo/client': 4.1.8
++      '@apollo/client': 4.2.12
+       '@heroicons/react': ^2.0.0
+       '@nestledjs/forms': ^0.9.0 || ^0.10.0 || ^0.11.0
+       '@nestledjs/forms-core': ^0.9.0 || ^0.10.0 || ^0.11.0
+@@ -3579,7 +3579,7 @@ packages:
+   '@nestledjs/forms-core@0.11.0':
+     resolution: {integrity: sha512-1C2xw68Ury0GJ2yQ/bpytdBe2HjZHTXVKAY9stumNS7oYgNB45uv/2sedaAs2824aGMrOnpUaaI/8PPxLMWDAQ==}
+     peerDependencies:
+-      '@apollo/client': 4.1.8
++      '@apollo/client': 4.2.12
+       dayjs: ^1.11.0
+       react: 19.3.0
+       react-hook-form: ^7.0.0
+@@ -3591,7 +3591,7 @@ packages:
+   '@nestledjs/forms@0.11.0':
+     resolution: {integrity: sha512-ZrtVfcQ4cmmIp9M89hD98j1ZEy0Ea3M2Dgc4U6WfotcXj7vm5gfpl2Gsb4BPARxYs4YCn2brCQu2VUDMMCXkZw==}
+     peerDependencies:
+-      '@apollo/client': 4.1.8
++      '@apollo/client': 4.2.12
+       '@mdxeditor/editor': ^3.39.1
+       dayjs: ^1.11.0
+       react: 19.3.0
+@@ -7199,7 +7199,7 @@ packages:
+     resolution: {integrity: sha512-SOORV4GB71Pd1Ktdb5D8qBthu/gtTQirTx6rAhgujR+Z24dwmLU47hUERFVeffnFpCMRsir/V5ijOSfqqJdC4A==}
+     engines: {node: ^20.9.0 || >=22.0.0}
+     peerDependencies:
+-      '@apollo/client': 4.1.8
++      '@apollo/client': 4.2.12
+       graphql: 14 - 16
+       rxjs: ^7.3.0
+ 
+@@ -14063,10 +14063,10 @@ snapshots:
+     dependencies:
+       graphql: 16.14.2
+ 
+-  '@apollo/client-integration-react-router@0.14.0-alpha.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
++  '@apollo/client-integration-react-router@0.14.0-alpha.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
+     dependencies:
+-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+-      '@apollo/client-react-streaming': 0.14.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
++      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
++      '@apollo/client-react-streaming': 0.14.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+       '@types/react-dom': 19.3.0(@types/react@19.3.4)
+       promiscade: 0.0.2
+       react: 19.3.0
+@@ -14077,9 +14077,9 @@ snapshots:
+       - graphql
+       - react-dom
+ 
+-  '@apollo/client-react-streaming@0.14.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
++  '@apollo/client-react-streaming@0.14.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@types/react@19.3.4)(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
+     dependencies:
+-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
++      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       '@types/react-dom': 19.3.0(@types/react@19.3.4)
+       '@wry/equality': 0.5.7
+       graphql: 16.14.2
+@@ -14089,7 +14089,7 @@ snapshots:
+     transitivePeerDependencies:
+       - '@types/react'
+ 
+-  '@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))':
++  '@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))':
+     dependencies:
+       '@graphql-typed-document-node/core': 3.2.0(graphql@16.14.2)
+       '@wry/caches': 1.0.1
+@@ -17838,12 +17838,12 @@ snapshots:
+     dependencies:
+       react: 19.3.0
+ 
+-  '@nestledjs/data-browser@1.0.33(7bb965e04aab4603220a84db52f0dfc8)':
++  '@nestledjs/data-browser@1.0.33(30dbc125ff88bfc93d7dde19d45f90cf)':
+     dependencies:
+-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
++      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       '@heroicons/react': 2.2.0(react@19.3.0)
+-      '@nestledjs/forms': 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+-      '@nestledjs/forms-core': 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
++      '@nestledjs/forms': 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
++      '@nestledjs/forms-core': 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+       '@nestledjs/shared-components': 1.0.21(@heroicons/react@2.2.0(react@19.3.0))(react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)
+       react: 19.3.0
+       react-router: 7.18.7(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+@@ -17858,7 +17858,7 @@ snapshots:
+     optionalDependencies:
+       '@prisma/internals': 7.10.1(magicast@0.5.5)(typescript@6.0.3)
+ 
+-  '@nestledjs/forms-core@0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
++  '@nestledjs/forms-core@0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
+     dependencies:
+       '@graphql-typed-document-node/core': 3.2.0(graphql@16.14.2)
+       dayjs: 1.11.23
+@@ -17867,11 +17867,11 @@ snapshots:
+       react-hook-form: 7.94.0(@types/react@19.3.4)(react@19.3.0)
+       zod: 4.6.7
+     optionalDependencies:
+-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
++      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+ 
+-  '@nestledjs/forms@0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
++  '@nestledjs/forms@0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(@mdxeditor/editor@3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27))(dayjs@1.11.23)(react-dom@19.3.0(react@19.3.0))(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
+     dependencies:
+-      '@nestledjs/forms-core': 0.11.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
++      '@nestledjs/forms-core': 0.11.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(dayjs@1.11.23)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+       dayjs: 1.11.23
+       react: 19.3.0
+       react-dom: 19.3.0(react@19.3.0)
+@@ -17879,7 +17879,7 @@ snapshots:
+       react-phone-number-input: 3.4.18(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+       zod: 4.6.7
+     optionalDependencies:
+-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
++      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       '@mdxeditor/editor': 3.39.1(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(yjs@13.6.27)
+ 
+   '@nestledjs/generators@4.1.0(d6a4f25022b550f75506142d6a33155b)':
+@@ -20503,7 +20503,7 @@ snapshots:
+ 
+   '@types/apollo-upload-client@19.0.0(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))':
+     dependencies:
+-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
++      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       '@types/extract-files': 13.0.2
+       graphql: 16.14.2
+     transitivePeerDependencies:
+@@ -21772,9 +21772,9 @@ snapshots:
+ 
+   anynum@1.0.1: {}
+ 
+-  apollo-upload-client@19.0.0(@apollo/client@4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(graphql@16.14.2)(rxjs@7.8.2):
++  apollo-upload-client@19.0.0(@apollo/client@4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2)))(graphql@16.14.2)(rxjs@7.8.2):
+     dependencies:
+-      '@apollo/client': 4.1.8(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
++      '@apollo/client': 4.2.12(graphql-ws@6.4.3(graphql@16.14.2)(ws@8.23.1))(graphql@16.14.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)(subscriptions-transport-ws@0.11.0(graphql@16.14.2))
+       extract-files: 13.0.0
+       graphql: 16.14.2
+       rxjs: 7.8.2
