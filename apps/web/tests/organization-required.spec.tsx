@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApolloProvider } from '@apollo/client/react'
 import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
-import { makeClient, storeActiveOrganizationId } from '@nestled-template/shared/apollo'
+import { apolloDefaultOptions, storeActiveOrganizationId } from '@nestled-template/shared/apollo'
 import {
   NO_ORGANIZATIONS_TITLE,
   ORGANIZATION_PICKER_TITLE,
@@ -77,13 +77,12 @@ function renderPicker({
         observer.complete()
       }),
   )
-  // The app's client defaults (`makeClient`: `errorPolicy: 'all'` for queries, `'none'` for
-  // mutations), so a GraphQL refusal behaves here as it does in the app.
+  // The app's client defaults (`apolloDefaultOptions`: `errorPolicy: 'all'` for queries,
+  // `'none'` for mutations), so a GraphQL refusal behaves here as it does in the app.
   const client = new ApolloClient({
     link,
     cache: new InMemoryCache(),
-    defaultOptions: makeClient(undefined, { apiUrl: 'http://localhost:3000/graphql' })
-      .defaultOptions,
+    defaultOptions: apolloDefaultOptions(),
   })
   render(
     <ApolloProvider client={client}>

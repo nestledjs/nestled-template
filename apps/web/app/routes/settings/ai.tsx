@@ -7,11 +7,7 @@ import {
   ListApiTokens,
   RevokeApiToken,
   type AccountConfirmationInput,
-  type GenerateApiTokenMutation,
-  type GenerateApiTokenMutationVariables,
   type ListApiTokensQuery,
-  type RevokeApiTokenMutation,
-  type RevokeApiTokenMutationVariables,
 } from '@nestled-template/shared/sdk'
 import { useGlobalCtx } from '@nestled-template/web'
 import { useMutation, useReadQuery } from '@apollo/client/react'
@@ -43,14 +39,10 @@ export default function AiSettingsPage() {
   const [error, setError] = useState<string | null>(null)
 
   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
-  const [generateApiToken, { loading: generating }] = useMutation<
-    GenerateApiTokenMutation,
-    GenerateApiTokenMutationVariables
-  >(GenerateApiToken, { errorPolicy: 'none' })
-  const [revokeApiToken] = useMutation<RevokeApiTokenMutation, RevokeApiTokenMutationVariables>(
-    RevokeApiToken,
-    { errorPolicy: 'none' },
-  )
+  const [generateApiToken, { loading: generating }] = useMutation(GenerateApiToken, {
+    errorPolicy: 'none',
+  })
+  const [revokeApiToken] = useMutation(RevokeApiToken, { errorPolicy: 'none' })
 
   const canManageAi =
     user?.isSuperAdmin ||

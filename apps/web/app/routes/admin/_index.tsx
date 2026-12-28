@@ -1,6 +1,6 @@
 import { Link } from 'react-router'
 import { useQuery } from '@apollo/client/react'
-import { AdminDashboardStats, type AdminDashboardStatsQuery } from '@nestled-template/shared/sdk'
+import { AdminDashboardStats } from '@nestled-template/shared/sdk'
 import {
   UsersIcon,
   BuildingOfficeIcon,
@@ -10,7 +10,7 @@ import {
 } from '@heroicons/react/24/outline'
 
 export default function AdminDashboard() {
-  const { data, loading, error } = useQuery<AdminDashboardStatsQuery>(AdminDashboardStats, {
+  const { data, loading, error } = useQuery(AdminDashboardStats, {
     fetchPolicy: 'cache-and-network',
   })
 

@@ -1,0 +1,129 @@
+id: 2026-12-28-apollo-client-4-2
+title: >-
+  Apollo Client 4.2.12: hook and client calls infer their types from the generated documents
+  (no explicit type arguments), and every ApolloClient takes the declared default options
+priority: normal
+area: web
+type: deps
+delivery: code-patch
+applyAfter: [2026-12-27-nestled-stack-alignment]
+intent: >
+  The stack moves @apollo/client from 4.1.8 to 4.2.12 (root `dependencies` and the
+  `pnpm.overrides` entry, both exact "4.2.12"). The stack sync in `npx @nestledjs/upgrades apply`
+  sets the version; this note covers the source changes the new version needs. There is no runtime
+  change in Apollo that the template had to adapt to: the changes below are type-level.
+
+  What changes in 4.2. Apollo Client 4.2 adds "modern" method and hook signatures beside the
+  "classic" ones. A project switches to modern signatures, globally, as soon as it declares any
+  non-optional default in `ApolloClient.DeclareDefaultOptions` (module augmentation of
+  '@apollo/client'). The template declares `Query.errorPolicy: 'all'` and
+  `Mutate.errorPolicy: 'none'` in libs/shared/apollo/src/lib/apollo.ts, to match the defaults
+  `makeClient` sets, so in the template every hook and client method uses the modern signatures.
+  Modern signatures:
+    - infer data and variables from the document's `TypedDocumentNode` type, and reject explicit
+      type arguments: `useQuery<MyQuery>(MyDocument, ...)`, `useLazyQuery<...>`,
+      `useMutation<MyMutation, MyMutationVariables>(...)` and `client.query<MyQuery>(...)` fail with
+      TS2558 ("Expected 3 type arguments, but got 1"). A failed call then cascades into TS2345 and
+      TS2322 errors where `data` comes out as `DeepPartialObject<...>` with optional ids; those
+      go away once the type arguments are removed, and need no fix of their own.
+    - type results by the effective `errorPolicy`: under 'none' a result's `error` is `never`
+      (the promise from `client.query`, `client.mutate`, a `useMutation` mutate function or a
+      `useLazyQuery` execute function rejects instead), so a `if (result.error)` check after
+      awaiting one of them is a type error (TS2339 "Property 'message' does not exist on type
+      'never'"). It was already dead code at runtime: Apollo 4 rejects under 'none'.
+  Declared defaults are also required on every client: `new ApolloClient({ link, cache })` without
+  `defaultOptions`, or with defaults that differ from the declaration (a test's
+  `defaultOptions: { mutate: { errorPolicy: 'all' } }`), fails with TS2345/TS2322/TS2739 ("missing
+  the following properties from type 'Input': query, mutate"), and so does passing another
+  client's `client.defaultOptions` (typed as the loose `DefaultOptions`).
+
+  A project without a `DeclareDefaultOptions` augmentation stays on the classic signatures, which
+  still accept explicit type arguments; that is why such a project typechecks on 4.2 unchanged.
+  Declaring the defaults is still the recommended state, since it makes `data` and `error` match the
+  error policy the client really uses.
+
+  The template's changes, to adapt at the project's own call sites:
+    1. Remove explicit type arguments from Apollo hooks and client methods and pass the generated
+       document (the codegen output in libs/shared/sdk/src/generated/graphql.ts is typed
+       `TypedDocumentNode<TQuery, TVariables>`). Remove the `...Query`, `...Mutation` and
+       `...Variables` type imports that become unused. A hand-written `gql` document in a test gets
+       an annotation instead, for example
+       `const ITEMS: TypedDocumentNode<{ items: { id: string }[] }, Record<string, never>> = gql\`...\``,
+       and the hook call drops its type argument.
+    2. libs/shared/apollo/src/lib/apollo.ts exports `apolloDefaultOptions()`, a function returning
+       the client defaults (`watchQuery.fetchPolicy: 'cache-and-network'`, `query.errorPolicy:
+       'all'`, `mutate.errorPolicy: 'none'`) checked with
+       `satisfies ApolloClient.DefaultOptions.Input` (type import from '@apollo/client', aliased
+       `BaseApolloClient` there because the file's `ApolloClient` comes from the React Router
+       integration). `makeClient` passes `defaultOptions: apolloDefaultOptions()`; the values are
+       the same as before, and each call returns a fresh object, as the inline literal did. The
+       type checker now fails when the declaration and the defaults drift apart.
+    3. Tests that build their own `ApolloClient` pass `defaultOptions: apolloDefaultOptions()`
+       instead of none, an inline subset, or `makeClient(...).defaultOptions`. A test that has to
+       simulate a client with other defaults than the declared ones (the template's
+       switch-active-organization spec checks a client that defaults mutations to 'all') builds the
+       client with `apolloDefaultOptions()` and then sets the other default with
+       `Object.assign(client.defaultOptions, { mutate: { errorPolicy: 'all' } })`.
+    4. apps/web/app/routes/settings/_shared-sections.tsx: the `if (result.error)` check after the
+       lazy export query is removed; the surrounding try/catch already handles the rejection with
+       the same message. Its test (apps/web/tests/routes/settings/account.spec.tsx) now mocks the
+       execute function rejecting, as Apollo does, instead of resolving with `error`.
+  No `as` casts are needed; never use `as unknown as` to silence these errors.
+why: >
+  Staying on one Apollo version across the stack, and 4.2 brings defaultOptions-aware result types
+  that the template's declared error policies rely on. Explicit type arguments repeated what the
+  generated TypedDocumentNode already says, and could silently disagree with it; under the modern
+  signatures they are a compile error, so projects need to know the pattern for fixing their own
+  call sites.
+affectedPaths:
+  - libs/shared/apollo/src/lib/apollo.ts
+  - libs/web/src/lib/contexts/auth.context.tsx
+  - libs/web/src/lib/contexts/subscription.context.tsx
+  - libs/web/src/lib/components/upgrade-modal.tsx
+  - libs/web/src/lib/modals/transfer-ownership-modal.tsx
+  - libs/web/src/lib/organization/switch-active-organization.ts
+  - libs/web/src/lib/organization/switch-active-organization.spec.tsx
+  - apps/web/app/**
+  - apps/web/tests/**
+skipIf:
+  - >-
+    The project has no `DeclareDefaultOptions` augmentation of '@apollo/client' and does not want
+    one yet: it stays on the classic signatures and typechecks on 4.2.12 unchanged (record
+    not-applicable, or adapted once the stack sync has moved the version).
+verification:
+  - pnpm install --frozen-lockfile
+  - pnpm template:check-stack
+  - pnpm typecheck
+  - pnpm exec nx run-many -t lint -p web web-components apollo
+  - pnpm exec nx run-many -t test -p web web-components apollo --skip-nx-cache
+  - pnpm build:web
+agentHints:
+  - >
+    Leave the version bump to the stack sync (`npx @nestledjs/upgrades apply`, 0.5.0 or later). By
+    hand, set "@apollo/client": "4.2.12" in the root `dependencies` and in `pnpm.overrides`, and run
+    `pnpm install --no-frozen-lockfile`.
+  - >
+    Find the call sites with
+    `grep -rnE "\b(useQuery|useLazyQuery|useMutation|useSuspenseQuery|useBackgroundQuery|useSubscription)<|client\.(query|mutate)<" apps libs`,
+    or run the typecheck and fix every TS2558 first: most TS2345/TS2322 errors about
+    `DeepPartialObject` disappear with them. `useReadQuery<TData, TDataState>(queryRef)` and
+    `client.writeQuery<TData>(...)` still accept type arguments and need no change.
+  - >
+    Do not "fix" the errors by making the `DeclareDefaultOptions` properties optional, removing the
+    declaration, or setting `TypeOverrides.signatureStyle: "classic"`: that brings back result
+    types that ignore the declared error policies. If the project's `makeClient` (or equivalent)
+    sets different defaults from the template's, declare the project's own values and keep them in
+    one `satisfies`-checked function, as the template does.
+  - >
+    A project whose client defaults live elsewhere (no libs/shared/apollo, a client created in the
+    app) puts `apolloDefaultOptions()` beside its own client factory and exports it for its tests.
+  - >
+    These are type-only changes; do not change fetch or error policies, or the order of auth,
+    organization or subscription logic, while removing type arguments. A `result.error` check that
+    becomes a TS2339 on `never` is dead under errorPolicy 'none' (the call rejects) and can be
+    removed when a try/catch around it already handles the rejection; if there is no try/catch,
+    add one rather than changing the error policy.
+  - >
+    package.json and the lockfile change, so a merge can redeploy every service that watches them.
+    A project with a long-running worker confirms it is idle before merging and says in its report
+    which services the merge restarts.

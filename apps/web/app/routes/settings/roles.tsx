@@ -17,7 +17,6 @@ import {
   UserCreateOrganizationRole,
   UserDeleteOrganizationRole,
   UserUpdateOrganizationRole,
-  type MyOrganizationsWithMembersQuery,
   type OrganizationRolesQuery,
 } from '@nestled-template/shared/sdk'
 
@@ -197,9 +196,7 @@ export default function OrganizationRolesSettings() {
   const [editing, setEditing] = useState<OrganizationRole | 'new' | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ tone: 'error' | 'success'; text: string } | null>(null)
-  const { data: organizationData } = useQuery<MyOrganizationsWithMembersQuery>(
-    MyOrganizationsWithMembers,
-  )
+  const { data: organizationData } = useQuery(MyOrganizationsWithMembers)
   const organizations = organizationData?.myOrganizations ?? []
   const activeOrganization = resolveActiveOrganization(organizations, user?.activeOrganizationId)
   const activeMember = activeOrganization?.members?.find(member => member.userId === user?.id)

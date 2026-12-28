@@ -4,8 +4,6 @@ import {
   CurrentPlan,
   CurrentSubscription,
   CurrentSubscriptionActive,
-  type CurrentPlanQuery,
-  type CurrentSubscriptionActiveQuery,
   type CurrentSubscriptionQuery,
 } from '@nestled-template/shared/sdk'
 import { useGlobalCtx } from './global.context'
@@ -74,16 +72,16 @@ export function SubscriptionProvider({ children }: SubscriptionProviderProps) {
   const hasOrganization = Boolean(activeOrganization?.id)
 
   // Billing readers get the full subscription for the active organization.
-  const detailed = useQuery<CurrentSubscriptionQuery>(CurrentSubscription, {
+  const detailed = useQuery(CurrentSubscription, {
     skip: !hasOrganization || !billingReadable,
     fetchPolicy: 'cache-and-network',
   })
   // Everyone else gets what feature gating needs: the plan, and whether the subscription is active.
-  const memberPlan = useQuery<CurrentPlanQuery>(CurrentPlan, {
+  const memberPlan = useQuery(CurrentPlan, {
     skip: !hasOrganization || billingReadable,
     fetchPolicy: 'cache-and-network',
   })
-  const memberStatus = useQuery<CurrentSubscriptionActiveQuery>(CurrentSubscriptionActive, {
+  const memberStatus = useQuery(CurrentSubscriptionActive, {
     skip: !hasOrganization || billingReadable,
     fetchPolicy: 'cache-and-network',
   })

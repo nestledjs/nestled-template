@@ -227,11 +227,11 @@ describe('AccountSettings', () => {
       expect(mockExportUserData).toHaveBeenCalled()
     })
 
-    it('should show an error when export returns an Apollo error', async () => {
+    it('should show an error when export fails with an Apollo error', async () => {
       const user = userEvent.setup()
-      mockExportUserData.mockResolvedValue({
-        error: { message: 'Export unavailable' },
-      })
+      // Under errorPolicy 'none' (the default for queries run through useLazyQuery) Apollo rejects
+      // the execute promise; it never resolves with `error` set.
+      mockExportUserData.mockRejectedValue(new Error('Export unavailable'))
 
       renderWithRouter()
 

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { CombinedGraphQLErrors } from '@apollo/client'
 import { useQuery } from '@apollo/client/react'
 import { ORGANIZATION_CONTEXT_REQUIRED_CODE } from '@nestled-template/shared/apollo'
-import { MyOrganizations, type MyOrganizationsQuery } from '@nestled-template/shared/sdk'
+import { MyOrganizations } from '@nestled-template/shared/sdk'
 import { isOrganizationSwitchSuperseded, useSwitchActiveOrganization } from '@nestled-template/web'
 import { isRouteErrorResponse, Link } from 'react-router'
 
@@ -77,7 +77,7 @@ const buttonClass =
  * it. With none, it says so and offers a normal sign-out.
  */
 export function OrganizationRequired() {
-  const organizations = useQuery<MyOrganizationsQuery>(MyOrganizations, {
+  const organizations = useQuery(MyOrganizations, {
     fetchPolicy: 'network-only',
   })
   // Throws when the API refuses the switch, with nothing stored, so the catch below shows the

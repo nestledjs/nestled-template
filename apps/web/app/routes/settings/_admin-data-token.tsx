@@ -1,12 +1,7 @@
 import { useState } from 'react'
 import type { SyntheticEvent } from 'react'
 import { ShieldExclamationIcon } from '@heroicons/react/24/outline'
-import {
-  ListApiTokens,
-  MintAdminDataToken,
-  type MintAdminDataTokenMutation,
-  type MintAdminDataTokenMutationVariables,
-} from '@nestled-template/shared/sdk'
+import { ListApiTokens, MintAdminDataToken } from '@nestled-template/shared/sdk'
 import { useMutation } from '@apollo/client/react'
 import {
   AccountConfirmationFields,
@@ -38,10 +33,7 @@ export function AdminDataTokenCard({
   const [error, setError] = useState<string | null>(null)
   const [minted, setMinted] = useState<{ token: string; name: string } | null>(null)
 
-  const [mintAdminDataToken, { loading }] = useMutation<
-    MintAdminDataTokenMutation,
-    MintAdminDataTokenMutationVariables
-  >(MintAdminDataToken, { errorPolicy: 'none' })
+  const [mintAdminDataToken, { loading }] = useMutation(MintAdminDataToken, { errorPolicy: 'none' })
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement, SubmitEvent>) {
     event.preventDefault()

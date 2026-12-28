@@ -64,6 +64,7 @@ if (globalThis !== undefined && globalThis.crypto === undefined) {
 }
 
 import { ApolloLink, CombinedGraphQLErrors, Observable } from '@apollo/client'
+import type { ApolloClient as BaseApolloClient } from '@apollo/client'
 import { ApolloClient } from '@apollo/client-integration-react-router'
 import { SetContextLink } from '@apollo/client/link/context'
 import { ErrorLink } from '@apollo/client/link/error'
@@ -86,9 +87,14 @@ import { recordApiOutage } from './session/outage-memory'
  * The `errorPolicy` defaults `makeClient` sets, declared to TypeScript. From Apollo Client 4.2 a
  * default `errorPolicy` that is not declared here fails to type-check (TS2322, "A default option
  * for mutate.errorPolicy must be declared in ApolloClient.DeclareDefaultOptions before usage"),
- * because the result types of `client.query`, `client.mutate` and the hooks depend on it. Keep
- * these two in step with `defaultOptions` in `makeClient`: change one, change the other. On Apollo
- * Client 4.1 the interfaces are not read yet and the declaration is harmless.
+ * because the result types of `client.query`, `client.mutate` and the hooks depend on it.
+ * `apolloDefaultOptions` below is checked against this declaration, so the two cannot drift.
+ *
+ * Declaring a non-optional default also switches every Apollo method and hook to its "modern"
+ * signature (Apollo Client 4.2): types are inferred from the `TypedDocumentNode` the codegen
+ * emits, and explicit type arguments such as `useQuery<MyQuery>(MyDocument)` are a type error
+ * (TS2558). Pass the generated document and let it infer. Every `new ApolloClient` must also set
+ * these defaults; tests build theirs with `apolloDefaultOptions()`.
  * See https://www.apollographql.com/docs/react/data/typescript#declaring-default-options-for-type-safety
  */
 // Apollo declares these as namespaces; an augmentation has to use the same shape.
@@ -836,6 +842,23 @@ function createLinkChain(
   return ApolloLink.from(links)
 }
 
+/**
+ * The client defaults `makeClient` uses, checked against the `DeclareDefaultOptions` declaration
+ * above. A fresh object per call, so no two clients share one. Tests that build their own
+ * `ApolloClient` pass these too, to run against the app's defaults (and because Apollo Client 4.2
+ * requires the declared defaults on every client).
+ */
+export function apolloDefaultOptions() {
+  return {
+    watchQuery: { fetchPolicy: 'cache-and-network' },
+    query: { errorPolicy: 'all' },
+    // A refused mutation rejects, so no caller can mistake a refusal for success: under 'all' it
+    // resolved with the error beside `data` and any caller that only awaited it moved on. A
+    // call site that really uses partial data from a failed mutation sets 'all' itself.
+    mutate: { errorPolicy: 'none' },
+  } satisfies BaseApolloClient.DefaultOptions.Input
+}
+
 export function makeClient(request?: Request, options?: ClientOptions) {
   const uri = options?.apiUrl ?? 'http://localhost:3000/graphql'
 
@@ -861,13 +884,6 @@ export function makeClient(request?: Request, options?: ClientOptions) {
     cache: createCache(), // Create a fresh cache for each client to avoid SSR cache pollution
     ssrMode: globalThis.window === undefined,
     assumeImmutableResults: true, // This can help with fragment handling
-    defaultOptions: {
-      watchQuery: { fetchPolicy: 'cache-and-network' },
-      query: { errorPolicy: 'all' },
-      // A refused mutation rejects, so no caller can mistake a refusal for success: under 'all' it
-      // resolved with the error beside `data` and any caller that only awaited it moved on. A
-      // call site that really uses partial data from a failed mutation sets 'all' itself.
-      mutate: { errorPolicy: 'none' },
-    },
+    defaultOptions: apolloDefaultOptions(),
   })
 }

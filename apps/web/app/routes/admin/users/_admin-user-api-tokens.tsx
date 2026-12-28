@@ -1,14 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@apollo/client/react'
-import {
-  AdminApiTokens,
-  AdminRevokeApiToken,
-  ApiTokenStatus,
-  type AdminApiTokensQuery,
-  type AdminApiTokensQueryVariables,
-  type AdminRevokeApiTokenMutation,
-  type AdminRevokeApiTokenMutationVariables,
-} from '@nestled-template/shared/sdk'
+import { AdminApiTokens, AdminRevokeApiToken, ApiTokenStatus } from '@nestled-template/shared/sdk'
 import { TokenStatusBadge } from '../../settings/_mcp-shared'
 
 function formatDate(value?: string | null): string {
@@ -25,14 +17,11 @@ export function AdminUserApiTokens({ userId }: Readonly<{ userId: string }>) {
     data,
     loading,
     error: loadError,
-  } = useQuery<AdminApiTokensQuery, AdminApiTokensQueryVariables>(AdminApiTokens, {
+  } = useQuery(AdminApiTokens, {
     variables: { userId },
     fetchPolicy: 'network-only',
   })
-  const [revoke, { loading: revoking }] = useMutation<
-    AdminRevokeApiTokenMutation,
-    AdminRevokeApiTokenMutationVariables
-  >(AdminRevokeApiToken, { errorPolicy: 'none' })
+  const [revoke, { loading: revoking }] = useMutation(AdminRevokeApiToken, { errorPolicy: 'none' })
 
   const tokens = data?.adminApiTokens ?? []
 

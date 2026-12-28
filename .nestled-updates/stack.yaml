@@ -11,7 +11,7 @@
 schemaVersion: 1
 packages:
   # Every direct dependency of the template, pinned to exactly this version in its package.json files.
-  "@apollo/client": 4.1.8
+  "@apollo/client": 4.2.12
   "@apollo/client-integration-react-router": 0.14.0-alpha.0
   "@apollo/server": 5.5.1
   "@as-integrations/express5": 1.1.2

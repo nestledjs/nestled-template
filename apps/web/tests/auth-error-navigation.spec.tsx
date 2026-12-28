@@ -9,6 +9,7 @@ import {
 import { ApolloProvider } from '@apollo/client/react'
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router'
 import {
+  apolloDefaultOptions,
   APOLLO_ACCESS_FORBIDDEN_EVENT,
   APOLLO_ORGANIZATION_REQUIRED_EVENT,
 } from '@nestled-template/shared/apollo'
@@ -39,7 +40,11 @@ function organizationsClient() {
         observer.complete()
       }),
   )
-  return new ApolloClient({ link, cache: new InMemoryCache() })
+  return new ApolloClient({
+    link,
+    cache: new InMemoryCache(),
+    defaultOptions: apolloDefaultOptions(),
+  })
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   InMemoryCache,
   Observable,
   ServerError,
+  type TypedDocumentNode,
 } from '@apollo/client'
 import { ApolloProvider, useMutation, useQuery } from '@apollo/client/react'
 import {
@@ -18,6 +19,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   API_UNAUTHENTICATED_CODE,
+  apolloDefaultOptions,
   APOLLO_SESSION_SUSPECT_EVENT,
   SESSION_REVALIDATE_COOLDOWN_MS,
 } from '@nestled-template/shared/apollo'
@@ -367,14 +369,17 @@ describe('root ErrorBoundary with a route 401', () => {
 })
 
 describe('SessionRevalidator: queries refused by a transient 401 are retried once the server confirms the session', () => {
-  const ITEMS = gql`
+  const ITEMS: TypedDocumentNode<{ items: { id: string }[] }, Record<string, never>> = gql`
     query Items {
       items {
         id
       }
     }
   `
-  const ADMIN_ITEMS = gql`
+  const ADMIN_ITEMS: TypedDocumentNode<
+    { adminItems: { id: string }[] },
+    Record<string, never>
+  > = gql`
     query AdminItems {
       adminItems {
         id
@@ -437,23 +442,27 @@ describe('SessionRevalidator: queries refused by a transient 401 are retried onc
           return () => clearTimeout(timer)
         }),
     )
-    const client = new ApolloClient({ cache: new InMemoryCache(), link })
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link,
+      defaultOptions: apolloDefaultOptions(),
+    })
     return { client, requests: (name: string) => requests[name] ?? 0 }
   }
 
   function Items() {
-    const { data, error } = useQuery<{ items: { id: string }[] }>(ITEMS)
+    const { data, error } = useQuery(ITEMS)
     if (data) return <p>items: {data.items.length}</p>
     return <p>{error ? 'items failed' : 'items loading'}</p>
   }
 
   function AdminItems() {
-    const { data, error } = useQuery<{ adminItems: { id: string }[] }>(ADMIN_ITEMS)
+    const { data, error } = useQuery(ADMIN_ITEMS)
     if (data) return <p>admin items: {data.adminItems.length}</p>
     return <p>{error ? 'admin items failed' : 'admin items loading'}</p>
   }
 
-  const OTHERS = gql`
+  const OTHERS: TypedDocumentNode<{ others: { id: string }[] }, Record<string, never>> = gql`
     query Others {
       others {
         id
@@ -462,7 +471,7 @@ describe('SessionRevalidator: queries refused by a transient 401 are retried onc
   `
 
   function Others() {
-    const { data, error } = useQuery<{ others: { id: string }[] }>(OTHERS)
+    const { data, error } = useQuery(OTHERS)
     if (data) return <p>others: {data.others.length}</p>
     return <p>{error ? 'others failed' : 'others loading'}</p>
   }

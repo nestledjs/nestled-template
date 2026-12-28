@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client'
 import { ApolloProvider } from '@apollo/client/react'
+import { apolloDefaultOptions } from '@nestled-template/shared/apollo'
 import { useSwitchActiveOrganization } from './switch-active-organization'
 
 function renderSwitch(refuse: boolean) {
@@ -29,12 +30,15 @@ function renderSwitch(refuse: boolean) {
       }),
   )
   // A client that defaults mutations to 'all' (as `makeClient` did before 2026.11.9, and as some
-  // apps still do): the hook's own 'none' must still make a refusal throw.
+  // apps still do): the hook's own 'none' must still make a refusal throw. This app declares
+  // 'none' to Apollo's types (`DeclareDefaultOptions`), so the constructor refuses 'all'; the
+  // default is set on the client afterwards, as an app that declares nothing would set it.
   const client = new ApolloClient({
     link,
     cache: new InMemoryCache(),
-    defaultOptions: { mutate: { errorPolicy: 'all' } },
+    defaultOptions: apolloDefaultOptions(),
   })
+  Object.assign(client.defaultOptions, { mutate: { errorPolicy: 'all' } })
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <ApolloProvider client={client}>{children}</ApolloProvider>
   )

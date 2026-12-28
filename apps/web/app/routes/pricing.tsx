@@ -2,11 +2,7 @@ import React from 'react'
 import { Link } from 'react-router'
 import { CheckIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { useMutation, useQuery } from '@apollo/client/react'
-import {
-  AvailablePlans,
-  CreateCheckoutSession,
-  type AvailablePlansQuery,
-} from '@nestled-template/shared/sdk'
+import { AvailablePlans, CreateCheckoutSession } from '@nestled-template/shared/sdk'
 import { useSubscription, useGlobalCtx } from '@nestled-template/web'
 
 type PricingFeature = {
@@ -17,7 +13,7 @@ type PricingFeature = {
 export default function PricingPage() {
   const { user } = useGlobalCtx()
   const { plan: currentPlan } = useSubscription()
-  const { data, loading } = useQuery<AvailablePlansQuery>(AvailablePlans)
+  const { data, loading } = useQuery(AvailablePlans)
   // Throw on a GraphQL error so the catch below sees it (also the client default; kept explicit).
   const [createCheckoutSession, { loading: checkoutLoading }] = useMutation(CreateCheckoutSession, {
     errorPolicy: 'none',

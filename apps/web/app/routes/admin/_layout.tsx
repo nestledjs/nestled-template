@@ -15,10 +15,7 @@ import {
 } from '@heroicons/react/24/outline'
 import { useGlobalCtx } from '@nestled-template/web'
 import { cn } from '@nestled-template/shared/utils'
-import {
-  MyPlatformPermissions,
-  type MyPlatformPermissionsQuery,
-} from '@nestled-template/shared/sdk'
+import { MyPlatformPermissions } from '@nestled-template/shared/sdk'
 import { useQuery } from '@apollo/client/react'
 
 interface NavItem {
@@ -38,10 +35,9 @@ interface NavSection {
 export default function AdminLayout() {
   const location = useLocation()
   const { user } = useGlobalCtx()
-  const { data: permissionData, loading: permissionsLoading } =
-    useQuery<MyPlatformPermissionsQuery>(MyPlatformPermissions, {
-      skip: !user || user.isSuperAdmin,
-    })
+  const { data: permissionData, loading: permissionsLoading } = useQuery(MyPlatformPermissions, {
+    skip: !user || user.isSuperAdmin,
+  })
   const platformPermissions = permissionData?.myPlatformPermissions ?? []
 
   // Show loading if no user data yet

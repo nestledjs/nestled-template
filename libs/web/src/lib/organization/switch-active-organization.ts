@@ -4,11 +4,7 @@ import {
   activeOrganizationSession,
   storeActiveOrganizationId,
 } from '@nestled-template/shared/apollo'
-import {
-  SwitchActiveOrganization,
-  type SwitchActiveOrganizationMutation,
-  type SwitchActiveOrganizationMutationVariables,
-} from '@nestled-template/shared/sdk'
+import { SwitchActiveOrganization } from '@nestled-template/shared/sdk'
 
 export interface SwitchActiveOrganizationOptions {
   /**
@@ -62,10 +58,10 @@ export function isOrganizationSwitchSuperseded(
  */
 export function useSwitchActiveOrganization(): ActiveOrganizationSwitch {
   const client = useApolloClient()
-  const [switchOrganization] = useMutation<
-    SwitchActiveOrganizationMutation,
-    SwitchActiveOrganizationMutationVariables
-  >(SwitchActiveOrganization, { errorPolicy: 'none', fetchPolicy: 'no-cache' })
+  const [switchOrganization] = useMutation(SwitchActiveOrganization, {
+    errorPolicy: 'none',
+    fetchPolicy: 'no-cache',
+  })
 
   const mountedRef = useRef(true)
   useEffect(() => {

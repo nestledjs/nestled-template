@@ -1,5 +1,5 @@
 import { useQuery } from '@apollo/client/react'
-import { AdminAnalytics, type AdminAnalyticsQuery } from '@nestled-template/shared/sdk'
+import { AdminAnalytics } from '@nestled-template/shared/sdk'
 import {
   ChartBarIcon,
   ClockIcon,
@@ -69,7 +69,7 @@ function TableLoadingState({ message }: { readonly message: string }) {
 }
 
 export default function AdminAnalyticsPage() {
-  const { data, loading, error, refetch } = useQuery<AdminAnalyticsQuery>(AdminAnalytics, {
+  const { data, loading, error, refetch } = useQuery(AdminAnalytics, {
     fetchPolicy: 'cache-and-network',
   })
 
