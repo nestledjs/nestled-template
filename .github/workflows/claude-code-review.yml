@@ -162,8 +162,9 @@ jobs:
           # Reuse one comment across pushes rather than adding a new one each time.
           use_sticky_comment: true
 
-      # Pass when the reviewer could not run because of a usage limit or a service outage; fail on
-      # anything else (bad token, billing, unknown errors). Only fixed category names are printed:
+      # Pass when the reviewer could not run because of a usage limit, a service outage or a network
+      # failure reaching the API; fail on anything else (bad token, billing, a missing or unreadable
+      # execution output, unknown errors). Only fixed category names are printed:
       # never model output, tool calls or raw errors.
       - name: Diagnose review failure
         if: steps.token.outputs.present == 'true' && steps.claude-review.outcome == 'failure'
@@ -194,7 +195,12 @@ jobs:
               'authentication': ['oauth', 'unauthorized', 'authentication', 'invalid api key', 'token expired', 'login'],
               'billing': ['credit balance', 'billing', 'payment'],
               'model unavailable': ['model not found', 'not_found_error', 'model is not available'],
-              'network': ['connection', 'network', 'econn', 'fetch failed', 'timed out'],
+              # Specific transport errors only, so a failure that merely mentions a connection is
+              # not mistaken for one.
+              'network': ['econnreset', 'econnrefused', 'etimedout', 'enotfound', 'eai_again',
+                          'socket hang up', 'fetch failed', 'network error', 'connection error',
+                          'api_connection_error', 'request timed out'],
+              'service unavailable': ['overloaded_error', 'service unavailable', 'internal server error'],
           }
           # The SDK may put the cause on an assistant error message rather than the result.
           # Emit only fixed, documented codes: never print model content, tools or raw errors.
@@ -215,7 +221,7 @@ jobs:
           print('Error results:', len(results))
           print('Native assistant error codes:', ', '.join(codes) if codes else 'none')
           # The reviewer never ran: say so, and pass. Anything else is a real failure.
-          skippable = {'usage limit', 'service unavailable'}
+          skippable = {'usage limit', 'service unavailable', 'network'}
           if matches and set(matches) <= skippable:
               print('::warning title=Claude review skipped::The reviewer could not run (' + ', '.join(matches) + '); no review was posted for this push.')
               raise SystemExit(0)

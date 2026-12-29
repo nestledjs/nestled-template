@@ -13,8 +13,11 @@ function toDateFromUnix(seconds: unknown): Date | undefined {
     : undefined
 }
 
-// The pinned Stripe types lag the runtime API, so a few fields (basil+) that moved location aren't
-// on the compile-time types. Rather than reach for `any`, read them off a structural record view.
+// A webhook payload has the shape of the WEBHOOK ENDPOINT's API version (set in the Stripe
+// dashboard), not the SDK's pinned `apiVersion`, so the typed `Stripe.*` objects can be wrong about
+// it. Fields that moved between API versions (basil moved the subscription period onto items and
+// the invoice's subscription under `parent`) are read here off a structural record view, accepting
+// both the old and the new location, so the endpoint version can be raised at any time.
 function toRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 }

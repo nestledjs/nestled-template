@@ -43,9 +43,16 @@ function check(files) {
 
 const stack = { react: '19.3.0', zod: '4.6.7' }
 const stackFile = '.nestled-updates/stack.yaml'
+const projectStackFile = '.nestled/stack.yaml'
 const log = '.nestled/upgrade-log.yaml'
 
 describe('check-stack in the template', () => {
+  it('fails when the stack file is missing', () => {
+    const result = check({ 'package.json': { private: true } })
+    assert.equal(result.status, 1)
+    assert.match(result.output, /\.nestled-updates\/stack\.yaml is missing/)
+  })
+
   it('passes when every package.json pins the stack versions', () => {
     const result = check({
       [stackFile]: stackYaml(stack),
@@ -144,6 +151,77 @@ describe('check-stack in a project cloned from the template', () => {
     const result = check({ [log]: 'upgrades: {}\n', 'package.json': { private: true } })
     assert.equal(result.status, 0, result.output)
     assert.match(result.output, /Nothing to check/)
+  })
+
+  it('checks against .nestled/stack.yaml, the copy apply writes', () => {
+    const files = {
+      [log]: 'upgrades: {}\n',
+      [projectStackFile]: stackYaml(stack),
+      'package.json': { private: true, dependencies: { react: '19.3.0', 'left-pad': '^1.3.0' } },
+    }
+    const ok = check(files)
+    assert.equal(ok.status, 0, ok.output)
+    assert.match(ok.output, /from \.nestled\/stack\.yaml/)
+
+    const drift = check({
+      ...files,
+      'apps/web/package.json': { private: true, dependencies: { react: '^19.0.0' } },
+    })
+    assert.equal(drift.status, 1)
+    assert.match(drift.output, /apps\/web\/package\.json: dependencies\.react is "\^19\.0\.0"/)
+  })
+
+  it('prefers .nestled-updates/stack.yaml over .nestled/stack.yaml', () => {
+    const result = check({
+      [log]: 'upgrades: {}\n',
+      [stackFile]: stackYaml(stack),
+      [projectStackFile]: stackYaml({ react: '18.0.0' }),
+      'package.json': { private: true, dependencies: { react: '19.3.0' } },
+    })
+    assert.equal(result.status, 0, result.output)
+  })
+
+  it('treats a project with only .nestled/stack.yaml as a project, not the template', () => {
+    const result = check({
+      [projectStackFile]: stackYaml(stack),
+      'package.json': { private: true, dependencies: { react: '19.3.0', 'left-pad': '^1.3.0' } },
+    })
+    assert.equal(result.status, 0, result.output)
+  })
+
+  it('honours an exception against .nestled/stack.yaml, and accepts paths ending in /**', () => {
+    const result = check({
+      [log]: [
+        'stackExceptions:',
+        '  react:',
+        '    version: 19.1.0',
+        '    paths: [apps/mobile/**]',
+        '    reason: Expo pins React 19.1.',
+      ].join('\n'),
+      [projectStackFile]: stackYaml(stack),
+      'package.json': { private: true, dependencies: { react: '19.3.0' } },
+      'apps/mobile/package.json': { private: true, dependencies: { react: '19.1.0' } },
+    })
+    assert.equal(result.status, 0, result.output)
+  })
+
+  it('rejects an exception with a non-string version or bad paths', () => {
+    const result = check({
+      [log]: [
+        'stackExceptions:',
+        '  react:',
+        '    version: 19',
+        '    reason: x',
+        '  zod:',
+        '    paths: ["  "]',
+        '    reason: y',
+      ].join('\n'),
+      [projectStackFile]: stackYaml(stack),
+      'package.json': { private: true },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.output, /stackExceptions\.react\.version must be a string/)
+    assert.match(result.output, /stackExceptions\.zod\.paths must be a list of folders/)
   })
 
   it('allows packages the stack does not list', () => {

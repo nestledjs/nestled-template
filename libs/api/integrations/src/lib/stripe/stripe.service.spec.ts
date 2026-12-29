@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestled-template/api/config'
-import { StripeService } from './stripe.service'
+import StripeLib from 'stripe'
+import { STRIPE_API_VERSION, StripeService } from './stripe.service'
 
 function createService(stripe: Record<string, unknown>, currency = 'usd', webhookSecret = 'whsec') {
   const service = new StripeService({
@@ -67,6 +68,19 @@ function createStripeMock() {
 }
 
 describe('StripeService', () => {
+  it('pins the API version the installed stripe SDK ships as its default', () => {
+    // stripe and apiVersion move together: the SDK's types describe its own default version only.
+    expect(STRIPE_API_VERSION).toBe(StripeLib.API_VERSION)
+
+    const service = new StripeService({
+      stripe: { secretKey: 'sk_test_123', currency: 'usd', webhookSecret: 'whsec' },
+    } as ConfigService)
+    service.onModuleInit()
+
+    // Constructing the client makes no request; this reads the version it will send.
+    expect(service.getClient().getApiField('version')).toBe(STRIPE_API_VERSION)
+  })
+
   it('requires configuration before exposing the raw client', () => {
     const service = new StripeService({
       stripe: { secretKey: '', currency: 'usd' },

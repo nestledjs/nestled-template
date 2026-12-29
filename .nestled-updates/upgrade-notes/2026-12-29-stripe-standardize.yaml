@@ -1,0 +1,177 @@
+id: 2026-12-29-stripe-standardize
+title: >-
+  Stripe: one SDK (stripe 22.6.2) and one explicitly pinned API version (2026-08-26.dahlia) across
+  every app, with webhook handlers that accept both payload shapes
+priority: normal
+area: billing
+type: deps
+delivery: code-patch
+applyAfter: [2026-12-27-nestled-stack-alignment]
+intent: >
+  Every app moves to the same Stripe SDK and the same Stripe API version. Do the package step first,
+  then the code step.
+
+  Package step. The stack moves `stripe` to exactly 22.6.2 (it was 22.0.2 in the template; apps
+  were on 22.0.2 to 22.2.0). The stack sync in `npx @nestledjs/upgrades apply` sets the version in
+  every package.json that declares `stripe`, unless the project has a `stackExceptions` entry for
+  it. Remove the project's `stripe` entry from `stackExceptions` in .nestled/upgrade-log.yaml (it
+  was recorded so the stack sync would not downgrade a newer SDK; 22.6.2 is newer than every app's
+  version, so the reason no longer holds). Keep any other exception.
+
+  Code step: pin the API version. stripe 22.6.2 ships `2026-08-26.dahlia` as its default API version
+  and types `apiVersion` as exactly that string. Pass it explicitly wherever the project constructs
+  a Stripe client (`new Stripe(key, { apiVersion: ... })`), and add it where it is missing: without
+  it the SDK sends its own default, which then changes silently with every SDK bump. The template
+  exports `STRIPE_API_VERSION = '2026-08-26.dahlia' as const` from
+  libs/api/integrations/src/lib/stripe/stripe.service.ts and passes it to the client, and
+  stripe.service.spec.ts checks it equals `Stripe.API_VERSION` of the installed SDK. A project with
+  several Stripe clients (workers, scripts, seeds) pins every one of them to the same constant.
+
+  Code step: check the project's own billing code. The project's pin decides which API changes
+  reach it. Stripe ships breaking API changes only in the first version of each release, so from
+  any 2024-10 acacia pin to 2026-08-26.dahlia the breaking changes are in 2025-03-31.basil,
+  2025-09-30.clover and 2026-03-25.dahlia. A project already pinned to a dahlia version only has the
+  SDK changes to check; a project on a 2024-10 pin, or with no pin on an older SDK, gets all of them.
+  Search the project for each one:
+
+    2025-03-31.basil
+      - `subscription.current_period_start/end` removed; read
+        `subscription.items.data[].current_period_start/end`.
+      - Invoice `subscription`, `subscription_details`, `subscription_proration_date` moved under
+        `invoice.parent.subscription_details`; invoice line `subscription`, `subscription_item`,
+        `proration`, `type` under `line.parent.subscription_item_details`; invoice item
+        `subscription` under `parent`.
+      - Invoice `paid`, `paid_out_of_band`, `payment_intent`, `charge`, `application_fee_amount`,
+        `transfer_data` removed (use `status === 'paid'`, `invoice.payments`, or
+        `confirmation_secret`); `invoice` removed from PaymentIntent and Charge; `amount_paid` now
+        includes out-of-band payments; credit note `refund` is `refunds[]`.
+      - `invoices.retrieveUpcoming` / `listUpcomingLines` (GET /v1/invoices/upcoming) removed; use
+        `invoices.createPreview` with `customer` plus `subscription`. The `invoice.upcoming` event
+        still exists, with the new invoice shape.
+      - Invoice line `price`, `plan`, `unit_amount` moved to `pricing.price_details.price` and
+        `pricing.unit_amount_decimal`; line `tax_rates`/`tax_amounts` are `taxes[]`; invoice
+        `total_tax_amounts` is `total_taxes`.
+      - Checkout in subscription mode creates the subscription only after payment; there is no
+        invoice until the session is `complete`. Provision from `checkout.session.completed`, not
+        from PaymentIntent events. Checkout `shipping_details` moved to
+        `collected_information.shipping_details`.
+      - `coupon` and `promotion_code` params removed from subscription and customer create/update;
+        use `discounts: [{ coupon }]` or `[{ promotion_code }]`. `subscription.discount` and
+        `invoice.discount` removed; read `discounts`.
+      - Legacy metered billing removed: usage records (`subscriptionItems.createUsageRecord`,
+        usage record summaries), `price.recurring.aggregate_usage`, `billing_thresholds`. Metered
+        prices need `recurring.meter` (Billing Meters).
+      - Partial capture and PaymentIntent cancel no longer create a Refund or a `charge.refunded`
+        event.
+      - Expanding `total_count` on list calls returns 400; paginate with `has_more`.
+    2025-09-30.clover
+      - New subscriptions default to `billing_mode.type: flexible`, which changes proration and
+        invoice amounts on mid-period changes. Existing subscriptions keep their mode. The template
+        does not set it and keeps Stripe's default; a project whose own code computes or asserts
+        proration amounts sets `billing_mode: { type: 'classic' }` on create (subscriptions and
+        Checkout `subscription_data`) or updates its expectations, and says which in its report.
+      - Discount `coupon` moved to `discount.source.coupon` (not auto-expanded, in events too);
+        promotion code `coupon` moved to `promotion.coupon`.
+      - Checkout `currency_conversion` removed (use `presentment_details`); subscription schedule
+        `phases[].iterations` removed.
+      - Stripe.js `redirectToCheckout` removed; redirect to `session.url` instead.
+    2026-03-25.dahlia
+      - Checkout `ui_mode` values renamed: `hosted` to `hosted_page`, `embedded` to
+        `embedded_page`, `custom` to `elements`; the old values are rejected. Omitting `ui_mode` is
+        unaffected. Stripe.js `initCheckout` is `initCheckoutElementsSdk` (React `CheckoutProvider`
+        is `CheckoutElementsProvider`).
+      - `subscription.cancellation_details.reason` gains `canceled_by_retention_policy` (test
+        mode); a switch over reasons needs a default branch.
+    SDK (stripe-node 18 to 22.6.2; apps on 22.x only have the last two)
+      - v22: `new Stripe()` is required (calling it as a function fails), no callbacks, request
+        options last, `Stripe.StripeContext` and `Stripe.errors.StripeError` are no longer types.
+        v21: decimal fields (`unit_amount_decimal`) are `Stripe.Decimal`, not string; Node 18+.
+        v19: `parseThinEvent` is `parseEventNotification`.
+      - 22.6.0 throws when a v2 discriminated-union param has no string discriminator (v2 APIs
+        only); 22.6.2 rejects an empty webhook secret in `webhooks.constructEvent`, so an unset
+        secret now throws instead of failing verification later.
+
+  What the template had to change. The template already read the subscription period from the
+  item and the invoice's subscription from `parent` in its webhook handlers. Its billing sync
+  (libs/api/custom/src/lib/plugins/billing/sync.service.ts, `syncSubscriptionFromStripe`) still read
+  the removed top-level `current_period_end` through a cast, which on a basil-or-later pin produced
+  `new Date(NaN)` and made every subscription sync fail in Prisma. It now reads
+  `items.data[0].current_period_end`, leaves the stored period end alone when there is none, and
+  converts every timestamp through a guard that never builds an Invalid Date. Nothing else the
+  template uses (Checkout in subscription mode without `ui_mode`, the customer portal session,
+  products, prices, customers, PaymentIntents, invoice list/retrieve) is affected.
+
+  Webhooks. The payload of a webhook event has the shape of the Stripe dashboard webhook endpoint's
+  own API version, not the SDK's `apiVersion`, so pinning the SDK does not change what the endpoint
+  sends. Report the endpoint's API version (the `api_version` of a received event shows it; the
+  Workbench shows it per endpoint); do not change it, and do not change anything in the dashboard.
+  Make every handler that reads a field one of the changes above moved tolerate both shapes, so the
+  endpoint can be switched to 2026-08-26.dahlia afterwards without dropping events: the template's
+  webhook.service.ts reads the subscription period from `items.data[0]` with the top-level field as
+  fallback, and resolves an invoice's subscription from `subscription`,
+  `parent.subscription_details.subscription`, and the first line's
+  `parent.subscription_item_details.subscription` or `subscription`, through a structural record
+  view rather than the typed objects (which describe the SDK's version). Add specs with both
+  payload shapes.
+
+  docs/template/stack.md gains a section "Stripe: the SDK and the API version move together" on
+  why the two are raised together and how.
+why: >
+  Apps were on three Stripe SDK versions and four API versions (one an old 2024-10 pin, some with
+  no pin at all), so the shared stack could not align `stripe` and every app needed a stack
+  exception. Each SDK's types describe its own default API version only; an app whose pin differs
+  from its SDK reads fields that are not there (the template's own sync hit this with
+  `current_period_end`). One SDK with its own API version pinned explicitly makes the stack align
+  `stripe` like any other package, and makes the next bump a reviewed, visible change.
+affectedPaths:
+  - libs/api/integrations/src/lib/stripe/stripe.service.ts
+  - libs/api/integrations/src/lib/stripe/stripe.service.spec.ts
+  - libs/api/custom/src/lib/plugins/billing/sync.service.ts
+  - libs/api/custom/src/lib/plugins/billing/sync.service.spec.ts
+  - libs/api/custom/src/lib/plugins/billing/webhook.service.ts
+  - docs/template/stack.md
+skipIf:
+  - >-
+    The project does not depend on `stripe` at all (no package.json declares it): record
+    not-applicable.
+verification:
+  - pnpm install --frozen-lockfile
+  - pnpm template:check-stack
+  - pnpm typecheck
+  - pnpm exec nx run-many -t lint -p integrations api-custom
+  - pnpm exec nx run-many -t test -p integrations api-custom --skip-nx-cache
+  - pnpm build:api
+agentHints:
+  - >
+    Leave the version bump to the stack sync (`npx @nestledjs/upgrades apply`, 0.5.0 or later),
+    after removing the `stripe` stack exception. By hand, set "stripe": "22.6.2" (exact) in every
+    package.json that declares it and run `pnpm install --no-frozen-lockfile`.
+  - >
+    Find every client and every field to check with
+    `grep -rnE "new Stripe\(|apiVersion|current_period_(start|end)|\.discount\b|coupon|promotion_code|retrieveUpcoming|listUpcomingLines|createUsageRecord|aggregate_usage|billing_thresholds|ui_mode|redirectToCheckout|initCheckout|payment_intent|\.paid\b|total_count|shipping_details|currency_conversion|iterations" apps libs scripts`
+    (adjust the roots to the project's layout). Code that reads an object the SDK just fetched gets
+    the pinned shape and can use the new field only; code that reads a webhook payload reads both.
+  - >
+    Do not cast to silence type errors after the bump (`as any`, `as unknown as`, an intersection
+    type re-adding a removed field): a type error on a removed field is the breaking change, and the
+    cast hides a runtime `undefined`. Read the new field, or for webhook payloads the structural
+    both-shapes read the template uses.
+  - >
+    Test-mode verification, only where the project already has Stripe TEST-mode keys
+    (`sk_test_...` and a test webhook secret) available locally: with the Stripe CLI forwarding
+    events (`stripe listen --forward-to <api>/webhooks/stripe`), run checkout with a test card
+    (4242 4242 4242 4242), confirm the payment and the `checkout.session.completed`,
+    `customer.subscription.created` and `invoice.paid` webhooks are processed and the local
+    subscription row has a period end, open the customer portal, cancel, and confirm the
+    `customer.subscription.updated` (cancel at period end) is processed. Note the `api_version` of
+    the events received. Without test keys, say in the report that the test-mode run was not done;
+    unit tests are then the only verification.
+  - >
+    Never use, read, print or change live keys (`sk_live_`, `rk_live_`) or `.env` files, and never
+    change anything in the Stripe dashboard, including the webhook endpoint's API version. Report
+    the endpoint version instead; switching it to 2026-08-26.dahlia is a later, separate step once
+    the handlers accept both shapes.
+  - >
+    package.json and the lockfile change, so a merge can redeploy every service that watches them.
+    A project with a long-running worker confirms it is idle before merging and says in its report
+    which services the merge restarts.
