@@ -44,8 +44,9 @@ repository secrets, so they are skipped the same way.
 
 ## When it fails
 
-- **Usage limit or service outage.** If the token's subscription has hit its usage limit, or the
-  service is unavailable, the job passes with a "Claude review skipped" warning and no review is
+- **Usage limit, service outage or network failure.** If the token's subscription has hit its
+  usage limit, the service is unavailable or overloaded, or the API could not be reached (a
+  connection reset, refused or timed out, a DNS failure), the job passes with a "Claude review skipped" warning and no review is
   posted for that push. The next push (or the `claude-review` label) tries again.
 - **Anything else** (an expired or revoked token, a billing problem, an unexpected error) fails the
   job, so it gets noticed. The log names the category only; it never prints model output or raw

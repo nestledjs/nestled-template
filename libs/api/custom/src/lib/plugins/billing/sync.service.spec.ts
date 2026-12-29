@@ -137,13 +137,13 @@ describe('SyncService', () => {
       id: 'sub-1',
       customer: { id: 'cus-1' },
       status: 'trialing',
-      current_period_end: 1_800_000_000,
       trial_start: 1_700_000_000,
       trial_end: 1_710_000_000,
       cancel_at: null,
       canceled_at: null,
       cancel_at_period_end: false,
-      items: { data: [{ price: { id: 'price-1' } }] },
+      // Since 2025-03-31.basil the period lives on the item, not the subscription.
+      items: { data: [{ price: { id: 'price-1' }, current_period_end: 1_800_000_000 }] },
     } as any)
     prisma.subscription.findFirst.mockResolvedValue({ id: 'db-sub-1' })
 
@@ -158,9 +158,33 @@ describe('SyncService', () => {
         stripeCurrentPeriodEnd: new Date(1_800_000_000 * 1000),
         trialStart: new Date(1_700_000_000 * 1000),
         trialEnd: new Date(1_710_000_000 * 1000),
+        cancelAt: null,
+        canceledAt: null,
         cancelAtPeriodEnd: false,
       }),
     })
+  })
+
+  it('leaves the stored period end alone when the item carries none (never an Invalid Date)', async () => {
+    stripe.getSubscription.mockResolvedValue({
+      id: 'sub-1',
+      customer: 'cus-1',
+      status: 'active',
+      trial_start: null,
+      trial_end: null,
+      cancel_at: 1_900_000_000,
+      canceled_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ price: { id: 'price-1' } }] },
+    } as any)
+    prisma.subscription.findFirst.mockResolvedValue({ id: 'db-sub-1' })
+
+    await service.syncSubscriptionFromStripe('sub-1')
+
+    const { data } = prisma.subscription.update.mock.calls[0][0]
+    expect(data.stripeCurrentPeriodEnd).toBeUndefined()
+    expect(data.trialStart).toBeNull()
+    expect(data.cancelAt).toEqual(new Date(1_900_000_000 * 1000))
   })
 
   it('skips subscription updates when no local customer subscription exists', async () => {
@@ -168,7 +192,6 @@ describe('SyncService', () => {
       id: 'sub-1',
       customer: 'cus-1',
       status: 'active',
-      current_period_end: 1_800_000_000,
       items: { data: [] },
     } as any)
     prisma.subscription.findFirst.mockResolvedValue(null)

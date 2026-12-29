@@ -383,8 +383,8 @@ importers:
         specifier: 2.0.0
         version: 2.0.0
       stripe:
-        specifier: 22.0.2
-        version: 22.0.2(@types/node@24.13.3)
+        specifier: 22.6.2
+        version: 22.6.2(@types/node@24.13.3)
       tailwind-merge:
         specifier: 3.6.0
         version: 3.6.0
@@ -12839,8 +12839,8 @@ packages:
     resolution: {integrity: sha512-6fPc+R4ihwqP6N/aIv2f1gMH8lOVtWQHoqC4yK6oSDVVocumAsfCqjkXnqiYMhmMwS/mEHLp7Vehlt3ql6lEig==}
     engines: {node: '>=8'}
 
-  stripe@22.0.2:
-    resolution: {integrity: sha512-2/BLrQ3oB1zlNfeL/LfHFjTGx6EQn0j+ztrrTJHuDjV5VVIpk92oSDaxyKLUr3pG3dnee2LZqhFUv2Bf0G1/3g==}
+  stripe@22.6.2:
+    resolution: {integrity: sha512-PwRE2scocvXqDKPiskMa5vRJEAEkq46W69XyUYmAwrNSLr675lQnfqLwnsndAWizwgihOWw/irLmoFRo3ez7ew==}
     engines: {node: '>=18'}
     peerDependencies:
       '@types/node': '>=18'
@@ -28554,7 +28554,7 @@ snapshots:
 
   strip-json-comments@3.1.1: {}
 
-  stripe@22.0.2(@types/node@24.13.3):
+  stripe@22.6.2(@types/node@24.13.3):
     optionalDependencies:
       '@types/node': 24.13.3
 

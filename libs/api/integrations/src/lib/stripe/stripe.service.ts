@@ -4,6 +4,14 @@ import StripeLib from 'stripe'
 import type { Stripe } from 'stripe/cjs/stripe.core'
 
 /**
+ * The Stripe API version every request uses. It is pinned explicitly and is always the default API
+ * version of the installed `stripe` SDK: the SDK's types describe that version only, so a different
+ * pin would make the types lie about the objects Stripe returns. Raise it together with `stripe` in
+ * package.json and .nestled-updates/stack.yaml (see docs/template/stack.md, "Stripe").
+ */
+export const STRIPE_API_VERSION = '2026-08-26.dahlia' as const
+
+/**
  * Stripe Integration Service
  *
  * Provides a NestJS-injectable service for interacting with Stripe API.
@@ -46,7 +54,7 @@ export class StripeService implements OnModuleInit {
     this.logger.log(`Initializing Stripe client in ${isTestMode ? 'TEST' : 'LIVE'} mode`)
 
     this.stripe = new StripeLib(secretKey, {
-      apiVersion: '2026-03-25.dahlia',
+      apiVersion: STRIPE_API_VERSION,
       typescript: true,
       maxNetworkRetries: 3,
       timeout: 30000,

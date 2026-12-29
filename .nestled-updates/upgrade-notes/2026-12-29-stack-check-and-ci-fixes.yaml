@@ -1,0 +1,124 @@
+id: 2026-12-29-stack-check-and-ci-fixes
+title: >-
+  check-stack reads the stack apply writes (.nestled/stack.yaml) and is Sonar- and type-clean; the
+  Windows job always tests on develop pushes; Claude review skips quietly on network failures
+priority: normal
+area: infra
+type: correctness
+delivery: code-patch
+applyAfter:
+  - 2026-12-27-nestled-stack-alignment
+  - 2026-12-27-ci-trim-billed-minutes
+  - 2026-12-27-claude-pr-review-workflow
+
+intent: >
+  Four small fixes to files earlier notes added. Take the template's copies of
+  scripts/check-stack.ts and scripts/check-stack.spec.mjs, and make the two workflow changes below.
+  A project that customised any of these files adapts the change into its own copy rather than
+  overwriting it, and keeps every job name and check name as it is (branch protection may require
+  them).
+
+  1. scripts/check-stack.ts reads the stack from `.nestled-updates/stack.yaml` when that file exists,
+  and otherwise from `.nestled/stack.yaml`. Only the template has `.nestled-updates/stack.yaml`, so
+  in a cloned project the check used to pass having checked nothing. `.nestled/stack.yaml` is the
+  release's stack, in the same format, which `npx @nestledjs/upgrades apply` writes into the project
+  during apply; the project does not create or edit it by hand. With neither file a cloned project
+  passes with a one-line notice ("No .nestled/stack.yaml here yet ... Nothing to check") until the
+  next apply writes it; the template still fails without its stack. A project whose stack comes from
+  `.nestled/stack.yaml` is always checked as a project, never as the template: only the packages it
+  declares are checked, packages of its own are allowed, and `stackExceptions` in
+  `.nestled/upgrade-log.yaml` (package -> {version, paths?, reason}, see docs/template/stack.md) hold
+  covered entries to the exception's version, so a recorded exception does not fail CI. An exception
+  path may now end in `/**` or `/` (both mean the folder). The success line names the stack file it
+  read.
+
+  2. The same file is refactored without changing what it checks: SonarCloud's S8786 (a trailing
+  slash regex with super-linear backtracking, replaced by a plain loop) and S3776 (main's cognitive
+  complexity of 68, split into one function per check) are cleared, and it typechecks under strict
+  settings, including noPropertyAccessFromIndexSignature and exactOptionalPropertyTypes. Several
+  projects hit a TypeScript narrowing error on `entry.version` under their root `scripts`
+  typecheck; the YAML fields are now read into locals, which narrow under every setting. The spec
+  gains cases for `.nestled/stack.yaml`, the file preference, exceptions against it and invalid
+  exceptions.
+
+  3. .github/workflows/ci.yml, job `windows-process-cleanup` (Windows process cleanup): the
+  `dorny/paths-filter` step runs on pull requests only (`if: github.event_name == 'pull_request'`).
+  The "Nothing the Windows tests read changed" step runs only when
+  `github.event_name == 'pull_request' && steps.changes.outputs.windows != 'true'`, and the pnpm,
+  Node, install and test steps run when
+  `github.event_name != 'pull_request' || steps.changes.outputs.windows == 'true'`. On a push the
+  filter compared against the commit before the push and could skip the tests a merge needed; a
+  push to develop now always runs them. On pull requests nothing changes. The comment on the
+  `template:check-stack` step now names both stack files.
+
+  4. .github/workflows/claude-code-review.yml, step "Diagnose review failure": a network failure
+  reaching the API passes the job with the "Claude review skipped" warning, as a usage limit and a
+  service outage already do. The `network` category matches specific transport errors only
+  (`econnreset`, `econnrefused`, `etimedout`, `enotfound`, `eai_again`, `socket hang up`,
+  `fetch failed`, `network error`, `connection error`, `api_connection_error`,
+  `request timed out`) instead of the broad `connection`, `network`, `econn` and `timed out`; a
+  `service unavailable` text category (`overloaded_error`, `service unavailable`,
+  `internal server error`) joins the native `server_error` code; and the skippable set becomes
+  `{'usage limit', 'service unavailable', 'network'}`. Everything else still fails the job: a
+  missing or unreadable execution output, an unclassified failure, and any mix that includes
+  authentication, billing, model unavailable or invalid request. docs/claude-code-review.md's
+  "When it fails" section says so.
+
+  docs/template/stack.md describes the new lookup; it is the template's copy, and a project that
+  keeps it can take it as is.
+
+why: >
+  The last fleet rollout showed check-stack passing in every cloned project without checking
+  anything, because the only stack file it knew is template-only; SonarCloud flagging the same two
+  issues in check-stack.ts in every project; a TypeScript narrowing error in it under some
+  projects' scripts typecheck; the Windows cleanup tests being skipped on develop pushes that
+  needed them; and Claude review runs failing a pull request's checks when the API was briefly
+  unreachable, which reads as a finding about the pull request when it is not.
+
+affectedPaths:
+  - scripts/check-stack.ts
+  - scripts/check-stack.spec.mjs
+  - .github/workflows/ci.yml
+  - .github/workflows/claude-code-review.yml
+  - docs/claude-code-review.md
+  - docs/template/stack.md
+
+skipIf:
+  - >
+    The project has no scripts/check-stack.ts (it has not taken 2026-12-27-nestled-stack-alignment
+    yet): take that note first; this one then applies on top. Parts 3 and 4 still apply on their
+    own.
+
+verification:
+  - node --test scripts/check-stack.spec.mjs
+  - pnpm template:check-stack
+  - pnpm typecheck
+  - pnpm exec prettier --check scripts/check-stack.ts scripts/check-stack.spec.mjs .github/workflows/ci.yml .github/workflows/claude-code-review.yml docs/claude-code-review.md docs/template/stack.md
+  - actionlint .github/workflows/ci.yml .github/workflows/claude-code-review.yml
+
+agentHints:
+  - >
+    check-stack depends on `.nestled/stack.yaml`, which @nestledjs/upgrades writes during apply. If
+    it is not there yet, `pnpm template:check-stack` printing the "Nothing to check" notice and
+    passing is the expected result, not a failure: do not create, copy or hand-edit
+    `.nestled/stack.yaml`, and do not copy the template's `.nestled-updates/stack.yaml` into the
+    project (that file wins when present, so a stale copy would be checked instead of the
+    release's stack). If a project already carries an old `.nestled-updates/stack.yaml` from its
+    clone, remove it so the check reads `.nestled/stack.yaml`.
+  - >
+    Once `.nestled/stack.yaml` exists the check may start failing on real drift. Let the stack sync
+    in `npx @nestledjs/upgrades apply` align the versions; where the project must keep another
+    version, record a `stackExceptions` entry with a reason in `.nestled/upgrade-log.yaml` rather
+    than editing the check.
+  - >
+    If the project had already patched check-stack.ts locally (for example its own fix for the
+    `entry.version` narrowing error), the template's file supersedes that patch; keep any other
+    deliberate local change by adapting it into the new structure.
+  - >
+    In ci.yml change only the step conditions of `windows-process-cleanup` (and the step comment);
+    keep the job id, its `name:`, its filter list and the `ci-ok` needs as they are. A project
+    whose Windows job has no paths filter (it already tests on every push) needs no change there.
+  - >
+    The Claude review action validates its workflow file against the default branch's copy, so the
+    pull request that changes claude-code-review.yml gets no review and the job goes green in
+    seconds. The change takes effect once merged.

@@ -4,13 +4,9 @@ import { StripeService } from '@nestled-template/api/integrations'
 import { SubscriptionStatus } from '@nestled-template/api/prisma'
 import type { Stripe } from 'stripe/cjs/stripe.core'
 
-type StripeSubscriptionWithPeriods = Stripe.Subscription & {
-  current_period_end: number
-  trial_start?: number | null
-  trial_end?: number | null
-  cancel_at?: number | null
-  canceled_at?: number | null
-  cancel_at_period_end: boolean
+/** Unix seconds to Date, or null when Stripe sent no value (never an Invalid Date, which Prisma rejects). */
+function toDateOrNull(seconds: number | null | undefined): Date | null {
+  return typeof seconds === 'number' && Number.isFinite(seconds) ? new Date(seconds * 1000) : null
 }
 
 function errorMessage(error: unknown): string {
@@ -281,15 +277,10 @@ export class SyncService {
 
       const status = statusMap[stripeSubscription.status] || SubscriptionStatus.INCOMPLETE
 
-      // Extract properties to avoid type confusion
-      const {
-        current_period_end: currentPeriodEnd,
-        trial_start: trialStart,
-        trial_end: trialEnd,
-        cancel_at: cancelAt,
-        canceled_at: canceledAt,
-        cancel_at_period_end: cancelAtPeriodEnd,
-      } = stripeSubscription as StripeSubscriptionWithPeriods
+      // Since API version 2025-03-31.basil the billing period lives on each subscription item
+      // (`items.data[].current_period_end`), not on the subscription. The SDK pins the API version,
+      // so the object fetched here always has the item-level shape.
+      const currentPeriodEnd = toDateOrNull(stripeSubscription.items.data[0]?.current_period_end)
 
       // Update subscription
       await this.prisma.subscription.update({
@@ -298,12 +289,13 @@ export class SyncService {
           stripeSubscriptionId: stripeSubscription.id,
           stripePriceId: stripeSubscription.items.data[0]?.price.id,
           status,
-          stripeCurrentPeriodEnd: new Date(currentPeriodEnd * 1000),
-          trialStart: trialStart ? new Date(trialStart * 1000) : null,
-          trialEnd: trialEnd ? new Date(trialEnd * 1000) : null,
-          cancelAt: cancelAt ? new Date(cancelAt * 1000) : null,
-          canceledAt: canceledAt ? new Date(canceledAt * 1000) : null,
-          cancelAtPeriodEnd: cancelAtPeriodEnd,
+          // Leave the stored period end alone rather than overwrite it with null when absent.
+          stripeCurrentPeriodEnd: currentPeriodEnd ?? undefined,
+          trialStart: toDateOrNull(stripeSubscription.trial_start),
+          trialEnd: toDateOrNull(stripeSubscription.trial_end),
+          cancelAt: toDateOrNull(stripeSubscription.cancel_at),
+          canceledAt: toDateOrNull(stripeSubscription.canceled_at),
+          cancelAtPeriodEnd: stripeSubscription.cancel_at_period_end,
         },
       })
 

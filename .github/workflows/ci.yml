@@ -143,7 +143,8 @@ jobs:
 
       - run: pnpm template:validate-upgrade-notes
 
-      # Every package.json pins the versions in .nestled-updates/stack.yaml (docs/template/stack.md).
+      # Every package.json pins the stack versions (docs/template/stack.md): .nestled-updates/stack.yaml
+      # in the template, .nestled/stack.yaml in a project cloned from it.
       - run: pnpm template:check-stack
 
       - run: pnpm run nestled-doctor
@@ -525,10 +526,13 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      # On a pull request this lists the pull request's files through the API; on a develop push
-      # it compares against the commit before the push.
+      # Pull requests only: the filter lists the pull request's files through the API, and the tests
+      # are skipped when none of them is a file the tests read. On a develop push the filter would
+      # compare against the commit before the push, which can skip tests a merge needs, so a push
+      # always runs them. The job and its check name stay the same either way.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: changes
+        if: github.event_name == 'pull_request'
         with:
           filters: |
             windows:
@@ -545,27 +549,27 @@ jobs:
               - .npmrc
 
       - name: Nothing the Windows tests read changed
-        if: steps.changes.outputs.windows != 'true'
+        if: github.event_name == 'pull_request' && steps.changes.outputs.windows != 'true'
         shell: bash
         run: echo "No file the Windows process cleanup tests read changed; skipping them."
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        if: steps.changes.outputs.windows == 'true'
+        if: github.event_name != 'pull_request' || steps.changes.outputs.windows == 'true'
         name: Install pnpm
         with:
           run_install: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.changes.outputs.windows == 'true'
+        if: github.event_name != 'pull_request' || steps.changes.outputs.windows == 'true'
         with:
           node-version: 24.23.0
           cache: 'pnpm'
 
-      - if: steps.changes.outputs.windows == 'true'
+      - if: github.event_name != 'pull_request' || steps.changes.outputs.windows == 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Test API process cleanup on Windows
-        if: steps.changes.outputs.windows == 'true'
+        if: github.event_name != 'pull_request' || steps.changes.outputs.windows == 'true'
         run: pnpm exec vitest run --config apps/api-e2e/vitest.support.config.mts src/support/api-process
 
   # One status for the whole run, for branch rules and for nrwl/nx-set-shas, which bases a develop

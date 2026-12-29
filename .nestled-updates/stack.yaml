@@ -206,7 +206,7 @@ packages:
   social-links: 1.15.1
   speakeasy: 2.0.0
   storybook: 10.6.7
-  stripe: 22.0.2
+  stripe: 22.6.2
   tailwind-merge: 3.6.0
   tailwindcss: 4.3.5
   ts-jest: 29.4.9
