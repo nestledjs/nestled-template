@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-28
+generatedAt: 2026-12-29
 channels:
-  canary: 2026.12.26
+  canary: 2026.12.27
   stable: 2026.12.24
 releases:
   - id: 2026.08.0
@@ -5626,6 +5626,324 @@ releases:
       speakeasy: 2.0.0
       storybook: 10.6.7
       stripe: 22.0.2
+      supertest: 7.1.4
+      tailwind-merge: 3.6.0
+      tailwindcss: 4.3.5
+      testcontainers: 11.10.0
+      ts-jest: 29.4.9
+      ts-loader: 9.6.2
+      ts-node: 10.9.2
+      tsconfig-paths: 4.2.0
+      tsconfig-paths-webpack-plugin: 4.2.0
+      tslib: 2.9.1
+      tsx: 4.23.16
+      twilio: 6.1.0
+      typescript: 6.0.3
+      typescript-eslint: 8.72.2
+      uuid: 14.0.3
+      vite: 8.3.7
+      vite-plugin-dts: 4.5.4
+      vite-tsconfig-paths: 5.1.4
+      vitest: 4.1.12
+      webpack: 5.112.2
+      webpack-cli: 7.3.1
+      webpack-dev-server: 5.2.7
+      webpack-node-externals: 3.0.0
+      ws: 8.23.1
+      yaml: 2.9.1
+      zod: 4.6.7
+  - id: 2026.12.27
+    date: 2026-12-29
+    title: Stripe 22.6.2 with pinned API version; stack check and CI fixes
+    templateCommit: a8e5041
+    notes:
+      - id: 2026-12-29-stack-check-and-ci-fixes
+        title: check-stack reads the stack apply writes (.nestled/stack.yaml) and is Sonar- and type-clean; the Windows job always tests on develop pushes; Claude review skips quietly on network failures
+        delivery: code-patch
+        intent: "Four small fixes to files earlier notes added. Take the template's copies of scripts/check-stack.ts and scripts/check-stack.spec.mjs, and make the two workflow changes below. A project that customised any of these files adapts the change into its own copy rather than overwriting it, and keeps every job name and check name as it is (branch protection may require them). 1. scripts/check-stack.ts reads the stack from `.nestled-updates/stack.yaml` when that file exists, and otherwise from `.nestled/stack.yaml`. Only the template has `.nestled-updates/stack.yaml`, so in a cloned project the check used to pass having checked nothing. `.nestled/stack.yaml` is the release's stack, in the same format, which `npx @nestledjs/upgrades apply` writes into the project during apply; the project does not create or edit it by hand. With neither file a cloned project passes with a one-line notice (\"No .nestled/stack.yaml here yet ... Nothing to check\") until the next apply writes it; the template still fails without its stack. A project whose stack comes from `.nestled/stack.yaml` is always checked as a project, never as the template: only the packages it declares are checked, packages of its own are allowed, and `stackExceptions` in `.nestled/upgrade-log.yaml` (package -> {version, paths?, reason}, see docs/template/stack.md) hold covered entries to the exception's version, so a recorded exception does not fail CI. An exception path may now end in `/**` or `/` (both mean the folder). The success line names the stack file it read. 2. The same file is refactored without changing what it checks: SonarCloud's S8786 (a trailing slash regex with super-linear backtracking, replaced by a plain loop) and S3776 (main's cognitive complexity of 68, split into one function per check) are cleared, and it typechecks under strict settings, including noPropertyAccessFromIndexSignature and exactOptionalPropertyTypes. Several projects hit a TypeScript narrowing error on `entry.version` under their root `scripts` typecheck; the YAML fields are now read into locals, which narrow under every setting. The spec gains cases for `.nestled/stack.yaml`, the file preference, exceptions against it and invalid exceptions. 3. .github/workflows/ci.yml, job `windows-process-cleanup` (Windows process cleanup): the `dorny/paths-filter` step runs on pull requests only (`if: github.event_name == 'pull_request'`). The \"Nothing the Windows tests read changed\" step runs only when `github.event_name == 'pull_request' && steps.changes.outputs.windows != 'true'`, and the pnpm, Node, install and test steps run when `github.event_name != 'pull_request' || steps.changes.outputs.windows == 'true'`. On a push the filter compared against the commit before the push and could skip the tests a merge needed; a push to develop now always runs them. On pull requests nothing changes. The comment on the `template:check-stack` step now names both stack files. 4. .github/workflows/claude-code-review.yml, step \"Diagnose review failure\": a network failure reaching the API passes the job with the \"Claude review skipped\" warning, as a usage limit and a service outage already do. The `network` category matches specific transport errors only (`econnreset`, `econnrefused`, `etimedout`, `enotfound`, `eai_again`, `socket hang up`, `fetch failed`, `network error`, `connection error`, `api_connection_error`, `request timed out`) instead of the broad `connection`, `network`, `econn` and `timed out`; a `service unavailable` text category (`overloaded_error`, `service unavailable`, `internal server error`) joins the native `server_error` code; and the skippable set becomes `{'usage limit', 'service unavailable', 'network'}`. Everything else still fails the job: a missing or unreadable execution output, an unclassified failure, and any mix that includes authentication, billing, model unavailable or invalid request. docs/claude-code-review.md's \"When it fails\" section says so. docs/template/stack.md describes the new lookup; it is the template's copy, and a project that keeps it can take it as is."
+        area: infra
+        affectedPaths:
+          - scripts/check-stack.ts
+          - scripts/check-stack.spec.mjs
+          - .github/workflows/ci.yml
+          - .github/workflows/claude-code-review.yml
+          - docs/claude-code-review.md
+          - docs/template/stack.md
+        verification:
+          - node --test scripts/check-stack.spec.mjs
+          - "pnpm template:check-stack"
+          - pnpm typecheck
+          - pnpm exec prettier --check scripts/check-stack.ts scripts/check-stack.spec.mjs .github/workflows/ci.yml .github/workflows/claude-code-review.yml docs/claude-code-review.md docs/template/stack.md
+          - actionlint .github/workflows/ci.yml .github/workflows/claude-code-review.yml
+        skipIf:
+          - "The project has no scripts/check-stack.ts (it has not taken 2026-12-27-nestled-stack-alignment yet): take that note first; this one then applies on top. Parts 3 and 4 still apply on their own."
+        agentHints:
+          - "check-stack depends on `.nestled/stack.yaml`, which @nestledjs/upgrades writes during apply. If it is not there yet, `pnpm template:check-stack` printing the \"Nothing to check\" notice and passing is the expected result, not a failure: do not create, copy or hand-edit `.nestled/stack.yaml`, and do not copy the template's `.nestled-updates/stack.yaml` into the project (that file wins when present, so a stale copy would be checked instead of the release's stack). If a project already carries an old `.nestled-updates/stack.yaml` from its clone, remove it so the check reads `.nestled/stack.yaml`."
+          - Once `.nestled/stack.yaml` exists the check may start failing on real drift. Let the stack sync in `npx @nestledjs/upgrades apply` align the versions; where the project must keep another version, record a `stackExceptions` entry with a reason in `.nestled/upgrade-log.yaml` rather than editing the check.
+          - If the project had already patched check-stack.ts locally (for example its own fix for the `entry.version` narrowing error), the template's file supersedes that patch; keep any other deliberate local change by adapting it into the new structure.
+          - "In ci.yml change only the step conditions of `windows-process-cleanup` (and the step comment); keep the job id, its `name:`, its filter list and the `ci-ok` needs as they are. A project whose Windows job has no paths filter (it already tests on every push) needs no change there."
+          - The Claude review action validates its workflow file against the default branch's copy, so the pull request that changes claude-code-review.yml gets no review and the job goes green in seconds. The change takes effect once merged.
+        applyAfter:
+          - 2026-12-27-nestled-stack-alignment
+          - 2026-12-27-ci-trim-billed-minutes
+          - 2026-12-27-claude-pr-review-workflow
+        patch: patches/2026-12-29-stack-check-and-ci-fixes.diff
+      - id: 2026-12-29-stripe-standardize
+        title: "Stripe: one SDK (stripe 22.6.2) and one explicitly pinned API version (2026-08-26.dahlia) across every app, with webhook handlers that accept both payload shapes"
+        delivery: code-patch
+        intent: "Every app moves to the same Stripe SDK and the same Stripe API version. Do the package step first, then the code step. Package step. The stack moves `stripe` to exactly 22.6.2 (it was 22.0.2 in the template; apps were on 22.0.2 to 22.2.0). The stack sync in `npx @nestledjs/upgrades apply` sets the version in every package.json that declares `stripe`, unless the project has a `stackExceptions` entry for it. Remove the project's `stripe` entry from `stackExceptions` in .nestled/upgrade-log.yaml (it was recorded so the stack sync would not downgrade a newer SDK; 22.6.2 is newer than every app's version, so the reason no longer holds). Keep any other exception. Code step: pin the API version. stripe 22.6.2 ships `2026-08-26.dahlia` as its default API version and types `apiVersion` as exactly that string. Pass it explicitly wherever the project constructs a Stripe client (`new Stripe(key, { apiVersion: ... })`), and add it where it is missing: without it the SDK sends its own default, which then changes silently with every SDK bump. The template exports `STRIPE_API_VERSION = '2026-08-26.dahlia' as const` from libs/api/integrations/src/lib/stripe/stripe.service.ts and passes it to the client, and stripe.service.spec.ts checks it equals `Stripe.API_VERSION` of the installed SDK. A project with several Stripe clients (workers, scripts, seeds) pins every one of them to the same constant. Code step: check the project's own billing code. The project's pin decides which API changes reach it. Stripe ships breaking API changes only in the first version of each release, so from any 2024-10 acacia pin to 2026-08-26.dahlia the breaking changes are in 2025-03-31.basil, 2025-09-30.clover and 2026-03-25.dahlia. A project already pinned to a dahlia version only has the SDK changes to check; a project on a 2024-10 pin, or with no pin on an older SDK, gets all of them. Search the project for each one: 2025-03-31.basil - `subscription.current_period_start/end` removed; read `subscription.items.data[].current_period_start/end`. - Invoice `subscription`, `subscription_details`, `subscription_proration_date` moved under `invoice.parent.subscription_details`; invoice line `subscription`, `subscription_item`, `proration`, `type` under `line.parent.subscription_item_details`; invoice item `subscription` under `parent`. - Invoice `paid`, `paid_out_of_band`, `payment_intent`, `charge`, `application_fee_amount`, `transfer_data` removed (use `status === 'paid'`, `invoice.payments`, or `confirmation_secret`); `invoice` removed from PaymentIntent and Charge; `amount_paid` now includes out-of-band payments; credit note `refund` is `refunds[]`. - `invoices.retrieveUpcoming` / `listUpcomingLines` (GET /v1/invoices/upcoming) removed; use `invoices.createPreview` with `customer` plus `subscription`. The `invoice.upcoming` event still exists, with the new invoice shape. - Invoice line `price`, `plan`, `unit_amount` moved to `pricing.price_details.price` and `pricing.unit_amount_decimal`; line `tax_rates`/`tax_amounts` are `taxes[]`; invoice `total_tax_amounts` is `total_taxes`. - Checkout in subscription mode creates the subscription only after payment; there is no invoice until the session is `complete`. Provision from `checkout.session.completed`, not from PaymentIntent events. Checkout `shipping_details` moved to `collected_information.shipping_details`. - `coupon` and `promotion_code` params removed from subscription and customer create/update; use `discounts: [{ coupon }]` or `[{ promotion_code }]`. `subscription.discount` and `invoice.discount` removed; read `discounts`. - Legacy metered billing removed: usage records (`subscriptionItems.createUsageRecord`, usage record summaries), `price.recurring.aggregate_usage`, `billing_thresholds`. Metered prices need `recurring.meter` (Billing Meters). - Partial capture and PaymentIntent cancel no longer create a Refund or a `charge.refunded` event. - Expanding `total_count` on list calls returns 400; paginate with `has_more`. 2025-09-30.clover - New subscriptions default to `billing_mode.type: flexible`, which changes proration and invoice amounts on mid-period changes. Existing subscriptions keep their mode. The template does not set it and keeps Stripe's default; a project whose own code computes or asserts proration amounts sets `billing_mode: { type: 'classic' }` on create (subscriptions and Checkout `subscription_data`) or updates its expectations, and says which in its report. - Discount `coupon` moved to `discount.source.coupon` (not auto-expanded, in events too); promotion code `coupon` moved to `promotion.coupon`. - Checkout `currency_conversion` removed (use `presentment_details`); subscription schedule `phases[].iterations` removed. - Stripe.js `redirectToCheckout` removed; redirect to `session.url` instead. 2026-03-25.dahlia - Checkout `ui_mode` values renamed: `hosted` to `hosted_page`, `embedded` to `embedded_page`, `custom` to `elements`; the old values are rejected. Omitting `ui_mode` is unaffected. Stripe.js `initCheckout` is `initCheckoutElementsSdk` (React `CheckoutProvider` is `CheckoutElementsProvider`). - `subscription.cancellation_details.reason` gains `canceled_by_retention_policy` (test mode); a switch over reasons needs a default branch. SDK (stripe-node 18 to 22.6.2; apps on 22.x only have the last two) - v22: `new Stripe()` is required (calling it as a function fails), no callbacks, request options last, `Stripe.StripeContext` and `Stripe.errors.StripeError` are no longer types. v21: decimal fields (`unit_amount_decimal`) are `Stripe.Decimal`, not string; Node 18+. v19: `parseThinEvent` is `parseEventNotification`. - 22.6.0 throws when a v2 discriminated-union param has no string discriminator (v2 APIs only); 22.6.2 rejects an empty webhook secret in `webhooks.constructEvent`, so an unset secret now throws instead of failing verification later. What the template had to change. The template already read the subscription period from the item and the invoice's subscription from `parent` in its webhook handlers. Its billing sync (libs/api/custom/src/lib/plugins/billing/sync.service.ts, `syncSubscriptionFromStripe`) still read the removed top-level `current_period_end` through a cast, which on a basil-or-later pin produced `new Date(NaN)` and made every subscription sync fail in Prisma. It now reads `items.data[0].current_period_end`, leaves the stored period end alone when there is none, and converts every timestamp through a guard that never builds an Invalid Date. Nothing else the template uses (Checkout in subscription mode without `ui_mode`, the customer portal session, products, prices, customers, PaymentIntents, invoice list/retrieve) is affected. Webhooks. The payload of a webhook event has the shape of the Stripe dashboard webhook endpoint's own API version, not the SDK's `apiVersion`, so pinning the SDK does not change what the endpoint sends. Report the endpoint's API version (the `api_version` of a received event shows it; the Workbench shows it per endpoint); do not change it, and do not change anything in the dashboard. Make every handler that reads a field one of the changes above moved tolerate both shapes, so the endpoint can be switched to 2026-08-26.dahlia afterwards without dropping events: the template's webhook.service.ts reads the subscription period from `items.data[0]` with the top-level field as fallback, and resolves an invoice's subscription from `subscription`, `parent.subscription_details.subscription`, and the first line's `parent.subscription_item_details.subscription` or `subscription`, through a structural record view rather than the typed objects (which describe the SDK's version). Add specs with both payload shapes. docs/template/stack.md gains a section \"Stripe: the SDK and the API version move together\" on why the two are raised together and how."
+        area: billing
+        affectedPaths:
+          - libs/api/integrations/src/lib/stripe/stripe.service.ts
+          - libs/api/integrations/src/lib/stripe/stripe.service.spec.ts
+          - libs/api/custom/src/lib/plugins/billing/sync.service.ts
+          - libs/api/custom/src/lib/plugins/billing/sync.service.spec.ts
+          - libs/api/custom/src/lib/plugins/billing/webhook.service.ts
+          - docs/template/stack.md
+        verification:
+          - pnpm install --frozen-lockfile
+          - "pnpm template:check-stack"
+          - pnpm typecheck
+          - pnpm exec nx run-many -t lint -p integrations api-custom
+          - pnpm exec nx run-many -t test -p integrations api-custom --skip-nx-cache
+          - "pnpm build:api"
+        skipIf:
+          - "The project does not depend on `stripe` at all (no package.json declares it): record not-applicable."
+        agentHints:
+          - "Leave the version bump to the stack sync (`npx @nestledjs/upgrades apply`, 0.5.0 or later), after removing the `stripe` stack exception. By hand, set \"stripe\": \"22.6.2\" (exact) in every package.json that declares it and run `pnpm install --no-frozen-lockfile`."
+          - Find every client and every field to check with `grep -rnE "new Stripe\(|apiVersion|current_period_(start|end)|\.discount\b|coupon|promotion_code|retrieveUpcoming|listUpcomingLines|createUsageRecord|aggregate_usage|billing_thresholds|ui_mode|redirectToCheckout|initCheckout|payment_intent|\.paid\b|total_count|shipping_details|currency_conversion|iterations" apps libs scripts` (adjust the roots to the project's layout). Code that reads an object the SDK just fetched gets the pinned shape and can use the new field only; code that reads a webhook payload reads both.
+          - "Do not cast to silence type errors after the bump (`as any`, `as unknown as`, an intersection type re-adding a removed field): a type error on a removed field is the breaking change, and the cast hides a runtime `undefined`. Read the new field, or for webhook payloads the structural both-shapes read the template uses."
+          - "Test-mode verification, only where the project already has Stripe TEST-mode keys (`sk_test_...` and a test webhook secret) available locally: with the Stripe CLI forwarding events (`stripe listen --forward-to <api>/webhooks/stripe`), run checkout with a test card (4242 4242 4242 4242), confirm the payment and the `checkout.session.completed`, `customer.subscription.created` and `invoice.paid` webhooks are processed and the local subscription row has a period end, open the customer portal, cancel, and confirm the `customer.subscription.updated` (cancel at period end) is processed. Note the `api_version` of the events received. Without test keys, say in the report that the test-mode run was not done; unit tests are then the only verification."
+          - Never use, read, print or change live keys (`sk_live_`, `rk_live_`) or `.env` files, and never change anything in the Stripe dashboard, including the webhook endpoint's API version. Report the endpoint version instead; switching it to 2026-08-26.dahlia is a later, separate step once the handlers accept both shapes.
+          - package.json and the lockfile change, so a merge can redeploy every service that watches them. A project with a long-running worker confirms it is idle before merging and says in its report which services the merge restarts.
+        applyAfter:
+          - 2026-12-27-nestled-stack-alignment
+        patch: patches/2026-12-29-stripe-standardize.diff
+    stack:
+      "@apollo/client": 4.2.12
+      "@apollo/client-integration-react-router": 0.14.0-alpha.0
+      "@apollo/server": 5.5.1
+      "@as-integrations/express5": 1.1.2
+      "@aws-sdk/client-s3": 3.1156.0
+      "@aws-sdk/s3-request-presigner": 3.1156.0
+      "@babel/core": 7.29.21
+      "@babel/preset-react": 7.29.7
+      "@chromatic-com/storybook": 5.6.0
+      "@cloudinary/react": 1.14.4
+      "@cloudinary/url-gen": 1.22.0
+      "@dnd-kit/core": 6.3.1
+      "@dnd-kit/sortable": 10.0.0
+      "@dnd-kit/utilities": 3.2.2
+      "@eslint/js": 10.0.1
+      "@faker-js/faker": 10.6.0
+      "@forge42/seo-tools": 1.4.5
+      "@google-cloud/storage": 7.22.0
+      "@graphql-codegen/cli": 6.3.1
+      "@graphql-codegen/client-preset": 5.3.0
+      "@graphql-codegen/introspection": 5.0.2
+      "@graphql-codegen/typed-document-node": 6.1.8
+      "@graphql-codegen/typescript": 5.0.10
+      "@graphql-codegen/typescript-document-nodes": 5.0.10
+      "@graphql-codegen/typescript-operations": 5.1.0
+      "@graphql-codegen/typescript-react-apollo": 4.4.2
+      "@graphql-typed-document-node/core": 3.2.0
+      "@headlessui/react": 2.2.10
+      "@heroicons/react": 2.2.0
+      "@mdx-js/react": 3.1.1
+      "@mdx-js/rollup": 3.1.1
+      "@mdxeditor/editor": 3.51.0
+      "@modelcontextprotocol/client": 2.4.0
+      "@modelcontextprotocol/server": 2.4.0
+      "@nest-lab/throttler-storage-redis": 1.2.0
+      "@nestjs/apollo": 14.3.0
+      "@nestjs/axios": 12.0.3
+      "@nestjs/common": 12.7.6
+      "@nestjs/config": 12.1.2
+      "@nestjs/core": 12.7.6
+      "@nestjs/graphql": 14.3.0
+      "@nestjs/jwt": 12.0.6
+      "@nestjs/passport": 12.0.3
+      "@nestjs/platform-express": 12.7.6
+      "@nestjs/schedule": 12.0.5
+      "@nestjs/schematics": 12.1.0
+      "@nestjs/swagger": 12.2.0
+      "@nestjs/testing": 12.7.6
+      "@nestjs/throttler": 6.8.0
+      "@nestledjs/access-control": 0.0.4
+      "@nestledjs/data-browser": 1.0.33
+      "@nestledjs/doctor": 0.8.0
+      "@nestledjs/forms": 0.11.0
+      "@nestledjs/forms-core": 0.11.0
+      "@nestledjs/generators": 4.1.0
+      "@nestledjs/mcp": 0.7.0
+      "@nestledjs/shared-components": 1.0.21
+      "@nx/devkit": 24.1.1
+      "@nx/eslint": 24.1.1
+      "@nx/eslint-plugin": 24.1.1
+      "@nx/jest": 24.1.1
+      "@nx/js": 24.1.1
+      "@nx/nest": 24.1.1
+      "@nx/node": 24.1.1
+      "@nx/react": 24.1.1
+      "@nx/rollup": 24.1.1
+      "@nx/storybook": 24.1.1
+      "@nx/vite": 24.1.1
+      "@nx/vitest": 24.1.1
+      "@nx/web": 24.1.1
+      "@nx/webpack": 24.1.1
+      "@nx/workspace": 24.1.1
+      "@octokit/oauth-app": 8.0.4
+      "@playwright/test": 1.64.1
+      "@prisma/adapter-pg": 7.10.1
+      "@prisma/client": 7.10.1
+      "@prisma/internals": 7.10.1
+      "@radix-ui/react-slot": 1.3.3
+      "@react-router/dev": 7.18.7
+      "@react-router/express": 7.18.7
+      "@react-router/node": 7.18.7
+      "@react-router/serve": 7.18.7
+      "@rollup/plugin-url": 8.0.2
+      "@sendgrid/mail": 8.1.6
+      "@sindresorhus/slugify": 2.2.1
+      "@storybook/addon-a11y": 10.6.7
+      "@storybook/addon-docs": 10.6.7
+      "@storybook/addon-vitest": 10.6.7
+      "@storybook/react-vite": 10.6.7
+      "@stripe/stripe-js": 9.14.0
+      "@svgr/rollup": 8.1.0
+      "@swc-node/register": 1.11.1
+      "@swc/cli": 0.8.2
+      "@swc/core": 1.15.8
+      "@swc/helpers": 0.5.18
+      "@tailwindcss/postcss": 4.3.5
+      "@tailwindcss/typography": 0.5.20
+      "@tailwindcss/vite": 4.3.5
+      "@tanstack/react-table": 8.21.3
+      "@testcontainers/postgresql": 11.10.0
+      "@testing-library/dom": 10.4.0
+      "@testing-library/jest-dom": 6.9.1
+      "@testing-library/react": 16.1.0
+      "@testing-library/user-event": 14.6.5
+      "@types/apollo-upload-client": 19.0.0
+      "@types/cookie-parser": 1.4.10
+      "@types/express": 5.0.6
+      "@types/google-map-react": 2.1.10
+      "@types/graphql-fields": 1.3.9
+      "@types/jest": 30.0.0
+      "@types/js-cookie": 3.0.6
+      "@types/js-yaml": 4.0.9
+      "@types/mdx": 2.0.14
+      "@types/node": 24.13.3
+      "@types/nodemailer": 8.0.1
+      "@types/passport-jwt": 4.0.1
+      "@types/pg": 8.20.0
+      "@types/pluralize": 0.0.33
+      "@types/qrcode": 1.5.6
+      "@types/react": 19.3.4
+      "@types/react-dom": 19.3.0
+      "@types/speakeasy": 2.0.10
+      "@types/supertest": 6.0.3
+      "@types/ws": 8.18.2
+      "@userback/widget": 0.3.12
+      "@vitejs/plugin-react": 6.3.0
+      "@vitest/browser": 4.1.12
+      "@vitest/browser-playwright": 4.1.12
+      "@vitest/coverage-v8": 4.1.12
+      "@vitest/ui": 4.1.12
+      apollo-upload-client: 19.0.0
+      autoprefixer: 10.4.21
+      axios: 1.23.0
+      bcryptjs: 3.0.3
+      class-transformer: 0.5.1
+      class-validator: 0.14.4
+      class-variance-authority: 0.7.1
+      cloudinary: 2.10.1
+      clsx: 2.1.1
+      compression: 1.8.2
+      cookie-parser: 1.4.7
+      core-js: 3.50.0
+      dataloader: 2.2.3
+      dayjs: 1.11.23
+      decimal.js: 10.6.0
+      disposable-email-domains: 1.0.62
+      dotenv: 17.4.2
+      embla-carousel-react: 8.6.0
+      eslint: 10.14.0
+      eslint-config-prettier: 10.1.8
+      eslint-plugin-import-x: 4.20.4
+      eslint-plugin-jsx-a11y: 6.10.2
+      eslint-plugin-react: 7.37.5
+      eslint-plugin-react-hooks: 7.1.1
+      eslint-plugin-storybook: 10.6.3
+      exceljs: 4.4.0
+      express: 5.3.0
+      google-auth-library: 10.9.1
+      google-map-react: 2.2.5
+      graphql: 16.14.2
+      graphql-fields: 2.0.3
+      graphql-query-complexity: 1.1.0
+      graphql-redis-subscriptions: 2.7.0
+      graphql-scalars: 2.0.1
+      graphql-subscriptions: 3.0.0
+      graphql-tag: 2.12.7
+      graphql-type-json: 0.3.2
+      graphql-upload-minimal: 1.6.4
+      graphql-ws: 6.4.3
+      handlebars: 4.7.10
+      happy-dom: 21.0.4
+      helmet: 8.3.0
+      i18next-browser-languagedetector: 8.2.1
+      imagekit: 6.0.0
+      ioredis: 5.11.1
+      isbot: 5.1.28
+      jest: 30.5.2
+      jest-environment-node: 30.5.2
+      jest-util: 30.0.5
+      jiti: 2.6.1
+      joi: 18.3.2
+      jotai: 2.20.2
+      js-cookie: 3.0.8
+      js-yaml: 4.3.2
+      jsdom: 29.0.2
+      json5: 2.2.3
+      jsonc-eslint-parser: 2.4.0
+      jszip: 3.10.1
+      maplibre-gl: 6.23.1
+      morgan: 1.12.1
+      nodemailer: 10.2.1
+      nx: 24.1.1
+      passport-jwt: 4.0.1
+      pg: 8.16.0
+      playwright: 1.64.1
+      pluralize: 8.0.0
+      postcss: 8.5.34
+      prettier: 3.9.6
+      prisma: 7.10.1
+      prisma-graphql-type-decimal: 4.0.2
+      qrcode: 1.5.4
+      react: 19.3.0
+      react-a11y-footnotes: 0.8.0
+      react-dom: 19.3.0
+      react-hot-toast: 2.6.0
+      react-icons: 5.7.0
+      react-loading-skeleton: 3.5.0
+      react-markdown: 10.1.0
+      react-phone-number-input: 3.4.18
+      react-router: 7.18.7
+      recharts: 3.10.1
+      reflect-metadata: 0.2.2
+      rehype-katex: 7.0.1
+      rehype-raw: 7.0.0
+      remark-frontmatter: 5.0.0
+      remark-gfm: 4.0.1
+      remark-math: 6.0.0
+      remark-mdx-frontmatter: 6.0.0
+      rollup: 4.68.2
+      rxjs: 7.8.2
+      social-links: 1.15.1
+      speakeasy: 2.0.0
+      storybook: 10.6.7
+      stripe: 22.6.2
       supertest: 7.1.4
       tailwind-merge: 3.6.0
       tailwindcss: 4.3.5

@@ -1,0 +1,201 @@
+diff --git a/libs/api/custom/src/lib/plugins/billing/sync.service.spec.ts b/libs/api/custom/src/lib/plugins/billing/sync.service.spec.ts
+index 4adf008..b023a83 100644
+--- a/libs/api/custom/src/lib/plugins/billing/sync.service.spec.ts
++++ b/libs/api/custom/src/lib/plugins/billing/sync.service.spec.ts
+@@ -137,13 +137,13 @@ describe('SyncService', () => {
+       id: 'sub-1',
+       customer: { id: 'cus-1' },
+       status: 'trialing',
+-      current_period_end: 1_800_000_000,
+       trial_start: 1_700_000_000,
+       trial_end: 1_710_000_000,
+       cancel_at: null,
+       canceled_at: null,
+       cancel_at_period_end: false,
+-      items: { data: [{ price: { id: 'price-1' } }] },
++      // Since 2025-03-31.basil the period lives on the item, not the subscription.
++      items: { data: [{ price: { id: 'price-1' }, current_period_end: 1_800_000_000 }] },
+     } as any)
+     prisma.subscription.findFirst.mockResolvedValue({ id: 'db-sub-1' })
+ 
+@@ -158,17 +158,40 @@ describe('SyncService', () => {
+         stripeCurrentPeriodEnd: new Date(1_800_000_000 * 1000),
+         trialStart: new Date(1_700_000_000 * 1000),
+         trialEnd: new Date(1_710_000_000 * 1000),
++        cancelAt: null,
++        canceledAt: null,
+         cancelAtPeriodEnd: false,
+       }),
+     })
+   })
+ 
++  it('leaves the stored period end alone when the item carries none (never an Invalid Date)', async () => {
++    stripe.getSubscription.mockResolvedValue({
++      id: 'sub-1',
++      customer: 'cus-1',
++      status: 'active',
++      trial_start: null,
++      trial_end: null,
++      cancel_at: 1_900_000_000,
++      canceled_at: null,
++      cancel_at_period_end: false,
++      items: { data: [{ price: { id: 'price-1' } }] },
++    } as any)
++    prisma.subscription.findFirst.mockResolvedValue({ id: 'db-sub-1' })
++
++    await service.syncSubscriptionFromStripe('sub-1')
++
++    const { data } = prisma.subscription.update.mock.calls[0][0]
++    expect(data.stripeCurrentPeriodEnd).toBeUndefined()
++    expect(data.trialStart).toBeNull()
++    expect(data.cancelAt).toEqual(new Date(1_900_000_000 * 1000))
++  })
++
+   it('skips subscription updates when no local customer subscription exists', async () => {
+     stripe.getSubscription.mockResolvedValue({
+       id: 'sub-1',
+       customer: 'cus-1',
+       status: 'active',
+-      current_period_end: 1_800_000_000,
+       items: { data: [] },
+     } as any)
+     prisma.subscription.findFirst.mockResolvedValue(null)
+diff --git a/libs/api/custom/src/lib/plugins/billing/sync.service.ts b/libs/api/custom/src/lib/plugins/billing/sync.service.ts
+index fdc0ce1..485d69d 100644
+--- a/libs/api/custom/src/lib/plugins/billing/sync.service.ts
++++ b/libs/api/custom/src/lib/plugins/billing/sync.service.ts
+@@ -4,13 +4,9 @@ import { StripeService } from '@nestled-template/api/integrations'
+ import { SubscriptionStatus } from '@nestled-template/api/prisma'
+ import type { Stripe } from 'stripe/cjs/stripe.core'
+ 
+-type StripeSubscriptionWithPeriods = Stripe.Subscription & {
+-  current_period_end: number
+-  trial_start?: number | null
+-  trial_end?: number | null
+-  cancel_at?: number | null
+-  canceled_at?: number | null
+-  cancel_at_period_end: boolean
++/** Unix seconds to Date, or null when Stripe sent no value (never an Invalid Date, which Prisma rejects). */
++function toDateOrNull(seconds: number | null | undefined): Date | null {
++  return typeof seconds === 'number' && Number.isFinite(seconds) ? new Date(seconds * 1000) : null
+ }
+ 
+ function errorMessage(error: unknown): string {
+@@ -281,15 +277,10 @@ export class SyncService {
+ 
+       const status = statusMap[stripeSubscription.status] || SubscriptionStatus.INCOMPLETE
+ 
+-      // Extract properties to avoid type confusion
+-      const {
+-        current_period_end: currentPeriodEnd,
+-        trial_start: trialStart,
+-        trial_end: trialEnd,
+-        cancel_at: cancelAt,
+-        canceled_at: canceledAt,
+-        cancel_at_period_end: cancelAtPeriodEnd,
+-      } = stripeSubscription as StripeSubscriptionWithPeriods
++      // Since API version 2025-03-31.basil the billing period lives on each subscription item
++      // (`items.data[].current_period_end`), not on the subscription. The SDK pins the API version,
++      // so the object fetched here always has the item-level shape.
++      const currentPeriodEnd = toDateOrNull(stripeSubscription.items.data[0]?.current_period_end)
+ 
+       // Update subscription
+       await this.prisma.subscription.update({
+@@ -298,12 +289,13 @@ export class SyncService {
+           stripeSubscriptionId: stripeSubscription.id,
+           stripePriceId: stripeSubscription.items.data[0]?.price.id,
+           status,
+-          stripeCurrentPeriodEnd: new Date(currentPeriodEnd * 1000),
+-          trialStart: trialStart ? new Date(trialStart * 1000) : null,
+-          trialEnd: trialEnd ? new Date(trialEnd * 1000) : null,
+-          cancelAt: cancelAt ? new Date(cancelAt * 1000) : null,
+-          canceledAt: canceledAt ? new Date(canceledAt * 1000) : null,
+-          cancelAtPeriodEnd: cancelAtPeriodEnd,
++          // Leave the stored period end alone rather than overwrite it with null when absent.
++          stripeCurrentPeriodEnd: currentPeriodEnd ?? undefined,
++          trialStart: toDateOrNull(stripeSubscription.trial_start),
++          trialEnd: toDateOrNull(stripeSubscription.trial_end),
++          cancelAt: toDateOrNull(stripeSubscription.cancel_at),
++          canceledAt: toDateOrNull(stripeSubscription.canceled_at),
++          cancelAtPeriodEnd: stripeSubscription.cancel_at_period_end,
+         },
+       })
+ 
+diff --git a/libs/api/custom/src/lib/plugins/billing/webhook.service.ts b/libs/api/custom/src/lib/plugins/billing/webhook.service.ts
+index 028b037..800e955 100644
+--- a/libs/api/custom/src/lib/plugins/billing/webhook.service.ts
++++ b/libs/api/custom/src/lib/plugins/billing/webhook.service.ts
+@@ -13,8 +13,11 @@ function toDateFromUnix(seconds: unknown): Date | undefined {
+     : undefined
+ }
+ 
+-// The pinned Stripe types lag the runtime API, so a few fields (basil+) that moved location aren't
+-// on the compile-time types. Rather than reach for `any`, read them off a structural record view.
++// A webhook payload has the shape of the WEBHOOK ENDPOINT's API version (set in the Stripe
++// dashboard), not the SDK's pinned `apiVersion`, so the typed `Stripe.*` objects can be wrong about
++// it. Fields that moved between API versions (basil moved the subscription period onto items and
++// the invoice's subscription under `parent`) are read here off a structural record view, accepting
++// both the old and the new location, so the endpoint version can be raised at any time.
+ function toRecord(value: unknown): Record<string, unknown> {
+   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+ }
+diff --git a/libs/api/integrations/src/lib/stripe/stripe.service.spec.ts b/libs/api/integrations/src/lib/stripe/stripe.service.spec.ts
+index 8a9414c..feeee12 100644
+--- a/libs/api/integrations/src/lib/stripe/stripe.service.spec.ts
++++ b/libs/api/integrations/src/lib/stripe/stripe.service.spec.ts
+@@ -1,5 +1,6 @@
+ import { ConfigService } from '@nestled-template/api/config'
+-import { StripeService } from './stripe.service'
++import StripeLib from 'stripe'
++import { STRIPE_API_VERSION, StripeService } from './stripe.service'
+ 
+ function createService(stripe: Record<string, unknown>, currency = 'usd', webhookSecret = 'whsec') {
+   const service = new StripeService({
+@@ -67,6 +68,19 @@ function createStripeMock() {
+ }
+ 
+ describe('StripeService', () => {
++  it('pins the API version the installed stripe SDK ships as its default', () => {
++    // stripe and apiVersion move together: the SDK's types describe its own default version only.
++    expect(STRIPE_API_VERSION).toBe(StripeLib.API_VERSION)
++
++    const service = new StripeService({
++      stripe: { secretKey: 'sk_test_123', currency: 'usd', webhookSecret: 'whsec' },
++    } as ConfigService)
++    service.onModuleInit()
++
++    // Constructing the client makes no request; this reads the version it will send.
++    expect(service.getClient().getApiField('version')).toBe(STRIPE_API_VERSION)
++  })
++
+   it('requires configuration before exposing the raw client', () => {
+     const service = new StripeService({
+       stripe: { secretKey: '', currency: 'usd' },
+diff --git a/libs/api/integrations/src/lib/stripe/stripe.service.ts b/libs/api/integrations/src/lib/stripe/stripe.service.ts
+index 62a0f80..21e1f80 100644
+--- a/libs/api/integrations/src/lib/stripe/stripe.service.ts
++++ b/libs/api/integrations/src/lib/stripe/stripe.service.ts
+@@ -3,6 +3,14 @@ import { ConfigService } from '@nestled-template/api/config'
+ import StripeLib from 'stripe'
+ import type { Stripe } from 'stripe/cjs/stripe.core'
+ 
++/**
++ * The Stripe API version every request uses. It is pinned explicitly and is always the default API
++ * version of the installed `stripe` SDK: the SDK's types describe that version only, so a different
++ * pin would make the types lie about the objects Stripe returns. Raise it together with `stripe` in
++ * package.json and .nestled-updates/stack.yaml (see docs/template/stack.md, "Stripe").
++ */
++export const STRIPE_API_VERSION = '2026-08-26.dahlia' as const
++
+ /**
+  * Stripe Integration Service
+  *
+@@ -46,7 +54,7 @@ export class StripeService implements OnModuleInit {
+     this.logger.log(`Initializing Stripe client in ${isTestMode ? 'TEST' : 'LIVE'} mode`)
+ 
+     this.stripe = new StripeLib(secretKey, {
+-      apiVersion: '2026-03-25.dahlia',
++      apiVersion: STRIPE_API_VERSION,
+       typescript: true,
+       maxNetworkRetries: 3,
+       timeout: 30000,
